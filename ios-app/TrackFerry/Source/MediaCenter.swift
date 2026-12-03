@@ -62,8 +62,17 @@ final class MediaCenter: NSObject {
 
     /// 是否启用 MPNowPlayingSession。它是苹果给「应用内播放器」的正规入口：
     /// 只有会话归属本应用，锁屏上点歌名/歌手才会唤起本应用（而不是没反应）。
-    /// 上一包（4）没有它，点标题没反应；这一版开始启用。
+    ///
+    /// 这一版一次出两个包做对照，省掉一轮 15 分钟的排队：
+    ///   · 定义 TF_NPS 的那个（桌面名 TrackFerry）走会话；
+    ///   · 另一个（桌面名 TrackFerryG）只写全局 MPNowPlayingInfoCenter——
+    ///     能正常点开的同类原生播放器 Music Assistant 就是这么干的。
+    /// 两个都装上、各放一首歌、各点一次锁屏标题，哪个能进去就留哪个。
+    #if TF_NPS
     private static let useNowPlayingSession = true
+    #else
+    private static let useNowPlayingSession = false
+    #endif
 
     private var poll: Timer?
     private var ticker: Timer?

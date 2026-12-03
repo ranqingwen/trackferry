@@ -27,14 +27,26 @@ permissions:
 
 jobs:
   build:
-    name: build (${{ matrix.pool }})
-    runs-on: ${{ matrix.pool }}
+    name: build (${{ matrix.name }})
+    runs-on: macos-15-intel
     timeout-minutes: 40
     strategy:
       fail-fast: false
       max-parallel: 2
+      # 一次排队出两个包，装在同一台手机上对照：
+      #   nps   —— 走 MPNowPlayingSession（桌面名 TrackFerry）
+      #   plain —— 只写全局 MPNowPlayingInfoCenter（桌面名 TrackFerryG）
+      # 两者 bundle id 不同，可以并存，分别点一次锁屏标题就能确定哪条路是对的。
       matrix:
-        pool: [macos-15-intel]
+        include:
+          - name: nps
+            bundle: app.trackferry.ios
+            product: TrackFerry
+            cond: TF_NPS
+          - name: plain
+            bundle: app.trackferry.ios.g
+            product: TrackFerryG
+            cond: TF_NPS_OFF
     steps:
       - uses: actions/checkout@v4
 
@@ -59,18 +71,21 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            PRODUCT_BUNDLE_IDENTIFIER='${{ matrix.bundle }}' \
+            PRODUCT_NAME='${{ matrix.product }}' \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='${{ matrix.cond }}' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
 
       - name: 打成未签名的 ipa
         run: |
           mkdir -p ios-app/Payload
-          cp -R ios-app/build/Build/Products/Release-iphoneos/TrackFerry.app ios-app/Payload/
+          cp -R "ios-app/build/Build/Products/Release-iphoneos/${{ matrix.product }}.app" ios-app/Payload/
           cd ios-app
           rm -rf build Payload/_CodeSignature 2>/dev/null || true
-          zip -qry TrackFerry-unsigned.ipa Payload
+          zip -qry "${{ matrix.product }}-unsigned.ipa" Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TrackFerry-ipa-${{ matrix.pool }}
-          path: ios-app/TrackFerry-unsigned.ipa
+          name: TrackFerry-ipa-${{ matrix.name }}
+          path: ios-app/${{ matrix.product }}-unsigned.ipa
           if-no-files-found: error

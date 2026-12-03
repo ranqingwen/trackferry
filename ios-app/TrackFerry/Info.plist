@@ -4,8 +4,9 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
+	<!-- 用构建变量：同一份工程要出两个可并存的对照包，桌面图标下得能分清谁是谁。 -->
 	<key>CFBundleDisplayName</key>
-	<string>TrackFerry</string>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -19,7 +20,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<!-- 声明「媒体应用」身份：锁屏卡片点歌名/歌手时，系统才认这是一个可以唤起的播放应用。
