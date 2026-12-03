@@ -49,13 +49,18 @@ final class MediaCenter {
     private var ticker: Timer?
 
     /// 网页经 `window.TrackFerryApp.media(json)` 推来的状态，从这里进系统。
-    func ingest(_ json: String?, web: WKWebView?) {
+    /// onState 把「这条里显示的歌名」交出去（诊断面板用），解码失败时以"?"标注。
+    func ingest(_ json: String?, web: WKWebView?, onState: @escaping (String) -> Void = { _ in }) {
         guard let json, let data = json.data(using: .utf8),
-              let s = try? JSONDecoder().decode(State.self, from: data) else { return }
+              let s = try? JSONDecoder().decode(State.self, from: data) else {
+            onState("? 解码失败")
+            return
+        }
         self.web = web
 
         // 空的 `{}`：队列空了。收起卡片，放开音频会话，像什么都没放过一样。
         guard let title = s.title, !title.isEmpty else {
+            onState("(队列空)")
             loaded = false
             playing = false
             last = nil
@@ -67,6 +72,7 @@ final class MediaCenter {
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
             return
         }
+        onState(title)
 
         loaded = true
         playing = (s.playing ?? false) && !(s.waiting ?? false)

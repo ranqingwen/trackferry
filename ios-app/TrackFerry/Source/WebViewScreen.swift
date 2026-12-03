@@ -5,9 +5,20 @@ import WebKit
 let PAGE = Color(red: 0x0d / 255, green: 0x14 / 255, blue: 0x17 / 255)
 let INK = Color(red: 0xf6 / 255, green: 0xf3 / 255, blue: 0xec / 255)
 
+/// 临时诊断面板：桥的每一环有没有通，一眼看完。定位完断点就移除。
+final class BridgeDebug: ObservableObject {
+    static let shared = BridgeDebug()
+    @Published var boot = "?"       // 文档开始的注入脚本跑了没有
+    @Published var adopted = "?"    // 页面把桥接过去了没有（__trackferryMedia 存在）
+    @Published var count = 0        // 收到网页推来的 media(json) 条数
+    @Published var title = "-"      // 最近一条的歌名
+    @Published var error = "-"      // 页面最近一条 console.error
+}
+
 /// 网页那一层，没有任何工具栏：地址栏、刷新按钮、标题条一概没有，剩下的只有页面本身。
 struct WebViewScreen: View {
     @ObservedObject var shell: Shell
+    @ObservedObject var debug = BridgeDebug.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -20,11 +31,27 @@ struct WebViewScreen: View {
             if let notice = shell.notice {
                 overlay(notice)
             }
+            debugStrip
         }
         .background(PAGE.ignoresSafeArea())
         .onChange(of: phase) { newPhase in
             if newPhase == .active { shell.cameForeground() }
         }
+    }
+
+    /// 临时诊断条：左上角一小行，不挡手，确认后移除。
+    private var debugStrip: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
+            Text("曲:\(debug.title) 页错:\(debug.error)")
+        }
+        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .foregroundStyle(.yellow.opacity(0.85))
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 
     /// 连不上时盖一层说明。网络一回来、或每隔一会儿会自动重试，这里也给手动 buttons。
@@ -103,6 +130,7 @@ struct PlaybackWebView: UIViewRepresentable {
                 WKUserScript(source: Self.bootJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
             configuration.userContentController.add(self, name: "TrackFerryApp")
+            configuration.userContentController.add(self, name: "TrackFerryLog")
 
             let view = WKWebView(frame: .zero, configuration: configuration)
             // 页面自己滚；整页再拉出一道系统的回弹光晕不像应用。
@@ -121,14 +149,39 @@ struct PlaybackWebView: UIViewRepresentable {
         static let bootJS = """
         window.TrackFerryApp = { media: function (json) { window.webkit.messageHandlers.TrackFerryApp.postMessage(json); } };
         try { Object.defineProperty(navigator, 'mediaSession', { get: function () { return undefined; } }); } catch (e) {}
+        window.__tfBootOK = true;
+        try {
+          var __tfErr = console.error;
+          console.error = function () {
+            try { window.webkit.messageHandlers.TrackFerryLog.postMessage(Array.prototype.map.call(arguments, String).join(' ').slice(0, 200)); } catch (e) {}
+            __tfErr.apply(console, arguments);
+          };
+          window.addEventListener('error', function (e) {
+            try { window.webkit.messageHandlers.TrackFerryLog.postMessage(String(e.message || e).slice(0, 200)); } catch (x) {}
+          });
+        } catch (e) {}
         """
+
+        /// 探针：注入跑了没有、页面接上了没有。
+        static let probeJS = "JSON.stringify({boot: !!window.__tfBootOK, adopt: (typeof window.__trackferryMedia === 'function')})"
 
         // ---- 网页推来的播放状态 ----
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
-            guard message.name == "TrackFerryApp" else { return }
-            MediaCenter.shared.ingest(message.body as? String, web: web)
+            switch message.name {
+            case "TrackFerryApp":
+                let d = BridgeDebug.shared
+                d.count += 1
+                MediaCenter.shared.ingest(message.body as? String, web: web) { shown in
+                    d.title = shown
+                }
+            case "TrackFerryLog":
+                let d = BridgeDebug.shared
+                d.error = String((message.body as? String)?.prefix(60) ?? "?")
+            default:
+                break
+            }
         }
 
         // ---- 出事时自己恢复，不留黑屏 ----
@@ -158,7 +211,27 @@ struct PlaybackWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // 保险：万一文档开始那一针没赶上（缓存恢复等），页面跑起来后再补一次。
             webView.evaluateJavaScript(Self.bootJS, completionHandler: nil)
+            probe(webView)
+            // 页面脚本万一比 didFinish 晚收尾：再探两次。
+            for delay in [2.0, 5.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.probe(webView)
+                }
+            }
             shell?.pageFinished()
+        }
+
+        private func probe(_ webView: WKWebView) {
+            webView.evaluateJavaScript(Self.probeJS) { result, _ in
+                guard let s = result as? String,
+                      let data = s.data(using: .utf8),
+                      let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+                DispatchQueue.main.async {
+                    let d = BridgeDebug.shared
+                    d.boot = (j["boot"] as? Bool == true) ? "OK" : "NO"
+                    d.adopted = (j["adopt"] as? Bool == true) ? "OK" : "NO"
+                }
+            }
         }
 
         /// 网页的渲染进程被系统杀掉（极少见）：重新载入，应用本身不退出。
