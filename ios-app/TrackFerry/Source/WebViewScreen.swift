@@ -172,6 +172,7 @@ struct PlaybackWebView: UIViewRepresentable {
                 WKUserScript(source: Self.bootJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
             configuration.userContentController.add(self, name: "TrackFerryApp")
+            configuration.userContentController.add(self, name: "TrackFerryCmd")
             configuration.userContentController.add(self, name: "TrackFerryLog")
 
             let view = WKWebView(frame: .zero, configuration: configuration)
@@ -279,6 +280,29 @@ struct PlaybackWebView: UIViewRepresentable {
             try { window.webkit.messageHandlers.TrackFerryLog.postMessage(String(e.message || e).slice(0, 200)); } catch (x) {}
           });
         } catch (e) {}
+
+        // 界面上的「上一首」按钮：网页自己那条规则是「位置超过 4 秒先回到本曲开头」
+        // （Apple Music / Spotify 的手感），点一下只是跳回开头，用起来像按钮坏了。
+        // 国内播放器（网易云、QQ 音乐）都是直接切上一首，用户按的也是那个手感。
+        // 这里在捕获阶段把它截下来交给原生，和锁屏按键走同一套规则——
+        // 好处是不必等用户重新部署服务端，界面上立刻就对了。
+        (function () {
+          try {
+            document.addEventListener('click', function (e) {
+              var el = e.target;
+              while (el && el !== document) {
+                if (el.tagName === 'BUTTON' && el.getAttribute('title') === '上一首') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try { window.webkit.messageHandlers.TrackFerryCmd.postMessage('previous'); } catch (x) {}
+                  return;
+                }
+                el = el.parentElement;
+              }
+            }, true);
+            window.__tfPrevHooked = true;
+          } catch (e) { window.__tfPrevHooked = false; }
+        })();
         """
 
         /// 探针：注入跑了没有、页面接上了没有、网页自建会话有没有被按住。
@@ -295,6 +319,9 @@ struct PlaybackWebView: UIViewRepresentable {
             case "TrackFerryLog":
                 let d = BridgeDebug.shared
                 d.error = String((message.body as? String)?.prefix(60) ?? "?")
+            case "TrackFerryCmd":
+                // 页面上的「上一首」按钮被下面的注入脚本截住了，交回原生按统一规则处理。
+                if (message.body as? String) == "previous" { MediaCenter.shared.forcePrevious() }
             default:
                 break
             }
