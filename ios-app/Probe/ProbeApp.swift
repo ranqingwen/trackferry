@@ -127,10 +127,11 @@ final class ProbeCore: ObservableObject {
         startTicker()
 
         let opts = session.categoryOptions
-        status = "\(m.title)\n分类 \(session.category.rawValue) · 混音 "
-            + (opts.contains(.mixWithOthers) ? "开" : "关")
-            + " · 活跃 \(session.isActive ? "是" : "否")\n"
-            + "现在锁屏，看有没有 TrackFerry 探针 的播放器。"
+        let mixed = opts.contains(.mixWithOthers) ? "开" : "关"
+        let live = session.isActive ? "是" : "否"
+        let kind = session.category.rawValue
+        status = m.title + "\n分类 " + kind + " · 混音 " + mixed + " · 活跃 " + live
+            + "\n现在锁屏，看有没有「TrackFerry 探针」的播放器。"
     }
 
     func stop() {
@@ -171,7 +172,7 @@ final class ProbeCore: ObservableObject {
         c.previousTrackCommand.addTarget { _ in .success }
         c.changePlaybackPositionCommand.addTarget { e in
             guard let e = e as? MPChangePlaybackPositionCommandEvent,
-                  let q = self?.queue else { return .commandFailed }
+                  let q = self.queue else { return .commandFailed }
             q.seek(to: CMTime(seconds: e.positionTime, preferredTimescale: 600))
             return .success
         }
