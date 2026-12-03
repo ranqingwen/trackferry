@@ -19,9 +19,23 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>7</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- 声明「媒体应用」身份：锁屏卡片点歌名/歌手时，系统才认这是一个可以唤起的播放应用。
+	     参考同类原生播放器（Music Assistant）的做法，这三组键缺一不可。 -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INPlayMediaIntent</string>
+	</array>
+	<key>INIntentsSupported</key>
+	<array>
+		<string>INPlayMediaIntent</string>
+	</array>
+	<key>INSupportedMediaCategories</key>
+	<array>
+		<string>INMediaCategoryMusic</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- 局域网里没有证书是常态：允许 http 明文直连自己的 NAS。 -->

@@ -60,6 +60,11 @@ final class MediaCenter: NSObject {
     /// 部署目标（16.0）以上版本判断散落在存储属性上。
     private var npSession: Any?
 
+    /// 是否启用 MPNowPlayingSession。它是苹果给「应用内播放器」的正规入口：
+    /// 只有会话归属本应用，锁屏上点歌名/歌手才会唤起本应用（而不是没反应）。
+    /// 上一包（4）没有它，点标题没反应；这一版开始启用。
+    private static let useNowPlayingSession = true
+
     private var poll: Timer?
     private var ticker: Timer?
     private var bound = false
@@ -402,6 +407,10 @@ final class MediaCenter: NSObject {
     /// 在 iOS 16 给「应用内播放器」的正规入口，用它之后会话明确归属本应用。
     private func bindSession(_ p: AVPlayer) {
         guard #available(iOS 16.0, *) else { return }
+        // 暂不走 MPNowPlayingSession：能正常工作的原生播放器（Music Assistant）只用
+        // 全局信息中心 + 局内 AVPlayer，多包一层会话反而可能让系统认不出「该唤起谁」。
+        // 这里保留代码路径，出问题时把下面这行删掉即可回到会话方案。
+        if !Self.useNowPlayingSession { return }
         if let s = npSession as? MPNowPlayingSession {
             // players 是只读的，换播放器要走 add/remove。
             for old in s.players where old !== p { s.removePlayer(old) }
