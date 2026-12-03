@@ -33,10 +33,11 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 2
-      # 一次排队出两个包：
-      #   main  —— 主应用（桌面名 TrackFerry），两个修复都在里面
-      #   probe —— 媒体探针（桌面名 TF探针），只有原生播放、没有 WebView，
-      #            用来判断「锁屏点歌名打不开应用」是 WebKit 的问题还是应用层面的问题
+      # 一次排队出三个包：
+      #   main  —— 主应用（桌面名 TrackFerry），裸包，给 Sideloadly 签（已有身份，点歌名可用）
+      #   troll —— 同一个应用、换了 bundle id 并**写入应用身份**（桌面名 TrackFerryT），
+      #            可以直接用 TrollStore 装，用来验证「不用真实证书、只靠 entitlements 是否也能点开」
+      #   probe —— 媒体探针（桌面名 TF探针），只有原生播放、没有 WebView
       matrix:
         include:
           - name: main
@@ -44,11 +45,19 @@ jobs:
             bundle: app.trackferry.ios
             product: TrackFerry
             cond: TF_NPS_OFF
+            ent: "0"
+          - name: troll
+            scheme: TrackFerry
+            bundle: app.trackferry.ios.t
+            product: TrackFerryT
+            cond: TF_NPS_OFF
+            ent: "1"
           - name: probe
             scheme: Probe
             bundle: app.trackferry.probe
             product: TFProbe
             cond: TF_NPS_OFF
+            ent: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -78,12 +87,41 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='${{ matrix.cond }}' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
 
-      - name: 打成未签名的 ipa
+      # 锁屏卡片上「点歌名/歌手打开应用」这件事，系统看的不是证书，而是 app 有没有
+      # **应用身份**：entitlements 里的 application-identifier + team-identifier。
+      # 参照项目 music-assistant-ios16 的 TrollStore 包就是这么做的，team 一栏写的是
+      # 占位值 TROLLTROLL（不是真实团队），照样能点开；而我们的包是完全没签名的
+      # （二进制里连 LC_CODE_SIGNATURE 都没有），所以能出声、能上锁屏卡片，点标题却没反应。
+      # 这里给指定变体补一个 ad-hoc 签名 + 同样的两项身份。
+      - name: 写入应用身份（ad-hoc 签名）
+        if: matrix.ent == '1'
+        run: |
+          cd ios-app
+          APP="build/Build/Products/Release-iphoneos/${{ matrix.product }}.app"
+          cat > ent.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>TROLLTROLL.${{ matrix.bundle }}</string>
+            <key>com.apple.developer.team-identifier</key>
+            <string>TROLLTROLL</string>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - --entitlements ent.plist --timestamp=none "$APP"
+          echo "--- 验证签名里的身份 ---"
+          codesign -d --entitlements :- "$APP" 2>&1 | head -20
+
+      - name: 打成 ipa
         run: |
           mkdir -p ios-app/Payload
           cp -R "ios-app/build/Build/Products/Release-iphoneos/${{ matrix.product }}.app" ios-app/Payload/
           cd ios-app
-          rm -rf build Payload/_CodeSignature 2>/dev/null || true
+          rm -rf build
+          # 写了身份的包保留 _CodeSignature，TrollStore 会在此基础上重签；裸包不需要。
+          if [ "${{ matrix.ent }}" != "1" ]; then rm -rf Payload/_CodeSignature; fi
           zip -qry "${{ matrix.product }}-unsigned.ipa" Payload
 
       - uses: actions/upload-artifact@v4
