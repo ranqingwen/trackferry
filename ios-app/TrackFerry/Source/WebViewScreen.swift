@@ -12,7 +12,11 @@ struct WebViewScreen: View {
 
     var body: some View {
         ZStack {
+            // Safari 是怎么铺的，这里就怎么铺：整页延伸到状态栏和底部横条
+            // 底下，留白由页面自己的 env(safe-area-inset) 处理，不会露出
+            // 一圈不同色的底。
             PlaybackWebView(shell: shell)
+                .ignoresSafeArea(.all)
             if let notice = shell.notice {
                 overlay(notice)
             }
@@ -95,24 +99,29 @@ struct PlaybackWebView: UIViewRepresentable {
             // 它自己的脚本跑起来之前就放好。页面自己的 navigator.mediaSession
             // 顺手按掉：它和这里的远端控制会互相打架，一个键可能触发两次切换；
             // 封面、后台播放都由 MediaCenter 负责，页面的那条路用不上。
-            let boot = """
-            window.TrackFerryApp = { media: function (json) { window.webkit.messageHandlers.TrackFerryApp.postMessage(json); } };
-            try { Object.defineProperty(navigator, 'mediaSession', { get: function () { return undefined; } }); } catch (e) {}
-            """
             configuration.userContentController.addUserScript(
-                WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                WKUserScript(source: Self.bootJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
             configuration.userContentController.add(self, name: "TrackFerryApp")
 
             let view = WKWebView(frame: .zero, configuration: configuration)
             // 页面自己滚；整页再拉出一道系统的回弹光晕不像应用。
             view.scrollView.bounces = false
+            // 视口多大页面就多大多高，系统别自作主张加内边距——留白页面自己管。
+            view.scrollView.contentInsetAdjustmentBehavior = .never
             view.backgroundColor = UIColor(red: 0x0d / 255, green: 0x14 / 255, blue: 0x17 / 255, alpha: 1)
             view.isOpaque = true
             view.navigationDelegate = self
             web = view
             return view
         }
+
+        /// 桥与 mediaSession 的按法，文档开始时注入一次；页面万一从缓存恢复
+        /// 没赶上那一针，didFinish 里还会再补一次。
+        static let bootJS = """
+        window.TrackFerryApp = { media: function (json) { window.webkit.messageHandlers.TrackFerryApp.postMessage(json); } };
+        try { Object.defineProperty(navigator, 'mediaSession', { get: function () { return undefined; } }); } catch (e) {}
+        """
 
         // ---- 网页推来的播放状态 ----
 
@@ -147,6 +156,8 @@ struct PlaybackWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // 保险：万一文档开始那一针没赶上（缓存恢复等），页面跑起来后再补一次。
+            webView.evaluateJavaScript(Self.bootJS, completionHandler: nil)
             shell?.pageFinished()
         }
 
