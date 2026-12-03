@@ -69,11 +69,11 @@ final class MediaCenter {
     func attach(_ web: WKWebView?) {
         self.web = web
         let session = AVAudioSession.sharedInstance()
-        // 后台开关设进去了，就大大方方用 .playback（独占，锁屏控件归这个应用）；
-        // 设不进去要靠静音保活顶着，此时得允许混音，否则会把网页那一路声音压掉。
-        let backgroundOK = BridgeDebug.shared.pref == "prefs" || BridgeDebug.shared.pref == "config"
+        // 注意：这里绝不能加 .mixWithOthers。混音会让系统把本应用当成「次要」音频
+        // 应用，锁屏播放器就归别人管了——信息写得再全也不显示（上一版就栽在这）。
+        // 静音保活的那条音轨和网页音频都在本应用自己的会话里，不需要混音。
         if session.category != .playback {
-            try? session.setCategory(.playback, mode: .default, options: backgroundOK ? [] : [.mixWithOthers])
+            try? session.setCategory(.playback, mode: .default, options: [])
         }
         try? session.setActive(true)
         watchLifecycle()
@@ -356,7 +356,9 @@ final class MediaCenter {
         }
     }
 
-    /// 把封面以 data: URL 写回页面的 mediaSession.metadata（保留页面自己的歌名歌手）。
+    /// 把封面塞回页面的 mediaSession.metadata（保留页面自己的歌名歌手）。
+    /// 优先用 blob: 地址：图在本进程内存里，WebKit 不用联网、也不受 data: 的体积限制，
+    /// 旧系统那条「取图失败」的路就绕开了；blob 万一不认，退回 data:。
     private func injectArtwork() {
         guard let web, !artB64.isEmpty else { return }
         let js = """
@@ -365,18 +367,29 @@ final class MediaCenter {
             var ms = navigator.mediaSession;
             if (!ms || !ms.metadata || !window.MediaMetadata) return 'no-ms';
             var m = ms.metadata;
-            if (m.artwork && m.artwork.length > 0 && String(m.artwork[m.artwork.length - 1].src).indexOf('data:') === 0) return 'already';
+            var cur = (m.artwork && m.artwork.length > 0) ? String(m.artwork[m.artwork.length - 1].src) : '';
+            if (cur.indexOf('blob:') === 0) return 'already';
+            var src = '';
+            try {
+              var bin = atob('\(artB64)');
+              var buf = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+              window.__tfArt = URL.createObjectURL(new Blob([buf], { type: '\(artMIME)' }));
+              src = window.__tfArt;
+            } catch (e) {
+              src = 'data:\(artMIME);base64,\(artB64)';
+            }
             ms.metadata = new window.MediaMetadata({
               title: m.title || '', artist: m.artist || '', album: m.album || '',
-              artwork: [{ src: 'data:\(artMIME);base64,\(artB64)', sizes: '300x300', type: '\(artMIME)' }]
+              artwork: [{ src: src, sizes: '300x300', type: '\(artMIME)' }]
             });
-            return 'ok';
+            return src.indexOf('blob:') === 0 ? 'blob' : 'data';
           } catch (e) { return 'err'; }
         })()
         """
         web.evaluateJavaScript(js) { result, _ in
             let r = result as? String ?? "?"
-            BridgeDebug.shared.art = (r == "ok") ? "已注入" : "注入:\(r)"
+            BridgeDebug.shared.art = (r == "blob" || r == "data") ? "已注:\(r)" : "注入:\(r)"
         }
     }
 
@@ -396,7 +409,8 @@ final class MediaCenter {
         if (!ms || !ms.metadata) return JSON.stringify({ a: 'no-ms' });
         var m = ms.metadata;
         var a = (m.artwork && m.artwork.length > 0) ? String(m.artwork[m.artwork.length - 1].src) : '';
-        return JSON.stringify({ a: a.indexOf('data:') === 0 ? 'data' : (a ? 'url' : 'none') });
+        var local = a.indexOf('blob:') === 0 || a.indexOf('data:') === 0;
+        return JSON.stringify({ a: local ? 'local' : (a ? 'url' : 'none') });
       } catch (e) { return JSON.stringify({ a: 'err' }); }
     })()
     """
