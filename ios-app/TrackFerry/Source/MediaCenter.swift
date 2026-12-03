@@ -400,7 +400,9 @@ final class MediaCenter: NSObject {
     private func bindSession(_ p: AVPlayer) {
         guard #available(iOS 16.0, *) else { return }
         if let s = npSession as? MPNowPlayingSession {
-            s.players = [p]
+            // players 是只读的，换播放器要走 add/remove。
+            for old in s.players where old !== p { s.removePlayer(old) }
+            if !s.players.contains(where: { $0 === p }) { s.addPlayer(p) }
             return
         }
         let s = MPNowPlayingSession(players: [p])
@@ -416,7 +418,7 @@ final class MediaCenter: NSObject {
             BridgeDebug.shared.np = "无"
             return
         }
-        s.becomeActiveIfPossible(completionHandler: { ok in
+        s.becomeActiveIfPossible(completion: { ok in
             DispatchQueue.main.async {
                 BridgeDebug.shared.np = ok ? "活跃" : "被占"
             }
@@ -449,7 +451,7 @@ final class MediaCenter: NSObject {
         }
         // 会话自己那份优先写：系统据此认定「这是本应用在放」。
         if #available(iOS 16.0, *), let sess = npSession as? MPNowPlayingSession {
-            sess.nowPlayingInfo = info
+            sess.nowPlayingInfoCenter.nowPlayingInfo = info
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
