@@ -142,6 +142,9 @@ let intent = 0;
 let pendingList = 0;
 let loadID = 0;
 let seekTimer: ReturnType<typeof setTimeout> | undefined;
+// A seek that is waiting for the stream to become seekable (see awaitSeek).
+let pendingSeek: number | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSaved = 0;
 let lastMediaTime = 0;
 let cancelReceive: (() => void) | undefined;
@@ -175,8 +178,9 @@ function syncRanges(a: HTMLAudioElement) {
 
 function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seekable)) {
   const point = seekPoint(ranges, ms);
-  if (point === null) { say('这首歌暂时不能定位'); return; }
-  clearTimeout(seekTimer);
+  if (point === null) { awaitSeek(a, ms); return; }
+  pendingSeek = null;
+  clearTimeout(pendingTimer);
   const at = where();
   if (!a.seeking && Math.abs(point - nativePosition(a)) < 1) { mark({ seeking: null }); return; }
   set({ at, seeking: point });
@@ -192,6 +196,22 @@ function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seeka
     if (load !== loadID || s.seeking === null) return;
     say('还没跳到那里，正在等音频');
   }, 5000);
+}
+
+/**
+ * A seek asked for while the element has no seekable range yet — just after a song starts, the
+ * stream is not indexed to a point and there is nowhere to land. Hold the wish and land it as
+ * soon as a range arrives, instead of telling the listener the song cannot be located.
+ */
+function awaitSeek(a: HTMLAudioElement, ms: number, tries = 0) {
+  pendingSeek = ms;
+  clearTimeout(pendingTimer);
+  if (tries >= 15) { pendingSeek = null; say('这首歌暂时不能定位'); return; }
+  pendingTimer = setTimeout(() => {
+    if (!loaded || pendingSeek !== ms) return;
+    if (!a.seekable.length) { awaitSeek(a, ms, tries + 1); return; }
+    beginSeek(a, ms);
+  }, 300);
 }
 
 function element() {
@@ -332,6 +352,8 @@ function start(i: number, at = 0, sound = true) {
   const a = element();
   loadID++;
   clearTimeout(seekTimer);
+  pendingSeek = null;
+  clearTimeout(pendingTimer);
   wanted = at > 0 ? at : null;
   lastMediaTime = at;
   lastSaved = Date.now();
@@ -490,6 +512,8 @@ export const here = {
     wanted = null;
     loaded = '';
     clearTimeout(seekTimer);
+    pendingSeek = null;
+    clearTimeout(pendingTimer);
     if (audio) pause(audio);
     audio?.removeAttribute('src');
     audio?.load();

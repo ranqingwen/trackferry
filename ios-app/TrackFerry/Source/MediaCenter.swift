@@ -325,12 +325,30 @@ final class MediaCenter: NSObject {
 
     /// 让页面追上原生：只动页面那一条时间线，原生位置不碰。
     /// 页面在后台被掐住过时，它停在旧位置，回前台要靠这个追上来。
-    private func seekPage(to seconds: Double) {
+    ///
+    /// 页面的 seek 有个前提：`audio.seekable` 非空。它算目标点用的是「最近的已缓冲区间」，
+    /// 而换歌的那一小会儿新流还没起来、seekable 是空的，它就找不到落点，弹一句
+    /// 「这首歌暂时不能定位」并丢掉这次 seek（用户看到的就是莫名其妙的提示）。
+    /// 我们正是换歌后最容易发 seek 的一方，所以先问一句能不能定位，不能就等它，
+    /// 而不是丢进页面里挨一句提示。
+    private func seekPage(to seconds: Double, attempt: Int = 0) {
         guard seconds.isFinite, seconds >= 0, let web else { return }
         let ms = Int(seconds * 1000)
-        web.evaluateJavaScript(
-            "window.__trackferryMedia&&window.__trackferryMedia('seek',\(ms))",
-            completionHandler: nil)
+        let js = """
+        (function(){
+          var a = document.querySelector('audio');
+          if (!a) return 'noelem';
+          if (!a.seekable || !a.seekable.length) return 'wait';
+          try { window.__trackferryMedia && window.__trackferryMedia('seek', \(ms)); } catch (e) { return 'err'; }
+          return 'ok';
+        })()
+        """
+        web.evaluateJavaScript(js) { [weak self] result, _ in
+            guard (result as? String) == "wait", attempt < 10 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                self?.seekPage(to: seconds, attempt: attempt + 1)
+            }
+        }
     }
 
     /// 直接让页面那个 audio 元素播起来，绕开页面自己的状态机。
