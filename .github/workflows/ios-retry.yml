@@ -1,0 +1,62 @@
+# 排队兜底：macOS 免费池抢不到机器时，GitHub 会在约 15 分钟后把 job 标成
+# cancelled（日志里是 “was not acquired by Runner of type hosted ...”）。
+# 这种情况代码没问题、只是没机器，重排一次就可能派到。
+#
+# 这个 workflow 跑在 ubuntu 上（立刻就有机器），所以“重排”这一步永远能执行：
+#   - 只有「一次步骤都没跑起来」的失败才重排（= 根本没拿到机器）；
+#   - 代码编译失败不重排，免得白排；
+#   - 你手动取消（10 分钟内就停）不重排；
+#   - 3 小时内最多 8 次，防止无限刷。
+# 不想要自动重排：Actions 左侧选中「iOS 构建重排」→ 右上角 Disable workflow。
+name: iOS 构建重排
+
+on:
+  workflow_run:
+    workflows: ["iOS 构建"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 判断要不要再排一次
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          START: ${{ github.event.workflow_run.created_at }}
+          END: ${{ github.event.workflow_run.updated_at }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -e
+          mins=$(( ( $(date -d "$END" +%s) - $(date -d "$START" +%s) ) / 60 ))
+          steps=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '[.jobs[]|(.steps|length)]|max // 0')
+          echo "结论=$CONCLUSION 耗时=${mins}min 触发=$EVENT 分支=$BRANCH 执行步数=$steps"
+
+          if [ "$steps" -gt 0 ]; then
+            echo "机器已经拿到了、是构建本身失败 —— 不重排，去看日志。"
+            exit 0
+          fi
+          if [ "$CONCLUSION" = "cancelled" ] && [ "$mins" -lt 10 ]; then
+            echo "像是你手动取消的 —— 不重排。"
+            exit 0
+          fi
+
+          n=$(gh run list --repo "$REPO" --workflow ios.yml --limit 100 \
+                --json createdAt --jq '[.[]|select((now-(.createdAt|fromdateiso8601))<10800)]|length')
+          echo "近 3 小时已跑 $n 次"
+          if [ "$n" -ge 8 ]; then
+            echo "排太多次了，先停手；过一会儿手动点一次 Run workflow 即可。"
+            exit 0
+          fi
+
+          gh workflow run ios.yml --repo "$REPO" --ref "$BRANCH"
+          echo "已重新排队。"

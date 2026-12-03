@@ -1,11 +1,17 @@
-# 在 GitHub 的 macOS 机器上构建 iOS 安装包。
-# 没有 Mac 也能出包：推到自己的 fork，跑到 Actions 里下载 ipa，再 sideload 装机。
+# 在 GitHub 的 macOS 机器上构建 iOS 安装包（免签名 ipa）。
 #
-# 排队问题（免费账户 macOS 机器常年爆满，今天连续六次排队 15 分钟被作废）：
-#   - 同一次运行同时向三个池要机器（macos-15 / macos-14 / macos-13 是三个
-#     互不相干的机器池，供给各自独立），哪个先派到就用哪个的产物，其余作废也不影响。
-#   - 再加一条每天 UTC 18:00（北京 02:00）的定时构建——那时池子最空，
-#     晚上没抢到的话，第二天早上一定有新包。
+# 关于排队（大概率你会关心）：
+#   - 2026 年起 GitHub 已经**下线** macos-13 / macos-14，这两个标签一提交就直接
+#     报 “The configuration 'macos-14-arm64-us-default' is not supported”，
+#     所以以前的“三池并发”里有两个是死的，只剩 macos-15 一个池在真排队。
+#   - 现在仓库里能用的 macOS 池只有两类（互不相干，供给独立）：
+#       arm64 池：macos-15 / macos-latest / macos-26 / xcode-27
+#       Intel 池：macos-15-intel / macos-26-intel
+#     所以这里同时向「arm64（macos-15）」和「Intel（macos-15-intel）」两个池要机器，
+#     Intel 池平时比 arm64 空得多，通常先派到。
+#   - 免费池抢不到机器时，GitHub 会在排队约 15 分钟后把 job 标成 cancelled
+#     （日志里那句 “was not acquired by Runner of type hosted even after multiple attempts”）。
+#     这种事只能重排，所以配了 ios-retry.yml 自动重排，不用人守。
 name: iOS 构建
 
 on:
@@ -16,15 +22,33 @@ on:
   schedule:
     - cron: "0 18 * * *"
 
+permissions:
+  contents: read
+
 jobs:
-  build-15:
-    runs-on: macos-15
-    steps: &build
+  build:
+    name: build (${{ matrix.pool }})
+    runs-on: ${{ matrix.pool }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        pool: [macos-15, macos-15-intel]
+    steps:
       - uses: actions/checkout@v4
 
-      - name: 生成 Xcode 工程
+      - name: 环境
         run: |
-          brew install xcodegen
+          sw_vers
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          brew install xcodegen || brew link --overwrite xcodegen
           cd ios-app && xcodegen
 
       - name: 构建（免签名）
@@ -47,13 +71,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TrackFerry-ipa-${{ github.job }}
+          name: TrackFerry-ipa-${{ matrix.pool }}
           path: ios-app/TrackFerry-unsigned.ipa
-
-  build-14:
-    runs-on: macos-14
-    steps: *build
-
-  build-13:
-    runs-on: macos-13
-    steps: *build
+          if-no-files-found: error
