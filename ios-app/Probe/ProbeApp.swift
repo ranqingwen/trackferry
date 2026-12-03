@@ -1,15 +1,17 @@
 // 媒体探针（TF探针）
 //
-// 存在的唯一理由：把「锁屏点歌名打不开应用」这件事拆成两半来定位。
+// 存在的唯一理由：定位「锁屏上到底有没有我们这个应用的播放器」。
 //
-// 主应用里既有原生播放器、又有一个 WKWebView 页面在放静音音频，两者混在一起，
-// 没法判断到底是哪一半让系统不认这个「正在播放的应用」。这个探针只有原生这一半，
-// 用的是同一套 Info.plist（后台音频 + 媒体意图声明）、同样的 TrollStore 安装方式。
+// 上一版只测了一种配置（.playback 不带选项、写全局信息中心 + playbackState + 封面），
+// 结果锁屏上没有播放器。但同类项目 Music Assistant 用的是 `.playback + mixWithOthers`、
+// 连 playbackState 都不设，锁屏上却有播放器、点歌名还能进应用。所以差别只剩「会话配置」，
+// 这一版把三种配置做成三个按钮，装一次就能逐个试。
 //
-//   探针能点开 → 问题出在 WebKit 那一半（页面音频抢走了媒体会话）
-//   探针也点不开 → 跟 WebView 无关，是应用/系统层面的东西
+//   ① 普通会话  .playback，不带选项
+//   ② 混音会话  .playback + mixWithOthers（参照项目就是这么设的）
+//   ③ 会话版    MPNowPlayingSession（苹果给应用内播放器的正规入口）
 //
-// 播放的是一条本地生成的轻音轨，不联网、不需要登录，装上就能测。
+// 每种都注册遥控按键、都写封面和 playbackState。测法：点一个 → 锁屏 → 看有没有卡片。
 
 import SwiftUI
 import UIKit
@@ -22,8 +24,8 @@ struct ProbeApp: App {
 
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 22) {
-                Text("媒体探针")
+            VStack(spacing: 16) {
+                Text("媒体探针 v3")
                     .font(.title2).bold()
 
                 Text(core.status)
@@ -32,11 +34,19 @@ struct ProbeApp: App {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
 
-                Button(core.running ? "停止" : "开始播放") { core.toggle() }
-                    .buttonStyle(.borderedProminent)
+                ForEach(ProbeCore.Mode.allCases, id: \.self) { m in
+                    Button(m.title) { core.start(m) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity)
+                }
+
+                Button("停止") { core.stop() }
+                    .buttonStyle(.bordered)
                     .controlSize(.large)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(28)
+            .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(red: 0.05, green: 0.08, blue: 0.09))
             .preferredColorScheme(.dark)
@@ -45,40 +55,82 @@ struct ProbeApp: App {
 }
 
 final class ProbeCore: ObservableObject {
-    @Published var status = "还没开始。点下面开始，然后锁屏。"
+    enum Mode: String, CaseIterable {
+        case plain, mixed, session
+
+        var title: String {
+            switch self {
+            case .plain: return "① 普通会话（不带选项）"
+            case .mixed: return "② 混音会话（mixWithOthers）"
+            case .session: return "③ 会话版（MPNowPlayingSession）"
+            }
+        }
+    }
+
+    @Published var status = "选一个按钮，然后锁屏，看锁屏上有没有播放器。"
     @Published var running = false
+    @Published var mode: Mode = .plain
 
     private var queue: AVQueuePlayer?
     private var looper: AVPlayerLooper?
     private var ticker: Timer?
+    private var npSession: Any?
+    private var bound = false
 
     private static let seconds: Double = 30
 
-    func toggle() {
-        if running { stop() } else { start() }
-    }
+    // ---- 开始 ----
 
-    func start() {
+    func start(_ m: Mode) {
+        stop()
+        mode = m
         guard let url = toneFile() else {
             status = "音轨生成失败"
             return
         }
-        // 和主应用一模一样：.playback、不带 .mixWithOthers、会话活跃。
+
+        // 会话配置就是这一版要对照的东西。
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [])
-        try? session.setActive(true)
+        do {
+            switch m {
+            case .plain:  try session.setCategory(.playback, mode: .default, options: [])
+            case .mixed:  try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            case .session: try session.setCategory(.playback, mode: .default, options: [])
+            }
+            try session.setActive(true)
+        } catch {
+            status = "会话设置失败：\(error.localizedDescription)"
+            return
+        }
 
         let item = AVPlayerItem(url: url)
         let q = AVQueuePlayer()
-        q.automaticallyWaitsToMinimizeStalling = true
-        // 循环播放同一个片段，音轨只有 30 秒也能一直挂着。
+        q.automaticallyWaitsToMinimizeStalling = false
         looper = AVPlayerLooper(player: q, templateItem: item)
         queue = q
+
+        registerCommands()
+        // 老 API：不注册也能播，但有些系统版本据此判断「这个应用接受遥控」。
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+
+        if m == .session, #available(iOS 16.0, *) {
+            let s = MPNowPlayingSession(players: [q])
+            s.automaticallyPublishesNowPlayingInfo = false
+            s.becomeActiveIfPossible(completion: { _ in })
+            bindCommands(s.remoteCommandCenter)
+            npSession = s
+        }
+
         q.play()
         running = true
-        status = "播放中。现在锁屏，然后点锁屏卡片上的「TrackFerry 探针」。"
         publish(0)
         startTicker()
+
+        let opts = session.categoryOptions
+        status = "\(m.title)\n分类 \(session.category.rawValue) · 混音 "
+            + (opts.contains(.mixWithOthers) ? "开" : "关")
+            + " · 活跃 \(session.isActive ? "是" : "否")\n"
+            + "现在锁屏，看有没有 TrackFerry 探针 的播放器。"
     }
 
     func stop() {
@@ -87,12 +139,45 @@ final class ProbeCore: ObservableObject {
         queue = nil
         looper = nil
         running = false
+        if #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession {
+            s.nowPlayingInfoCenter.nowPlayingInfo = nil
+            s.nowPlayingInfoCenter.playbackState = .stopped
+        }
+        npSession = nil
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
         center.playbackState = .stopped
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         status = "已停止。"
     }
+
+    // ---- 遥控按键（全局 + 会话各绑一份）----
+
+    private func registerCommands() {
+        guard !bound else { return }
+        bound = true
+        bindCommands(MPRemoteCommandCenter.shared())
+    }
+
+    private func bindCommands(_ c: MPRemoteCommandCenter) {
+        c.playCommand.addTarget { [weak self] _ in self?.queue?.play(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.queue?.pause(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let q = self?.queue else { return .commandFailed }
+            q.rate == 0 ? q.play() : q.pause()
+            return .success
+        }
+        c.nextTrackCommand.addTarget { _ in .success }
+        c.previousTrackCommand.addTarget { _ in .success }
+        c.changePlaybackPositionCommand.addTarget { e in
+            guard let e = e as? MPChangePlaybackPositionCommandEvent,
+                  let q = self?.queue else { return .commandFailed }
+            q.seek(to: CMTime(seconds: e.positionTime, preferredTimescale: 600))
+            return .success
+        }
+    }
+
+    // ---- 锁屏信息 ----
 
     private func startTicker() {
         ticker?.invalidate()
@@ -109,19 +194,22 @@ final class ProbeCore: ObservableObject {
         let info: [String: Any] = [
             MPMediaItemPropertyTitle: "TrackFerry 探针",
             MPMediaItemPropertyArtist: "点这里能打开应用吗",
-            MPMediaItemPropertyAlbumTitle: "探针",
+            MPMediaItemPropertyAlbumTitle: "探针 v3",
             MPMediaItemPropertyPlaybackDuration: Self.seconds,
             MPMediaItemPropertyArtwork: Self.artwork(),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, min(elapsed, Self.seconds)),
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: (queue?.rate ?? 0) == 0 ? 0.0 : 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
-        let center = MPNowPlayingInfoCenter.default()
-        center.nowPlayingInfo = info
-        // 第一版漏了这一行，结果「有声音、锁屏上没有播放器」：iOS 13 以后系统
-        // 靠 playbackState 判断这个应用在不在播，漏了就当 .stopped 处理。
-        center.playbackState = .playing
+        if #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession {
+            s.nowPlayingInfoCenter.nowPlayingInfo = info
+            s.nowPlayingInfoCenter.playbackState = .playing
+        } else {
+            let center = MPNowPlayingInfoCenter.default()
+            center.nowPlayingInfo = info
+            center.playbackState = .playing
+        }
     }
 
     /// 锁屏卡片上一块纯色图。有封面这件事本身也会影响系统愿不愿意展示这张卡片。

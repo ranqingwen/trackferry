@@ -255,12 +255,21 @@ final class MediaCenter: NSObject {
         let now = p.currentTime().seconds
         guard !inBackground, Date() >= suppressAlignUntil,
               now.isFinite, pageTime.isFinite,
-              abs(now - pageTime) > 1.2,
               Date().timeIntervalSince(lastSeek) > 1 else { return }
-        lastSeek = Date()
-        if pageTime > now || Date() >= pageCatchUpUntil {
+
+        // 页面比原生靠前：用户拖了进度条、或者页面自己跳了一段 → 原生跟过去。
+        if pageTime > now + 1.2 {
+            lastSeek = Date()
             seekNative(to: pageTime)
-        } else {
+            return
+        }
+        // 原生比页面靠前：页面在换歌、缓冲里掉队了。
+        // 这种情况【绝不能】把原生拽回去——那正是「开头那一秒来回重复」的来源：
+        // 页面还停在 0.2 秒，原生已经放到 3 秒，每秒被拽回一次，听起来就是卡带。
+        // 只有两种情形才动页面：刚从后台回来的追赶窗口，或者页面自己说在等数据。
+        let waiting = state?.waiting ?? false
+        if now > pageTime + 1.2, (Date() < pageCatchUpUntil || waiting) {
+            lastSeek = Date()
             seekPage(to: now)
         }
     }
@@ -269,30 +278,35 @@ final class MediaCenter: NSObject {
     /// 免得「界面上点一次只是回开头、锁屏上点一次却直接切歌」这种两头不一致。
     func forcePrevious() { previous() }
 
-    /// 「上一曲」。
+    /// 「上一曲 / 下一曲」：一律交给页面自己去做。
     ///
-    /// 页面自己的 `previous()` 里有一条规则：位置超过 4 秒先回到本曲开头，4 秒内才真的
-    /// 切上一首。那是 Apple Music / Spotify 的手感，但国内播放器（网易云、QQ 音乐）都是
-    /// 不管进度在哪、点了就直接切上一首，用户也是按那个手感在按这个按钮。
+    /// 界面上点这两个按钮是什么效果，锁屏上点就该是同一个效果——用户要的是这个一致性，
+    /// 不是我在原生这边另写一套切歌逻辑。
     ///
-    /// 页面那个函数在模块闭包里，外面替换不了，但它内部的判断依据就是「当前播放位置」。
-    /// 所以先把页面位置拨回 0，紧接着再发 previous，它读到的就是 0，于是直接切歌——
-    /// 一次点击到位，也不再出现「进度条闪一下又跳回来」。
-    private func previous() {
-        let t = player?.currentTime().seconds ?? 0
-        guard nativeOK, t.isFinite, t > 4 else {
-            // 本来就在开头附近，页面自己就会切上一首。
-            send("previous")
+    /// 「上一曲」有一个坑：页面（服务端上部署的那版）在位置超过 4 秒时只回到本曲开头，
+    /// 那是 Apple Music / Spotify 的手感，而国内播放器都是直接切上一首。页面那个函数在
+    /// 模块闭包里改不了，但它的判断依据就是「当前播放位置」——所以把 audio.currentTime
+    /// 拨到 0，紧接着在**同一次 JS 调用里**再发 previous，它读到的就是 0，直接切歌。
+    ///
+    /// 以前是分两次发、中间隔 0.25 秒：锁屏时页面 JS 被系统节流，第二次的 seek 偶尔
+    /// 会落到**新歌**上，于是「先响几秒，再猛跳回开头」。原子化之后这条路径没有了。
+    private func skip(_ dir: String) {
+        guard let web, nativeOK else {
+            send(dir)
             return
         }
-        // 这一下只拨页面，不动原生，声音不会跳。拨完的 0.6 秒内暂停时间线对齐，
-        // 否则轮询一看页面到了 0，又把原生拽回开头去。
-        suppressAlignUntil = Date().addingTimeInterval(0.6)
-        seekPage(to: 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.send("previous")
-        }
+        suppressAlignUntil = Date().addingTimeInterval(1.5)
+        lastSeek = Date()
+        let js = "(function(){"
+            + "var a=document.querySelector('audio');"
+            + "if(a){try{a.currentTime=0;}catch(e){}}"
+            + "try{window.__trackferryMedia&&window.__trackferryMedia('\(dir)');}catch(e){}"
+            + "})()"
+        web.evaluateJavaScript(js, completionHandler: nil)
     }
+
+    private func previous() { skip("previous") }
+    private func next() { skip("next") }
 
     /// 让页面追上原生：只动页面那一条时间线，原生位置不碰。
     /// 页面在后台被掐住过时，它停在旧位置，回前台要靠这个追上来。
@@ -345,7 +359,9 @@ final class MediaCenter: NSObject {
             }
             let asset = AVURLAsset(url: url, options: options)
             let newItem = AVPlayerItem(asset: asset)
-            newItem.preferredForwardBufferDuration = 6
+            // 换歌时最怕「先空几秒」。缓冲目标压到很小，宁可刚起播时偶尔顿一下，
+            // 也不要让锁屏上的进度条走了一段还没声音。
+            newItem.preferredForwardBufferDuration = 1
 
             DispatchQueue.main.async {
                 guard urlString == self.loading else { return }
@@ -357,7 +373,9 @@ final class MediaCenter: NSObject {
     private func install(_ newItem: AVPlayerItem, src urlString: String, at pageTime: Double, play: Bool) {
         player?.pause()
         let p = AVPlayer(playerItem: newItem)
-        p.automaticallyWaitsToMinimizeStalling = true
+        // 不为了「最少卡顿」等满缓冲：换歌后越快出声越好，这一路是本地/局域网流，
+        // 等缓冲反而变成用户听到的「空两秒」。
+        p.automaticallyWaitsToMinimizeStalling = false
         player = p
         item = newItem
         src = urlString
@@ -365,7 +383,10 @@ final class MediaCenter: NSObject {
         bindSession(p)
         // 先对齐到页面那条时间线，再出声：差个几百毫秒听不出来，但别一开始就错一拍。
         if pageTime > 0.5 { seekNative(to: pageTime) }
-        if play { try? AVAudioSession.sharedInstance().setActive(true); p.play() }
+        if play {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            p.playImmediately(atRate: 1)
+        }
         BridgeDebug.shared.native = "原生:连…"
         watchStart(urlString)
     }
@@ -681,7 +702,7 @@ final class MediaCenter: NSObject {
             self.send(self.playing ? "pause" : "play")
             return .success
         }
-        c.nextTrackCommand.addTarget { _ in self.send("next"); return .success }
+        c.nextTrackCommand.addTarget { _ in self.next(); return .success }
         c.previousTrackCommand.addTarget { _ in self.previous(); return .success }
         c.stopCommand.addTarget { _ in self.send("stop"); return .success }
         c.changePlaybackPositionCommand.addTarget { event in
