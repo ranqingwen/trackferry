@@ -18,7 +18,7 @@ struct WebViewScreen: View {
             }
         }
         .background(PAGE.ignoresSafeArea())
-        .onChange(of: phase) { _, newPhase in
+        .onChange(of: phase) { newPhase in
             if newPhase == .active { shell.cameForeground() }
         }
     }
