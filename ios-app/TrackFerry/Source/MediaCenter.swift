@@ -6,28 +6,21 @@ import WebKit
 /**
  * 锁屏的补全者。
  *
- * 两个已知事实决定了这里的写法：
+ * 已知的三件事决定了这里的写法：
  *
- * 1) WKWebView 一旦自己在放媒体，就会接管并覆盖应用写进 MPNowPlayingInfoCenter
- *    的一切（社区公认，连锁屏标题都只认页面的 document.title）。所以「原生写
- *    封面」在 WKWebView 里注定被抹掉——封面只能由页面交上去。
+ * 1) 页面照样由 WebKit 放音（EQ、进度、自动接歌都在页面里，搬不出来）。所以锁屏的
+ *    标题/歌手/上一首下一首交给 WebKit 自己的 mediaSession 走——和 Safari 同一引擎，
+ *    原作者的 ±10 秒修复也就直接生效。
  *
- * 2) iOS 16.1 的 WebKit 不会替页面去取封面图（Safari 同病，锁屏只剩灰块），
- *    新系统已修。绕法是：原生带着登录 Cookie 把封面取下来，缩到 300px 的 JPEG，
- *    转成 data: URL 写回页面的 mediaSession.metadata——图是现成的，WebKit 不用
- *    再联网取，旧系统取图失败的那一环也就绕开了。页面之后若因换歌/拖进度重设了
- *    metadata（变回 http 地址），轮询会在几秒内再注入一次。
+ * 2) iOS 16.1 的 WebKit 不替页面取封面图（Safari 同病，锁屏只剩灰块），新系统已修。
+ *    绕法有两层：把封面以 data: URL 注回页面 metadata；同时原生也写一份带封面的
+ *    Now Playing（每秒重申）。哪条通，锁屏就用哪条。
  *
- * 标题与歌手由页面自身如实上报，WebKit 会搬上锁屏；这里再把 document.title 同步
- * 成「歌名 - 歌手」，让 WebKit 那份回退信息也不会显示成 TrackFerry。
- *
- * 原生仍写一份完整的 Now Playing（歌名/歌手/封面/进度）作兜底：新系统上若 WebKit
- * 让位，它会生效；旧系统上被覆盖也无害。锁屏按键同样注册在原生，经
- * `window.__trackferryMedia` 交还页面，换歌暂停仍是页面自己决定。
- *
- * 音频会话：attach 时（还没放歌）就把 .playback 类别设好并激活一次——此刻没有
- * 音频在放，不会打断谁。后台播放的根子则在 WebView 的 allowsBackgroundMediaPlayback
- * 上（见 WebViewScreen.swift）：不放它，锁屏就会暂停。
+ * 3) 真正的病根是「后台被系统挂起」：一旦应用被挂起，页面音频停、原生写锁屏也停，
+ *    于是既没声也没封面。所以这里的重点是——后台一直活着，并且每秒把锁屏信息重申
+ *    一次。能否活着由 WebView 的 allowsBackgroundMediaPlayback 决定（见
+ *    WebViewScreen.swift）；万一那个开关在这台机器上根本设不进去，就退到静音保活：
+ *    一个音量为 0 的循环音轨把音频会话钉住，系统就不会挂起应用。
  */
 final class MediaCenter {
 
@@ -55,25 +48,42 @@ final class MediaCenter {
     private var artURL = ""
     private var lastShownTitle = ""
     private var pollTimer: Timer?
+    private var ticker: Timer?
+    private var ticks = 0
     private weak var web: WKWebView?
     private var bound = false
-    private var ticker: Timer?
+    private var watching = false
+
+    // ---- 后台存活观测（诊断用，确认后删）----
+    private var inBackground = false
+    private var aliveTicks = 0
+    private var stolen = 0
+    private var wasPlaying = false
+    private var aliveTimer: Timer?
+
+    // ---- 兜底保活：音量为 0 的循环音轨 ----
+    private var silent: AVAudioPlayer?
 
     // ---- 挂载与会话 ----
 
     func attach(_ web: WKWebView?) {
         self.web = web
         let session = AVAudioSession.sharedInstance()
+        // 后台开关设进去了，就大大方方用 .playback（独占，锁屏控件归这个应用）；
+        // 设不进去要靠静音保活顶着，此时得允许混音，否则会把网页那一路声音压掉。
+        let backgroundOK = BridgeDebug.shared.pref == "prefs" || BridgeDebug.shared.pref == "config"
         if session.category != .playback {
-            try? session.setCategory(.playback, mode: .default)
+            try? session.setCategory(.playback, mode: .default, options: backgroundOK ? [] : [.mixWithOthers])
         }
         try? session.setActive(true)
+        watchLifecycle()
         startPoll()
     }
 
     /// 切后台那一刻再激活一次，给后台播放上双保险。
     func enteringBackground() {
         try? AVAudioSession.sharedInstance().setActive(true)
+        if let silent, !silent.isPlaying { silent.play() }
     }
 
     func reset() {
@@ -86,6 +96,7 @@ final class MediaCenter {
         lastShownTitle = ""
         stamp = nil
         stopTicker()
+        stopSilent()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
@@ -111,13 +122,22 @@ final class MediaCenter {
             lastShownTitle = ""
             stamp = nil
             stopTicker()
+            stopSilent()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
             return
         }
 
+        let nowPlaying = (s.playing ?? false) && !(s.waiting ?? false)
+        // 在后台被掐掉的那一次：页面从「在放」变成「没放」。
+        if inBackground && wasPlaying && !nowPlaying {
+            stolen += 1
+            BridgeDebug.shared.stolen = stolen
+        }
+        wasPlaying = nowPlaying
+
         loaded = true
-        playing = (s.playing ?? false) && !(s.waiting ?? false)
+        playing = nowPlaying
         last = s
         stamp = Date()
 
@@ -146,9 +166,10 @@ final class MediaCenter {
         registerCommands()
         publish()
         startTicker()
+        if playing { startSilent() } else { stopSilent() }
     }
 
-    // ---- 原生兜底的那份 Now Playing ----
+    // ---- 原生那份 Now Playing（带封面，每秒重申）----
 
     private func publish() {
         guard loaded, let s = last else { return }
@@ -186,6 +207,14 @@ final class MediaCenter {
             c.skipForwardCommand.isEnabled = false
             c.skipBackwardCommand.isEnabled = false
             self.publish()
+            if self.playing { self.startSilent() }
+            self.ticks += 1
+            // 每三秒问一次：我们写进去的封面还在不在（被 WebKit 抹掉了就会变成「抹」）。
+            if self.ticks % 3 == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    self?.verifyArt()
+                }
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
@@ -194,6 +223,93 @@ final class MediaCenter {
     private func stopTicker() {
         ticker?.invalidate()
         ticker = nil
+    }
+
+    /// 写进去之后再看一眼：还在就说明没被谁覆盖，没了就说明锁屏信息被别人抢了。
+    private func verifyArt() {
+        guard loaded, art != nil else { return }
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        BridgeDebug.shared.lock = (info?[MPMediaItemPropertyArtwork] != nil) ? "有" : "抹"
+    }
+
+    // ---- 后台存活观测 ----
+
+    private func watchLifecycle() {
+        guard !watching else { return }
+        watching = true
+        let c = NotificationCenter.default
+        c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.inBackground = true
+            self.aliveTicks = 0
+            self.stolen = 0
+            BridgeDebug.shared.stolen = 0
+            self.startAliveTimer()
+            self.enteringBackground()
+        }
+        c.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.inBackground = false
+            self.stopAliveTimer()
+            if self.aliveTicks > 0 {
+                BridgeDebug.shared.bg = "后台活了\(self.aliveTicks)s，被掐\(self.stolen)次"
+            }
+        }
+    }
+
+    /// 后台期间每秒加一。数字还在涨，就说明应用没被挂起——这是这轮的关键证据。
+    private func startAliveTimer() {
+        aliveTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.aliveTicks += 1
+            BridgeDebug.shared.alive = self.aliveTicks
+        }
+        RunLoop.main.add(t, forMode: .common)
+        aliveTimer = t
+    }
+
+    private func stopAliveTimer() {
+        aliveTimer?.invalidate()
+        aliveTimer = nil
+    }
+
+    // ---- 兜底保活：无声循环音轨 ----
+
+    /// 万一把 WebView 的后台开关在这台机器上设不进去，就靠它把音频会话钉住：
+    /// 音量为 0 的一秒静音循环，系统认为应用在放音，就不会挂起它。
+    private func startSilent() {
+        guard BridgeDebug.shared.pref != "prefs", BridgeDebug.shared.pref != "config" else { return }
+        if let silent { if !silent.isPlaying { silent.play() }; return }
+        guard let data = Self.silentWav() else { return }
+        guard let p = try? AVAudioPlayer(data: data) else { return }
+        p.numberOfLoops = -1
+        p.volume = 0
+        p.prepareToPlay()
+        p.play()
+        silent = p
+        BridgeDebug.shared.pref = "静音保活"
+    }
+
+    private func stopSilent() {
+        silent?.stop()
+        silent = nil
+    }
+
+    /// 44 字节头 + 一秒 8kHz 单声道 16bit 的静音。
+    private static func silentWav() -> Data? {
+        let rate: UInt32 = 8000
+        let samples: UInt32 = rate
+        let dataBytes = samples * 2
+        var d = Data()
+        func str(_ s: String) { d.append(contentsOf: Array(s.utf8)) }
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        str("RIFF"); u32(36 + dataBytes); str("WAVE")
+        str("fmt "); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+        str("data"); u32(dataBytes)
+        d.append(Data(count: Int(dataBytes)))
+        return d
     }
 
     // ---- 封面：取下来 → 缩到 300px → 注回页面 ----

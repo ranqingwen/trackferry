@@ -1,5 +1,8 @@
 import SwiftUI
 import WebKit
+#if canImport(ObjectiveC)
+import ObjectiveC
+#endif
 
 /// 页面底色，与网页的底色一致，启动和重建时不先闪一下白。
 let PAGE = Color(red: 0x0d / 255, green: 0x14 / 255, blue: 0x17 / 255)
@@ -13,8 +16,13 @@ final class BridgeDebug: ObservableObject {
     @Published var count = 0        // 收到网页推来的 media(json) 条数
     @Published var title = "-"      // 页面 mediaSession 里的歌名
     @Published var state = "-"      // 页面 mediaSession 的播放状态
-    @Published var art = "-"        // 封面取到没有（OK/无/－）
+    @Published var art = "-"        // 封面取到没有（取到/已注入/注入:xxx）
     @Published var error = "-"      // 页面最近一条 console.error
+    @Published var pref = "?"       // 后台开关设进了哪里（prefs/config/无）
+    @Published var alive = 0        // 后台期间活过的秒数，还在涨就是没被挂起
+    @Published var stolen = 0       // 后台播放被系统掐掉的次数
+    @Published var lock = "-"       // 我们写的封面还在不在锁屏信息里（有/抹）
+    @Published var bg = ""          // 上一次从后台回来的小结
 }
 
 /// 网页那一层，没有任何工具栏：地址栏、刷新按钮、标题条一概没有，剩下的只有页面本身。
@@ -47,7 +55,9 @@ struct WebViewScreen: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
             Text("曲:\(debug.title) 态:\(debug.state) 封面:\(debug.art)")
-            Text("页错:\(debug.error)")
+            Text("后台:\(debug.pref) 活:\(debug.alive)s 掐:\(debug.stolen) 锁屏图:\(debug.lock)")
+            if !debug.bg.isEmpty { Text(debug.bg) }
+            if debug.error != "-" { Text("页错:\(debug.error)") }
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .foregroundStyle(.yellow.opacity(0.85))
@@ -127,18 +137,21 @@ struct PlaybackWebView: UIViewRepresentable {
             // 登录要跨启动留着：用持久化的数据仓。
             configuration.websiteDataStore = .default()
 
-            // 关键：WKWebView 默认会在应用进入后台/锁屏时暂停页面媒体，哪怕 Info.plist
-            // 声明了 audio 后台模式。这个 WebKit 内部偏好打开后，网页音频才有资格在
-            // 后台继续——Safari 作为浏览器自带这个能力，所以网页版锁屏不会暂停。
-            // 名字不在公开 API 里，先探测再设，老系统上不存在也不会崩。
-            let prefs: NSObject = configuration.preferences
-            for key in ["allowsBackgroundMediaPlayback", "_allowsBackgroundMediaPlayback"] {
-                let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + String(key.dropFirst()) + ":")
-                if prefs.responds(to: setter) {
-                    prefs.setValue(true, forKey: key)
-                    break
-                }
-            }
+            // 关键：WKWebView 默认会在应用进入后台/锁屏时把页面媒体掐掉（连应用一起被
+            // 系统挂起），哪怕 Info.plist 声明了 audio 后台模式。这个 WebKit 内部开关打
+            // 开后网页音频才有资格在后台继续——Safari 作为浏览器自带这个能力，所以网页
+            // 版锁屏不会暂停。
+            //
+            // 踩过的坑：这个键在多数系统上只有实例变量、没有 setter，用 responds(to:)
+            // 探测会拿到 NO 然后静默跳过（上一版就是这样白设了一场）。这里直接看 ivar，
+            // 设完再把结果写进诊断条，一眼能看出到底设进没设进。
+            let prefOK = Self.forceTrue(configuration.preferences,
+                                        key: "allowsBackgroundMediaPlayback",
+                                        ivar: "_allowsBackgroundMediaPlayback")
+            let configOK = prefOK ? false : Self.forceTrue(configuration,
+                                                           key: "allowsBackgroundMediaPlayback",
+                                                           ivar: "_allowsBackgroundMediaPlayback")
+            BridgeDebug.shared.pref = prefOK ? "prefs" : (configOK ? "config" : "无")
 
             // 锁屏那座桥（后台播放保活与诊断用）。网页一进来就会探测
             // window.TrackFerryApp，所以要在它自己的脚本跑起来之前就放好。
@@ -159,6 +172,34 @@ struct PlaybackWebView: UIViewRepresentable {
             view.navigationDelegate = self
             web = view
             return view
+        }
+
+        /// 把某个 WebKit 内部开关设成 true。这些键多半没 setter 只有 ivar，
+        /// 所以先查 ivar 再 KVC，设完顺手读回来确认。
+        static func forceTrue(_ obj: NSObject, key: String, ivar: String) -> Bool {
+            let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + String(key.dropFirst()) + ":")
+            guard hasIvar(obj, ivar) || obj.responds(to: setter) else { return false }
+            obj.setValue(true, forKey: key)
+            return (obj.value(forKey: key) as? Bool) ?? true
+        }
+
+        /// 顺着继承链找有没有这个实例变量。
+        static func hasIvar(_ obj: NSObject, _ name: String) -> Bool {
+            var cls: AnyClass? = object_getClass(obj)
+            while let c = cls {
+                var count: UInt32 = 0
+                if let list = class_copyIvarList(c, &count) {
+                    for i in 0..<Int(count) {
+                        if let raw = ivar_getName(list[i]), String(cString: raw) == name {
+                            free(list)
+                            return true
+                        }
+                    }
+                    free(list)
+                }
+                cls = class_getSuperclass(c)
+            }
+            return false
         }
 
         /// 桥（后台播放与诊断用），文档开始时注入一次；页面万一从缓存恢复
