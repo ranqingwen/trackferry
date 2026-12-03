@@ -124,8 +124,10 @@ final class MediaCenter: NSObject {
         artURL = ""
         if #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession {
             s.nowPlayingInfoCenter.nowPlayingInfo = nil
+            s.nowPlayingInfoCenter.playbackState = .stopped
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
         stopNative()
         stopTicker()
         stopSilent()
@@ -397,6 +399,10 @@ final class MediaCenter: NSObject {
         BridgeDebug.shared.native = "原生:放"
         mutePage()
         detachPageHandlers()
+        // 刚换歌这两秒半不对齐时间线。页面那边的音频还在加载，currentTime 会在
+        // 0 和 1 秒之间来回跳；轮询追着它 seek，听起来就是「前 1 秒反复播几次」。
+        // 等它稳下来再接管对齐。
+        suppressAlignUntil = Date().addingTimeInterval(2.5)
         // WebKit 会给网页媒体维护一份共享音频会话，可能带 .mixWithOthers；
         // 而 mixable 的会话永远不会被系统选成「正在播放的应用」，锁屏卡片上的点击
         // 也就不会回到本应用。接管这一刻把会话重新断言成一份干净的 .playback。
@@ -543,10 +549,19 @@ final class MediaCenter: NSObject {
         }
         // 有会话就只写会话那一份：两边都写会让系统归属判断摇摆，
         // 「点标题打开应用」反而可能失效。没有会话（iOS 16 以下 / 未绑上）才退回全局。
+        //
+        // playbackState 必须显式给。iOS 13 以后系统拿它来判断「这个应用到底在不在播」，
+        // 不给的话默认是 .stopped——信息写进去了，但 mediaremoted 不认为这是一个
+        // 正在播放的应用，锁屏卡片就可能不是它。这也是探针「有声音、锁屏没播放器」
+        // 暴露出来的那件事。
+        let nowState: MPNowPlayingInfoCenter.PlaybackState = playing ? .playing : .paused
         if #available(iOS 16.0, *), let sess = npSession as? MPNowPlayingSession {
             sess.nowPlayingInfoCenter.nowPlayingInfo = info
+            sess.nowPlayingInfoCenter.playbackState = nowState
         } else {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            let center = MPNowPlayingInfoCenter.default()
+            center.nowPlayingInfo = info
+            center.playbackState = nowState
         }
     }
 

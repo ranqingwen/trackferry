@@ -12,6 +12,7 @@
 // 播放的是一条本地生成的轻音轨，不联网、不需要登录，装上就能测。
 
 import SwiftUI
+import UIKit
 import AVFoundation
 import MediaPlayer
 
@@ -86,7 +87,9 @@ final class ProbeCore: ObservableObject {
         queue = nil
         looper = nil
         running = false
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = nil
+        center.playbackState = .stopped
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         status = "已停止。"
     }
@@ -108,10 +111,35 @@ final class ProbeCore: ObservableObject {
             MPMediaItemPropertyArtist: "点这里能打开应用吗",
             MPMediaItemPropertyAlbumTitle: "探针",
             MPMediaItemPropertyPlaybackDuration: Self.seconds,
+            MPMediaItemPropertyArtwork: Self.artwork(),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, min(elapsed, Self.seconds)),
-            MPNowPlayingInfoPropertyPlaybackRate: queue?.rate == 0 ? 0.0 : 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        // 第一版漏了这一行，结果「有声音、锁屏上没有播放器」：iOS 13 以后系统
+        // 靠 playbackState 判断这个应用在不在播，漏了就当 .stopped 处理。
+        center.playbackState = .playing
+    }
+
+    /// 锁屏卡片上一块纯色图。有封面这件事本身也会影响系统愿不愿意展示这张卡片。
+    private static func artwork() -> MPMediaItemArtwork? {
+        let size = CGSize(width: 600, height: 600)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor(red: 0.03, green: 0.30, blue: 0.36, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let text = "TF" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 220, weight: .bold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.9),
+            ]
+            let box = text.size(withAttributes: attrs)
+            text.draw(at: CGPoint(x: (size.width - box.width) / 2,
+                                  y: (size.height - box.height) / 2), withAttributes: attrs)
+        }
+        return MPMediaItemArtwork(boundsSize: size) { _ in image }
     }
 
     /// 本地生成一条很轻的 220Hz 音轨。要点是「有声音」——完全静音的音轨不参与
@@ -127,26 +155,28 @@ final class ProbeCore: ObservableObject {
         }
     }
 
-    private static func wav(seconds: Double, rate: Double = 8000) -> Data {
+    private static func wav(seconds: Double, rate: Double = 44100) -> Data {
         let frames = Int(seconds * rate)
+        let bytes = frames * 2          // 16bit 单声道
         var d = Data()
         func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
         func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
         d.append(contentsOf: Array("RIFF".utf8))
-        u32(UInt32(36 + frames))
+        u32(UInt32(36 + bytes))
         d.append(contentsOf: Array("WAVEfmt ".utf8))
         u32(16)                      // fmt 块大小
         u16(1)                       // PCM
         u16(1)                       // 单声道
         u32(UInt32(rate))            // 采样率
-        u32(UInt32(rate))            // 每秒字节数（8bit 单声道）
-        u16(1)                       // 块对齐
-        u16(8)                       // 位深
+        u32(UInt32(rate * 2))        // 每秒字节数
+        u16(2)                       // 块对齐
+        u16(16)                      // 位深
         d.append(contentsOf: Array("data".utf8))
-        u32(UInt32(frames))
+        u32(UInt32(bytes))
         for i in 0..<frames {
-            let v = sin(2 * Double.pi * 220 * Double(i) / rate)
-            d.append(UInt8(clamping: 128 + Int(v * 16)))
+            let v = sin(2 * Double.pi * 220 * Double(i) / rate) * 0.03
+            var s = Int16(v * 32767).littleEndian
+            withUnsafeBytes(of: &s) { d.append(contentsOf: $0) }
         }
         return d
     }
