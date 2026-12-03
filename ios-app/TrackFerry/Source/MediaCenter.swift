@@ -1,4 +1,5 @@
 import AVFoundation
+import Intents
 import MediaPlayer
 import UIKit
 import WebKit
@@ -295,13 +296,27 @@ final class MediaCenter: NSObject {
             send(dir)
             return
         }
-        suppressAlignUntil = Date().addingTimeInterval(1.5)
+        suppressAlignUntil = Date().addingTimeInterval(2.0)
         lastSeek = Date()
-        let js = "(function(){"
-            + "var a=document.querySelector('audio');"
-            + "if(a){try{a.currentTime=0;}catch(e){}}"
-            + "try{window.__trackferryMedia&&window.__trackferryMedia('\(dir)');}catch(e){}"
-            + "})()"
+        // 关键：把位置归零本身也是一次 seek。页面里的 where() 在 audio.seeking 为真时
+        // 不读元素时间，而是回退到 s.at——也就是你刚拖到的那个位置。于是「上一曲」又
+        // 判成「位置超过 4 秒 → 只回本曲开头」，表现就是：进度条归零，歌不变。
+        // （拖动过进度条之后必现，没拖过时偶尔才中。）
+        // 所以这里等这一次 seek 真正落定（!a.seeking），再发 previous。
+        let js = """
+        (function(){
+          var a = document.querySelector('audio');
+          function fire(){ try{ window.__trackferryMedia && window.__trackferryMedia('\(dir)'); }catch(e){} }
+          if (!a) return fire();
+          try { a.currentTime = 0; } catch (e) { return fire(); }
+          var n = 0;
+          (function wait(){
+            n++;
+            if ((!a.seeking && a.currentTime < 0.6) || n > 25) return fire();
+            setTimeout(wait, 20);
+          })();
+        })()
+        """
         web.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -386,6 +401,7 @@ final class MediaCenter: NSObject {
         if play {
             try? AVAudioSession.sharedInstance().setActive(true)
             p.playImmediately(atRate: 1)
+            donateMediaIntent()
         }
         BridgeDebug.shared.native = "原生:连…"
         watchStart(urlString)
@@ -555,6 +571,27 @@ final class MediaCenter: NSObject {
         return max(0, e)
     }
 
+    /// 告诉系统「这是一次由本应用发起的媒体播放」。
+    ///
+    /// 同类项目 Music Assistant 里写得很清楚：Siri / 系统的媒体应用清单，靠的是应用
+    /// 成功播放后**捐赠** `INPlayMediaIntent`——「用户是通过这个应用听音乐的」这个信号。
+    /// 没有这个信号，锁屏卡片虽然画的是我们的信息（探针 ① 已证明能画），
+    /// 但「点歌名打开应用」这一步系统不知道要唤起谁，于是按了没反应。
+    /// 捐赠是白送的：失败也只是没生效，不影响播放。
+    private var lastDonation = Date.distantPast
+
+    private func donateMediaIntent() {
+        guard Date().timeIntervalSince(lastDonation) > 20 else { return }
+        lastDonation = Date()
+        let intent = INPlayMediaIntent(mediaItems: nil,
+                                      mediaContainer: nil,
+                                      playShuffled: nil,
+                                      playbackRepeatMode: .all,
+                                      resumePlayback: true)
+        let response = INPlayMediaIntentResponse(code: .success, userActivity: nil)
+        INInteraction(intent: intent, response: response).donate { _ in }
+    }
+
     private func publish() {
         guard let s = state else { return }
         var elapsed = elapsedNow
@@ -690,6 +727,8 @@ final class MediaCenter: NSObject {
         guard !bound else { return }
         bound = true
         bindCommands(MPRemoteCommandCenter.shared())
+        // 探针里验证过：只有绑按键还不够，必须先跟系统「报到」一次。
+        UIApplication.shared.beginReceivingRemoteControlEvents()
     }
 
     /// 按键挂到命令中心上。共享的那份要挂，会话自己的那份也要挂——

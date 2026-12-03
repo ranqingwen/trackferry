@@ -20,7 +20,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>14</string>
+	<string>15</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<!-- 声明「媒体应用」身份：锁屏卡片点歌名/歌手时，系统才认这是一个可以唤起的播放应用。
