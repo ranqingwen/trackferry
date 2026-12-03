@@ -287,13 +287,18 @@ struct PlaybackWebView: UIViewRepresentable {
         // 这里在捕获阶段把它截下来交给原生，和锁屏按键走同一套规则——
         // 好处是不必等用户重新部署服务端，界面上立刻就对了。
         (function () {
+          // 这份脚本在文档开始时注入一次，didFinish 里还会再补一次（防缓存恢复漏针）。
+          // 监听必须幂等：挂两遍的话一次点击会发两次 previous，表现就是「点上一首跳到上两首」。
+          // 另外用 stopImmediatePropagation——stopPropagation 只挡别的节点，挡不住挂在
+          // 同一个 document 上的第二个监听。
+          if (window.__tfPrevHooked) return;
           try {
             document.addEventListener('click', function (e) {
               var el = e.target;
               while (el && el !== document) {
                 if (el.tagName === 'BUTTON' && el.getAttribute('title') === '上一首') {
                   e.preventDefault();
-                  e.stopPropagation();
+                  e.stopImmediatePropagation();
                   try { window.webkit.messageHandlers.TrackFerryCmd.postMessage('previous'); } catch (x) {}
                   return;
                 }
