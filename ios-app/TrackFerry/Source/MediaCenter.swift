@@ -83,6 +83,9 @@ final class MediaCenter: NSObject {
     /// 这时才让页面去追原生。过了这个窗口，两台时间线对不上几乎总是因为用户
     /// 自己拖了进度条或者点了「上一曲」（页面会跳回本曲开头），必须让原生跟过去。
     private var pageCatchUpUntil = Date.distantPast
+    /// 这一小段时间里不做时间线对齐。用在「故意把页面拨到别处」的操作上
+    /// （比如按上一曲前先把页面拨回 0），免得轮询立刻又把它纠正回来。
+    private var suppressAlignUntil = Date.distantPast
 
     // ---- 后台观测（诊断用）----
     private var inBackground = false
@@ -248,7 +251,8 @@ final class MediaCenter: NSObject {
         // （前端的规则是超过 4 秒先回开头），那是用户的意图，不能被当成掉队纠正回来。
         // 所以只在「刚从后台回来」的窗口内才让页面追原生，其余时间用户操作优先。
         let now = p.currentTime().seconds
-        guard !inBackground, now.isFinite, pageTime.isFinite,
+        guard !inBackground, Date() >= suppressAlignUntil,
+              now.isFinite, pageTime.isFinite,
               abs(now - pageTime) > 1.2,
               Date().timeIntervalSince(lastSeek) > 1 else { return }
         lastSeek = Date()
@@ -259,23 +263,29 @@ final class MediaCenter: NSObject {
         }
     }
 
-    /// 「上一曲」。页面自己的规则是：位置超过 4 秒先回到本曲开头，4 秒内才真的切上一首。
+    /// 「上一曲」。
     ///
-    /// 但页面在后台被系统掐过之后，它读到的播放位置不可信（往往还是 0 或者旧值），
-    /// 于是锁屏点上一首会直接切歌，而应用内点却是回到开头——两端不一致，用户看着像随机。
-    /// 这里改用原生这一路真实的位置来判，判完再让页面同步跟进，锁屏和界面就一致了。
+    /// 页面自己的 `previous()` 里有一条规则：位置超过 4 秒先回到本曲开头，4 秒内才真的
+    /// 切上一首。那是 Apple Music / Spotify 的手感，但国内播放器（网易云、QQ 音乐）都是
+    /// 不管进度在哪、点了就直接切上一首，用户也是按那个手感在按这个按钮。
+    ///
+    /// 页面那个函数在模块闭包里，外面替换不了，但它内部的判断依据就是「当前播放位置」。
+    /// 所以先把页面位置拨回 0，紧接着再发 previous，它读到的就是 0，于是直接切歌——
+    /// 一次点击到位，也不再出现「进度条闪一下又跳回来」。
     private func previous() {
         let t = player?.currentTime().seconds ?? 0
-        if nativeOK, t.isFinite, t > 4 {
-            // 超过 4 秒：回到本曲开头。页面也拉回 0，进度条才不会停在别处。
-            seekNative(to: 0)
-            seekPage(to: 0)
-            lastSeek = Date()
-            stamp = Date()
-            publish()
+        guard nativeOK, t.isFinite, t > 4 else {
+            // 本来就在开头附近，页面自己就会切上一首。
+            send("previous")
             return
         }
-        send("previous")
+        // 这一下只拨页面，不动原生，声音不会跳。拨完的 0.6 秒内暂停时间线对齐，
+        // 否则轮询一看页面到了 0，又把原生拽回开头去。
+        suppressAlignUntil = Date().addingTimeInterval(0.6)
+        seekPage(to: 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.send("previous")
+        }
     }
 
     /// 让页面追上原生：只动页面那一条时间线，原生位置不碰。

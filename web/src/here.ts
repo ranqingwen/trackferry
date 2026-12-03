@@ -418,7 +418,11 @@ export const here = {
     else { set({ on: true, waiting: true }); sing(a); void drift(); }
   },
   next: () => go(1, true),
-  previous() { if (where() > 4000 && s.seekable.length) here.seek(0); else go(-1, true); },
+  // 上一曲永远是切上一首，不管进度走到哪儿——网易云、QQ 音乐都是这个手感。
+  // 早先这里是「超过 4 秒先回到本曲开头」，那是 Apple Music / Spotify 的手感，
+  // 但点一下只跳到开头，用起来就像按钮没反应（还得连点两下才真的切歌）。
+  // 想回到开头直接拖进度条就行。
+  previous: () => go(-1, true),
   seek(ms: number) {
     if (!audio || !loaded || !hereSong(s) || !Number.isFinite(ms)) return;
     newIntent();
