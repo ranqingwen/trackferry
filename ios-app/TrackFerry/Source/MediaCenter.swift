@@ -103,10 +103,13 @@ final class MediaCenter: NSObject {
         stamp = Date()
         art = nil
         artURL = ""
+        if #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession {
+            s.nowPlayingInfoCenter.nowPlayingInfo = nil
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         stopNative()
         stopTicker()
         stopSilent()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
@@ -449,11 +452,13 @@ final class MediaCenter: NSObject {
         if let art {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
         }
-        // 会话自己那份优先写：系统据此认定「这是本应用在放」。
+        // 有会话就只写会话那一份：两边都写会让系统归属判断摇摆，
+        // 「点标题打开应用」反而可能失效。没有会话（iOS 16 以下 / 未绑上）才退回全局。
         if #available(iOS 16.0, *), let sess = npSession as? MPNowPlayingSession {
             sess.nowPlayingInfoCenter.nowPlayingInfo = info
+        } else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func startTicker() {
@@ -468,11 +473,16 @@ final class MediaCenter: NSObject {
             self.publish()
             if !self.nativeOK && self.playing { self.startSilent() }
             n += 1
-            // 每两秒回读一次：封面还在系统里，就说明锁屏信息没被 WebKit 抢回去。
+            // 每两秒回读一次：封面还在系统里，就说明锁屏信息没被别的东西盖掉。
             if n % 2 == 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                     guard let self, self.art != nil else { return }
-                    let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+                    let info: [String: Any]?
+                    if #available(iOS 16.0, *), let sess = self.npSession as? MPNowPlayingSession {
+                        info = sess.nowPlayingInfoCenter.nowPlayingInfo
+                    } else {
+                        info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+                    }
                     BridgeDebug.shared.lock = (info?[MPMediaItemPropertyArtwork] != nil) ? "有" : "抹"
                 }
             }
