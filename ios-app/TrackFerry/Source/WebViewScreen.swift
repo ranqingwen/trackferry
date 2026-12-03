@@ -177,8 +177,8 @@ struct PlaybackWebView: UIViewRepresentable {
                                    didReceive message: WKScriptMessage) {
             switch message.name {
             case "TrackFerryApp":
-                // 桥推送本身已不参与锁屏（WebKit 全权负责），这里只计数供诊断。
                 BridgeDebug.shared.count += 1
+                MediaCenter.shared.ingest(message.body as? String)
             case "TrackFerryLog":
                 let d = BridgeDebug.shared
                 d.error = String((message.body as? String)?.prefix(60) ?? "?")
