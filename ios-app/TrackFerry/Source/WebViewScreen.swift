@@ -23,6 +23,7 @@ final class BridgeDebug: ObservableObject {
     @Published var stolen = 0       // 后台播放被系统掐掉的次数
     @Published var lock = "-"       // 我们写的封面还在不在锁屏信息里（有/抹）
     @Published var bg = ""          // 上一次从后台回来的小结
+    @Published var native = "-"     // 原生播放器接管情况（原生:连…/放/失败/无声）
 }
 
 /// 网页那一层，没有任何工具栏：地址栏、刷新按钮、标题条一概没有，剩下的只有页面本身。
@@ -56,7 +57,7 @@ struct WebViewScreen: View {
             Text("包:\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
             Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
             Text("曲:\(debug.title) 态:\(debug.state) 封面:\(debug.art)")
-            Text("后台:\(debug.pref) 活:\(debug.alive)s 掐:\(debug.stolen) 锁屏图:\(debug.lock)")
+            Text("\(debug.native) 图:\(debug.lock) 后台:\(debug.pref) 活:\(debug.alive)s 掐:\(debug.stolen)")
             if !debug.bg.isEmpty { Text(debug.bg) }
             if debug.error != "-" { Text("页错:\(debug.error)") }
         }

@@ -1,28 +1,28 @@
-import AVFAudio
+import AVFoundation
 import MediaPlayer
 import UIKit
 import WebKit
 
 /**
- * 锁屏的补全者。
+ * 声音改由原生放，网页只当遥控器。
  *
- * 已知的三件事决定了这里的写法：
+ * 为什么走到这一步：WKWebView 里只要网页自己在放媒体，锁屏信息就由 WebKit 写，应用
+ * 写进去的会被它整份覆盖；而 iOS 16.1 的 WebKit 又不替网页取封面（Safari 同病），
+ * 于是锁屏永远是灰块。这条路在旧系统上堵死，试过 data:/blob: 注入、每秒重申，都被覆盖。
  *
- * 1) 页面照样由 WebKit 放音（EQ、进度、自动接歌都在页面里，搬不出来）。所以锁屏的
- *    标题/歌手/上一首下一首交给 WebKit 自己的 mediaSession 走——和 Safari 同一引擎，
- *    原作者的 ±10 秒修复也就直接生效。
+ * 所以这里换个活法——「影子播放器」：
  *
- * 2) iOS 16.1 的 WebKit 不替页面取封面图（Safari 同病，锁屏只剩灰块），新系统已修。
- *    绕法有两层：把封面以 data: URL 注回页面 metadata；同时原生也写一份带封面的
- *    Now Playing（每秒重申）。哪条通，锁屏就用哪条。
- *
- * 3) 真正的病根是「后台被系统挂起」：一旦应用被挂起，页面音频停、原生写锁屏也停，
- *    于是既没声也没封面。所以这里的重点是——后台一直活着，并且每秒把锁屏信息重申
- *    一次。能否活着由 WebView 的 allowsBackgroundMediaPlayback 决定（见
- *    WebViewScreen.swift）；万一那个开关在这台机器上根本设不进去，就退到静音保活：
- *    一个音量为 0 的循环音轨把音频会话钉住，系统就不会挂起应用。
+ * - 网页那份音频照常播放，但**静音**（`muted`，iOS 上 volume 改不动，muted 改得动）。
+ *   队列、自动接歌、歌词、进度、封面、EQ 判断、断流自愈全留在页面里，一行没改。
+ * - 原生 AVPlayer 放**同一路流**（`/api/here/audio?...`，带网页的 Cookie 取），
+ *   声音从原生出，锁屏信息就归原生写——封面、歌名、上一首/下一首、进度全部到位，
+ *   后台播放也不再依赖 WebKit 那个设不进去的内部开关。
+ * - 两边靠轮询对齐：位置差超过 1.2 秒就拉回页面那条时间线（页面是 UI 的真相）。
+ * - 锁屏按键（上一首/下一首/播放/暂停/拖进度）经 `__trackferryMedia` 交还页面，
+ *   页面自己的 mediaSession 按键在接管成功后被摘掉，避免一个键触发两次。
+ * - 原生要是放不出来（Cookie 过期、格式不支持），自动退回网页发声，绝不留个哑巴。
  */
-final class MediaCenter {
+final class MediaCenter: NSObject {
 
     static let shared = MediaCenter()
 
@@ -38,40 +38,47 @@ final class MediaCenter {
         var duration: Double?   // 毫秒
     }
 
-    private var loaded = false
-    private var playing = false
-    private var last: State?
-    private var stamp: Date?
-    private var art: UIImage?
-    private var artB64 = ""
-    private let artMIME = "image/jpeg"
-    private var artURL = ""
-    private var lastShownTitle = ""
-    private var pollTimer: Timer?
-    private var ticker: Timer?
-    private var ticks = 0
     private weak var web: WKWebView?
-    private var bound = false
-    private var watching = false
 
-    // ---- 后台存活观测（诊断用，确认后删）----
+    // ---- 页面那一份（标题、封面、进度、播放意图）----
+    private var state: State?
+    private var playing = false
+    private var stamp = Date()
+
+    // ---- 原生这一路 ----
+    private var player: AVPlayer?
+    private var item: AVPlayerItem?
+    private var src = ""        // 原生正在放的流地址
+    private var loading = ""    // 正在建的那一路
+    private var nativeOK = false
+    private var gaveUp = false
+
+    private var art: UIImage?
+    private var artURL = ""
+
+    private var poll: Timer?
+    private var ticker: Timer?
+    private var bound = false
+    private var silent: AVAudioPlayer?
+    private var lastSeek = Date.distantPast
+    private var muteTicks = 0
+    private var pageStopped = false   // 页面在后台被系统掐了，原生还在顶着
+
+    // ---- 后台观测（诊断用）----
     private var inBackground = false
     private var aliveTicks = 0
     private var stolen = 0
     private var wasPlaying = false
     private var aliveTimer: Timer?
+    private var watching = false
 
-    // ---- 兜底保活：音量为 0 的循环音轨 ----
-    private var silent: AVAudioPlayer?
-
-    // ---- 挂载与会话 ----
+    // ---- 挂载 ----
 
     func attach(_ web: WKWebView?) {
         self.web = web
         let session = AVAudioSession.sharedInstance()
-        // 注意：这里绝不能加 .mixWithOthers。混音会让系统把本应用当成「次要」音频
-        // 应用，锁屏播放器就归别人管了——信息写得再全也不显示（上一版就栽在这）。
-        // 静音保活的那条音轨和网页音频都在本应用自己的会话里，不需要混音。
+        // 现在真的由原生放音，.playback + 活跃会话就是正经音乐应用的做法；
+        // 不能加 .mixWithOthers——混音会让系统把本应用当次要音频应用，锁屏就不归它管。
         if session.category != .playback {
             try? session.setCategory(.playback, mode: .default, options: [])
         }
@@ -80,21 +87,19 @@ final class MediaCenter {
         startPoll()
     }
 
-    /// 切后台那一刻再激活一次，给后台播放上双保险。
     func enteringBackground() {
         try? AVAudioSession.sharedInstance().setActive(true)
+        if nativeOK, playing { player?.play() }
         if let silent, !silent.isPlaying { silent.play() }
     }
 
     func reset() {
-        loaded = false
+        state = nil
         playing = false
-        last = nil
+        stamp = Date()
         art = nil
-        artB64 = ""
         artURL = ""
-        lastShownTitle = ""
-        stamp = nil
+        stopNative()
         stopTicker()
         stopSilent()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -103,7 +108,6 @@ final class MediaCenter {
 
     // ---- 网页推来的播放状态 ----
 
-    /// 网页经 `window.TrackFerryApp.media(json)` 推来的状态。
     func ingest(_ json: String?) {
         guard let json, let data = json.data(using: .utf8),
               let s = try? JSONDecoder().decode(State.self, from: data) else {
@@ -111,75 +115,285 @@ final class MediaCenter {
             return
         }
 
-        // 空的 `{}`：队列空了。收起一切。
+        // 空的 `{}`：队列空了。收起一切，网页回去自己放。
         guard let title = s.title, !title.isEmpty else {
-            loaded = false
-            playing = false
-            last = nil
-            art = nil
-            artB64 = ""
-            artURL = ""
-            lastShownTitle = ""
-            stamp = nil
-            stopTicker()
-            stopSilent()
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            reset()
             return
         }
 
         let nowPlaying = (s.playing ?? false) && !(s.waiting ?? false)
-        // 在后台被掐掉的那一次：页面从「在放」变成「没放」。
+        // 后台被系统掐掉的那一次：页面从「在放」变成「没放」，而且不是换歌途中的 waiting。
+        let systemStop = inBackground && playing && !nowPlaying
+            && !(s.waiting ?? false) && nativeOK && !gaveUp
         if inBackground && wasPlaying && !nowPlaying {
             stolen += 1
             BridgeDebug.shared.stolen = stolen
         }
         wasPlaying = nowPlaying
 
-        loaded = true
-        playing = nowPlaying
-        last = s
-        stamp = Date()
+        let previousTitle = state?.title
+        state = s
+        if systemStop {
+            // 页面被挂起了，但原生这一路还在放：绝不能跟着停，否则又变成「锁屏即暂停」。
+            // 页面时间线等回前台再拉起来（见下面的 willEnterForeground）。
+            pageStopped = true
+            BridgeDebug.shared.native = "原生:放(页被掐)"
+        } else {
+            playing = nowPlaying
+            stamp = Date()
+        }
 
         let d = BridgeDebug.shared
         d.title = title
         d.state = playing ? "playing" : "paused"
 
-        // 页面标题同步成歌名：WebKit 的回退信息用的就是页面标题。
-        if title != lastShownTitle {
-            lastShownTitle = title
-            let artist = s.artist ?? ""
-            let full = artist.isEmpty ? title : "\(title) - \(artist)"
-            let escaped = full.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "\\'")
-            web?.evaluateJavaScript("document.title = '\(escaped)'", completionHandler: nil)
-        }
-
+        // 换歌：原生这一路重来过（流地址变了，轮询里会换）。封面也跟着换。
         let url = s.cover ?? ""
         if url != artURL {
             artURL = url
             art = nil
-            artB64 = ""
+            d.art = url.isEmpty ? "无" : "取…"
             if !url.isEmpty { fetchArt(url) }
+        } else if previousTitle != title, art == nil, !url.isEmpty {
+            fetchArt(url)
         }
 
         registerCommands()
         publish()
         startTicker()
-        if playing { startSilent() } else { stopSilent() }
+        if !nativeOK { if playing { startSilent() } else { stopSilent() } }
     }
 
-    // ---- 原生那份 Now Playing（带封面，每秒重申）----
+    // ---- 跟着页面走：每 0.4 秒对一次时间线 ----
+
+    private static let pageJS = """
+    (function () {
+      try {
+        var a = document.querySelector('audio');
+        if (!a) return JSON.stringify({ s: '', t: 0, p: true });
+        return JSON.stringify({ s: String(a.currentSrc || a.src || ''), t: Number(a.currentTime) || 0, p: !!a.paused });
+      } catch (e) { return JSON.stringify({ s: '', t: 0, p: true }); }
+    })()
+    """
+
+    private func startPoll() {
+        guard poll == nil else { return }
+        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in self?.follow() }
+        RunLoop.main.add(t, forMode: .common)
+        poll = t
+    }
+
+    private func follow() {
+        guard !gaveUp, let web else { return }
+        web.evaluateJavaScript(Self.pageJS) { [weak self] result, _ in
+            guard let self, let s = result as? String,
+                  let data = s.data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let url = j["s"] as? String, !url.isEmpty else { return }
+            let at = (j["t"] as? Double) ?? 0
+            let paused = (j["p"] as? Bool) ?? true
+            DispatchQueue.main.async {
+                self.apply(url: url, at: at, pagePlaying: !paused)
+            }
+        }
+    }
+
+    private func apply(url: String, at pageTime: Double, pagePlaying: Bool) {
+        if url != src {
+            if url != loading { switchTo(url, at: pageTime, play: pagePlaying) }
+            return
+        }
+        guard nativeOK, let p = player else { return }
+        // 页面偶尔会重建 audio 元素（换歌、软刷新），静音会跟着丢——定期重申一次。
+        muteTicks += 1
+        if muteTicks % 5 == 0 { mutePage() }
+        // 页面在后台被系统掐住时，它的时间和状态都不可信：这一段完全听原生的。
+        guard !pageStopped else {
+            if playing, p.rate == 0 { p.play() }
+            return
+        }
+        if pagePlaying, p.rate == 0 { p.play() }
+        if !pagePlaying, p.rate != 0 { p.pause() }
+        // 漂了才拉：来回微调反而会有咔哒声。后台不动它，免得把前面的时间拉回来。
+        let now = p.currentTime().seconds
+        if !inBackground, now.isFinite, abs(now - pageTime) > 1.2,
+           Date().timeIntervalSince(lastSeek) > 2 {
+            lastSeek = Date()
+            seekNative(to: pageTime)
+        }
+    }
+
+    private func seekNative(to seconds: Double) {
+        guard let p = player, seconds.isFinite, seconds >= 0 else { return }
+        p.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+               toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    // ---- 换流：同一路流，带网页的 Cookie ----
+
+    private func switchTo(_ urlString: String, at pageTime: Double, play: Bool) {
+        guard let url = URL(string: urlString), url.host != nil else { return }
+        loading = urlString
+        let store = web?.configuration.websiteDataStore ?? WKWebsiteDataStore.default()
+        store.httpCookieStore.getAllCookies { [weak self] cookies in
+            guard let self else { return }
+            let host = url.host ?? ""
+            let mine = cookies.filter { c in
+                let d = c.domain
+                let bare = d.hasPrefix(".") ? String(d.dropFirst()) : d
+                return d == host || bare == host || host.hasSuffix(bare)
+            }
+            let header = mine.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            // 双保险：既塞共享 Cookie（部分系统的 AVFoundation 会读），也直接挂请求头。
+            HTTPCookieStorage.shared.setCookies(cookies, for: url, mainDocumentURL: nil)
+
+            var options: [String: Any] = [:]
+            if !header.isEmpty {
+                options["AVURLAssetHTTPHeaderFieldsKey"] = ["Cookie": header]
+            }
+            let asset = AVURLAsset(url: url, options: options)
+            let newItem = AVPlayerItem(asset: asset)
+            newItem.preferredForwardBufferDuration = 6
+
+            DispatchQueue.main.async {
+                guard urlString == self.loading else { return }
+                self.install(newItem, src: urlString, at: pageTime, play: play)
+            }
+        }
+    }
+
+    private func install(_ newItem: AVPlayerItem, src urlString: String, at pageTime: Double, play: Bool) {
+        player?.pause()
+        let p = AVPlayer(playerItem: newItem)
+        p.automaticallyWaitsToMinimizeStalling = true
+        player = p
+        item = newItem
+        src = urlString
+        nativeOK = false
+        // 先对齐到页面那条时间线，再出声：差个几百毫秒听不出来，但别一开始就错一拍。
+        if pageTime > 0.5 { seekNative(to: pageTime) }
+        if play { try? AVAudioSession.sharedInstance().setActive(true); p.play() }
+        BridgeDebug.shared.native = "原生:连…"
+        watchStart(urlString)
+    }
+
+    /// 看它到底有没有真的放出声音。放不出来就退回网页发声，绝不留个哑巴。
+    private func watchStart(_ urlString: String) {
+        chase(urlString, tries: 0)
+    }
+
+    private func chase(_ urlString: String, tries: Int) {
+        guard src == urlString, !nativeOK else { return }
+        if let item, item.status == .failed {
+            giveUp("失败")
+            return
+        }
+        let t = player?.currentTime().seconds ?? 0
+        let running = (player?.timeControlStatus ?? .paused) == .playing
+        if running || (t.isFinite && t > 0.2) {
+            takeOver()
+            return
+        }
+        if tries >= 20 {   // 8 秒还没出声
+            giveUp("无声")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.chase(urlString, tries: tries + 1)
+        }
+    }
+
+    /// 接管成功：把网页那份音频静音（它的时间线继续走，UI 一切照旧）。
+    private func takeOver() {
+        nativeOK = true
+        stopSilent()
+        BridgeDebug.shared.native = "原生:放"
+        mutePage()
+        detachPageHandlers()
+        publish()
+    }
+
+    private func giveUp(_ why: String) {
+        gaveUp = true
+        nativeOK = false
+        BridgeDebug.shared.native = "原生:\(why)"
+        stopNative()
+        unmutePage()
+        if playing { startSilent() }
+    }
+
+    private func stopNative() {
+        player?.pause()
+        player = nil
+        item = nil
+        src = ""
+        loading = ""
+        nativeOK = false
+    }
+
+    private static let muteJS = """
+    (function () {
+      try {
+        var a = document.querySelector('audio');
+        if (!a) return 'no';
+        a.muted = true;
+        return a.muted ? 'ok' : 'no';
+      } catch (e) { return 'err'; }
+    })()
+    """
+
+    private static let unmuteJS = """
+    (function () {
+      try {
+        var a = document.querySelector('audio');
+        if (!a) return 'no';
+        a.muted = false;
+        return 'ok';
+      } catch (e) { return 'err'; }
+    })()
+    """
+
+    /// 摘掉页面自己注册的锁屏按键：现在锁屏归原生，一个键不能触发两次。
+    /// 只关按键，不动 metadata/playbackState——页面还要靠它们记状态。
+    private static let detachJS = """
+    (function () {
+      try {
+        var ms = navigator.mediaSession;
+        if (!ms) return 'no';
+        ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto', 'stop', 'seekbackward', 'seekforward']
+          .forEach(function (k) { try { ms.setActionHandler(k, null); } catch (e) {} });
+        return 'ok';
+      } catch (e) { return 'err'; }
+    })()
+    """
+
+    private func mutePage() {
+        web?.evaluateJavaScript(Self.muteJS) { result, _ in
+            BridgeDebug.shared.native = (result as? String == "ok") ? "原生:放" : "原生:放(页未静音)"
+        }
+    }
+
+    private func unmutePage() {
+        web?.evaluateJavaScript(Self.unmuteJS, completionHandler: nil)
+    }
+
+    private func detachPageHandlers() {
+        web?.evaluateJavaScript(Self.detachJS, completionHandler: nil)
+    }
+
+    // ---- 原生那份 Now Playing（这次是我们自己的，不用抢）----
+
+    private var elapsedNow: Double {
+        if nativeOK, let t = player?.currentTime().seconds, t.isFinite, t >= 0 { return t }
+        var e = (state?.position ?? 0) / 1000
+        if playing { e += Date().timeIntervalSince(stamp) }
+        return max(0, e)
+    }
 
     private func publish() {
-        guard loaded, let s = last else { return }
-        var elapsed = (s.position ?? 0) / 1000
-        if playing, let stamp {
-            elapsed += Date().timeIntervalSince(stamp)
-        }
-        if let d = s.duration, d > 0 {
-            elapsed = min(max(0, elapsed), d / 1000)
-        }
+        guard let s = state else { return }
+        var elapsed = elapsedNow
+        if let d = s.duration, d > 0 { elapsed = min(elapsed, d / 1000) }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: s.title ?? "",
             MPMediaItemPropertyArtist: s.artist ?? "",
@@ -189,9 +403,7 @@ final class MediaCenter {
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
-        if let d = s.duration, d > 0 {
-            info[MPMediaItemPropertyPlaybackDuration] = d / 1000
-        }
+        if let d = s.duration, d > 0 { info[MPMediaItemPropertyPlaybackDuration] = d / 1000 }
         if let art {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
         }
@@ -200,19 +412,22 @@ final class MediaCenter {
 
     private func startTicker() {
         guard ticker == nil else { return }
+        var n = 0
         let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            guard self.loaded else { self.stopTicker(); return }
+            guard self.state != nil else { self.stopTicker(); return }
             let c = MPRemoteCommandCenter.shared()
             c.skipForwardCommand.isEnabled = false
             c.skipBackwardCommand.isEnabled = false
             self.publish()
-            if self.playing { self.startSilent() }
-            self.ticks += 1
-            // 每三秒问一次：我们写进去的封面还在不在（被 WebKit 抹掉了就会变成「抹」）。
-            if self.ticks % 3 == 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                    self?.verifyArt()
+            if !self.nativeOK && self.playing { self.startSilent() }
+            n += 1
+            // 每两秒回读一次：封面还在系统里，就说明锁屏信息没被 WebKit 抢回去。
+            if n % 2 == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self, self.art != nil else { return }
+                    let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+                    BridgeDebug.shared.lock = (info?[MPMediaItemPropertyArtwork] != nil) ? "有" : "抹"
                 }
             }
         }
@@ -225,94 +440,7 @@ final class MediaCenter {
         ticker = nil
     }
 
-    /// 写进去之后再看一眼：还在就说明没被谁覆盖，没了就说明锁屏信息被别人抢了。
-    private func verifyArt() {
-        guard loaded, art != nil else { return }
-        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
-        BridgeDebug.shared.lock = (info?[MPMediaItemPropertyArtwork] != nil) ? "有" : "抹"
-    }
-
-    // ---- 后台存活观测 ----
-
-    private func watchLifecycle() {
-        guard !watching else { return }
-        watching = true
-        let c = NotificationCenter.default
-        c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.inBackground = true
-            self.aliveTicks = 0
-            self.stolen = 0
-            BridgeDebug.shared.stolen = 0
-            self.startAliveTimer()
-            self.enteringBackground()
-        }
-        c.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.inBackground = false
-            self.stopAliveTimer()
-            if self.aliveTicks > 0 {
-                BridgeDebug.shared.bg = "后台活了\(self.aliveTicks)s，被掐\(self.stolen)次"
-            }
-        }
-    }
-
-    /// 后台期间每秒加一。数字还在涨，就说明应用没被挂起——这是这轮的关键证据。
-    private func startAliveTimer() {
-        aliveTimer?.invalidate()
-        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.aliveTicks += 1
-            BridgeDebug.shared.alive = self.aliveTicks
-        }
-        RunLoop.main.add(t, forMode: .common)
-        aliveTimer = t
-    }
-
-    private func stopAliveTimer() {
-        aliveTimer?.invalidate()
-        aliveTimer = nil
-    }
-
-    // ---- 兜底保活：无声循环音轨 ----
-
-    /// 万一把 WebView 的后台开关在这台机器上设不进去，就靠它把音频会话钉住：
-    /// 音量为 0 的一秒静音循环，系统认为应用在放音，就不会挂起它。
-    private func startSilent() {
-        guard BridgeDebug.shared.pref != "prefs", BridgeDebug.shared.pref != "config" else { return }
-        if let silent { if !silent.isPlaying { silent.play() }; return }
-        guard let data = Self.silentWav() else { return }
-        guard let p = try? AVAudioPlayer(data: data) else { return }
-        p.numberOfLoops = -1
-        p.volume = 0
-        p.prepareToPlay()
-        p.play()
-        silent = p
-        BridgeDebug.shared.pref = "静音保活"
-    }
-
-    private func stopSilent() {
-        silent?.stop()
-        silent = nil
-    }
-
-    /// 44 字节头 + 一秒 8kHz 单声道 16bit 的静音。
-    private static func silentWav() -> Data? {
-        let rate: UInt32 = 8000
-        let samples: UInt32 = rate
-        let dataBytes = samples * 2
-        var d = Data()
-        func str(_ s: String) { d.append(contentsOf: Array(s.utf8)) }
-        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
-        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
-        str("RIFF"); u32(36 + dataBytes); str("WAVE")
-        str("fmt "); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
-        str("data"); u32(dataBytes)
-        d.append(Data(count: Int(dataBytes)))
-        return d
-    }
-
-    // ---- 封面：取下来 → 缩到 300px → 注回页面 ----
+    // ---- 封面 ----
 
     private func fetchArt(_ url: String) {
         guard let u = URL(string: url) else { return }
@@ -324,21 +452,19 @@ final class MediaCenter {
                 .filter { $0.domain == host || $0.domain == ".\(host)" || host.hasSuffix($0.domain) }
                 .map { "\($0.name)=\($0.value)" }
                 .joined(separator: "; ")
-            if !header.isEmpty {
-                request.setValue(header, forHTTPHeaderField: "Cookie")
-            }
+            if !header.isEmpty { request.setValue(header, forHTTPHeaderField: "Cookie") }
             URLSession.shared.dataTask(with: request) { data, _, _ in
-                guard let data, let image = UIImage(data: data) else { return }
-                // 300px 的 JPEG：锁屏上够清楚，base64 只有几十 KB，旧系统也不会嫌大。
-                let small = Self.downscale(image, to: 300)
-                guard let jpeg = small.jpegData(compressionQuality: 0.72) else { return }
+                guard let data, let image = UIImage(data: data) else {
+                    DispatchQueue.main.async { BridgeDebug.shared.art = "取图失败" }
+                    return
+                }
+                // 锁屏上够清楚就行，太大只会拖慢写入。
+                let big = Self.downscale(image, to: 600)
                 DispatchQueue.main.async {
                     guard let self, url == self.artURL else { return }
-                    self.art = small
-                    self.artB64 = jpeg.base64EncodedString()
-                    BridgeDebug.shared.art = "取到"
+                    self.art = big
+                    BridgeDebug.shared.art = "OK"
                     self.publish()
-                    self.injectArtwork()
                 }
             }.resume()
         }
@@ -356,81 +482,6 @@ final class MediaCenter {
         }
     }
 
-    /// 把封面塞回页面的 mediaSession.metadata（保留页面自己的歌名歌手）。
-    /// 优先用 blob: 地址：图在本进程内存里，WebKit 不用联网、也不受 data: 的体积限制，
-    /// 旧系统那条「取图失败」的路就绕开了；blob 万一不认，退回 data:。
-    private func injectArtwork() {
-        guard let web, !artB64.isEmpty else { return }
-        let js = """
-        (function () {
-          try {
-            var ms = navigator.mediaSession;
-            if (!ms || !ms.metadata || !window.MediaMetadata) return 'no-ms';
-            var m = ms.metadata;
-            var cur = (m.artwork && m.artwork.length > 0) ? String(m.artwork[m.artwork.length - 1].src) : '';
-            if (cur.indexOf('blob:') === 0) return 'already';
-            var src = '';
-            try {
-              var bin = atob('\(artB64)');
-              var buf = new Uint8Array(bin.length);
-              for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-              window.__tfArt = URL.createObjectURL(new Blob([buf], { type: '\(artMIME)' }));
-              src = window.__tfArt;
-            } catch (e) {
-              src = 'data:\(artMIME);base64,\(artB64)';
-            }
-            ms.metadata = new window.MediaMetadata({
-              title: m.title || '', artist: m.artist || '', album: m.album || '',
-              artwork: [{ src: src, sizes: '300x300', type: '\(artMIME)' }]
-            });
-            return src.indexOf('blob:') === 0 ? 'blob' : 'data';
-          } catch (e) { return 'err'; }
-        })()
-        """
-        web.evaluateJavaScript(js) { result, _ in
-            let r = result as? String ?? "?"
-            BridgeDebug.shared.art = (r == "blob" || r == "data") ? "已注:\(r)" : "注入:\(r)"
-        }
-    }
-
-    // ---- 轮询：确认页面的 metadata 还带着 data: 封面，被回写就再注入 ----
-
-    private func startPoll() {
-        guard pollTimer == nil else { return }
-        let t = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in self?.checkArt() }
-        RunLoop.main.add(t, forMode: .common)
-        pollTimer = t
-    }
-
-    private static let artStateJS = """
-    (function () {
-      try {
-        var ms = navigator.mediaSession;
-        if (!ms || !ms.metadata) return JSON.stringify({ a: 'no-ms' });
-        var m = ms.metadata;
-        var a = (m.artwork && m.artwork.length > 0) ? String(m.artwork[m.artwork.length - 1].src) : '';
-        var local = a.indexOf('blob:') === 0 || a.indexOf('data:') === 0;
-        return JSON.stringify({ a: local ? 'local' : (a ? 'url' : 'none') });
-      } catch (e) { return JSON.stringify({ a: 'err' }); }
-    })()
-    """
-
-    private func checkArt() {
-        guard let web, !artB64.isEmpty else { return }
-        web.evaluateJavaScript(Self.artStateJS) { [weak self] result, _ in
-            guard let self, let s = result as? String,
-                  let data = s.data(using: .utf8),
-                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let a = j["a"] as? String else { return }
-            DispatchQueue.main.async {
-                if a == "url" || a == "none" {
-                    // 页面重新设过 metadata，把图再放回去。
-                    self.injectArtwork()
-                }
-            }
-        }
-    }
-
     // ---- 锁屏按键 → 页面 ----
 
     private func send(_ cmd: String, _ arg: Int? = nil) {
@@ -438,6 +489,17 @@ final class MediaCenter {
         let js = arg.map { "window.__trackferryMedia&&window.__trackferryMedia('\(cmd)',\($0))" }
             ?? "window.__trackferryMedia&&window.__trackferryMedia('\(cmd)')"
         web.evaluateJavaScript(js, completionHandler: nil)
+        // 本地立刻跟着动一下，别等页面下一次轮询才反映到锁屏上。
+        switch cmd {
+        case "play": playing = true
+        case "pause", "stop": playing = false
+        default: break
+        }
+        if cmd == "play" { player?.play() }
+        if cmd == "pause" || cmd == "stop" { player?.pause() }
+        if cmd == "seek", let arg { seekNative(to: Double(arg) / 1000) }
+        stamp = Date()
+        publish()
     }
 
     private func registerCommands() {
@@ -461,5 +523,84 @@ final class MediaCenter {
         }
         c.skipForwardCommand.isEnabled = false
         c.skipBackwardCommand.isEnabled = false
+    }
+
+    // ---- 后台观测与兜底保活 ----
+
+    private func watchLifecycle() {
+        guard !watching else { return }
+        watching = true
+        let c = NotificationCenter.default
+        c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.inBackground = true
+            self.aliveTicks = 0
+            self.stolen = 0
+            BridgeDebug.shared.stolen = 0
+            self.startAliveTimer()
+            self.enteringBackground()
+        }
+        c.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.inBackground = false
+            self.stopAliveTimer()
+            if self.aliveTicks > 0 {
+                BridgeDebug.shared.bg = "后台活了\(self.aliveTicks)s，被掐\(self.stolen)次"
+            }
+            // 后台期间页面被掐过：把它的时间线拉回来，UI 才不会停在暂停态。
+            if self.pageStopped {
+                self.pageStopped = false
+                self.send("play")
+            }
+            if self.playing, self.nativeOK, self.player?.rate == 0 { self.player?.play() }
+        }
+    }
+
+    private func startAliveTimer() {
+        aliveTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.aliveTicks += 1
+            BridgeDebug.shared.alive = self.aliveTicks
+        }
+        RunLoop.main.add(t, forMode: .common)
+        aliveTimer = t
+    }
+
+    private func stopAliveTimer() {
+        aliveTimer?.invalidate()
+        aliveTimer = nil
+    }
+
+    /// 只有原生没能接管时才用：一条音量为 0 的循环音轨，把会话钉住。
+    private func startSilent() {
+        guard !nativeOK else { return }
+        if let silent { if !silent.isPlaying { silent.play() }; return }
+        guard let data = Self.silentWav(), let p = try? AVAudioPlayer(data: data) else { return }
+        p.numberOfLoops = -1
+        p.volume = 0
+        p.prepareToPlay()
+        p.play()
+        silent = p
+    }
+
+    private func stopSilent() {
+        silent?.stop()
+        silent = nil
+    }
+
+    private static func silentWav() -> Data? {
+        let rate: UInt32 = 8000
+        let samples: UInt32 = rate
+        let dataBytes = samples * 2
+        var d = Data()
+        func str(_ s: String) { d.append(contentsOf: Array(s.utf8)) }
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        str("RIFF"); u32(36 + dataBytes); str("WAVE")
+        str("fmt "); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+        str("data"); u32(dataBytes)
+        d.append(Data(count: Int(dataBytes)))
+        return d
     }
 }
