@@ -53,6 +53,7 @@ struct WebViewScreen: View {
     /// 临时诊断条：左上角一小行，不挡手，确认后移除。
     private var debugStrip: some View {
         VStack(alignment: .leading, spacing: 2) {
+            Text("包:\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
             Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
             Text("曲:\(debug.title) 态:\(debug.state) 封面:\(debug.art)")
             Text("后台:\(debug.pref) 活:\(debug.alive)s 掐:\(debug.stolen) 锁屏图:\(debug.lock)")
@@ -185,10 +186,10 @@ struct PlaybackWebView: UIViewRepresentable {
 
         /// 顺着继承链找有没有这个实例变量。
         static func hasIvar(_ obj: NSObject, _ name: String) -> Bool {
-            var cls: AnyClass? = object_getClass(obj)
-            while let c = cls {
+            var cls = type(of: obj) as AnyClass
+            while true {
                 var count: UInt32 = 0
-                if let list = class_copyIvarList(c, &count) {
+                if let list = class_copyIvarList(cls, &count) {
                     for i in 0..<Int(count) {
                         if let raw = ivar_getName(list[i]), String(cString: raw) == name {
                             free(list)
@@ -197,9 +198,9 @@ struct PlaybackWebView: UIViewRepresentable {
                     }
                     free(list)
                 }
-                cls = class_getSuperclass(c)
+                guard let parent = class_getSuperclass(cls) else { return false }
+                cls = parent
             }
-            return false
         }
 
         /// 桥（后台播放与诊断用），文档开始时注入一次；页面万一从缓存恢复
