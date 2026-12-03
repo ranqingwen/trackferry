@@ -38,6 +38,7 @@ struct WebViewScreen: View {
         .background(PAGE.ignoresSafeArea())
         .onChange(of: phase) { newPhase in
             if newPhase == .active { shell.cameForeground() }
+            if newPhase == .background { MediaCenter.shared.enteringBackground() }
         }
     }
 
@@ -176,9 +177,8 @@ struct PlaybackWebView: UIViewRepresentable {
                                    didReceive message: WKScriptMessage) {
             switch message.name {
             case "TrackFerryApp":
-                let d = BridgeDebug.shared
-                d.count += 1
-                MediaCenter.shared.ingest(message.body as? String)
+                // 桥推送本身已不参与锁屏（WebKit 全权负责），这里只计数供诊断。
+                BridgeDebug.shared.count += 1
             case "TrackFerryLog":
                 let d = BridgeDebug.shared
                 d.error = String((message.body as? String)?.prefix(60) ?? "?")
