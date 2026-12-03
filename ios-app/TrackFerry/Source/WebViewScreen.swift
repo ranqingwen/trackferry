@@ -24,6 +24,8 @@ final class BridgeDebug: ObservableObject {
     @Published var lock = "-"       // 我们写的封面还在不在锁屏信息里（有/抹）
     @Published var bg = ""          // 上一次从后台回来的小结
     @Published var native = "-"     // 原生播放器接管情况（原生:连…/放/失败/无声）
+    @Published var np = "-"         // Now Playing 会话有没有拿到（活跃/被占/无）
+    @Published var ms = "?"         // 网页自建会话按住没有（影/无）
 }
 
 /// 网页那一层，没有任何工具栏：地址栏、刷新按钮、标题条一概没有，剩下的只有页面本身。
@@ -55,9 +57,9 @@ struct WebViewScreen: View {
     private var debugStrip: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("包:\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
-            Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
+            Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count) 影:\(debug.ms)")
             Text("曲:\(debug.title) 态:\(debug.state) 封面:\(debug.art)")
-            Text("\(debug.native) 图:\(debug.lock) 后台:\(debug.pref) 活:\(debug.alive)s 掐:\(debug.stolen)")
+            Text("\(debug.native) 会话:\(debug.np) 图:\(debug.lock) 后台:\(debug.pref) 活:\(debug.alive)s")
             if !debug.bg.isEmpty { Text(debug.bg) }
             if debug.error != "-" { Text("页错:\(debug.error)") }
         }
@@ -206,11 +208,58 @@ struct PlaybackWebView: UIViewRepresentable {
 
         /// 桥（后台播放与诊断用），文档开始时注入一次；页面万一从缓存恢复
         /// 没赶上那一针，didFinish 里还会再补一次。
-        /// 注意：页面的 navigator.mediaSession 原样保留，一根手指都不碰——
-        /// 标题、进度、上一首/下一首和锁屏按键全走 WebKit 自己的路（与 Safari
-        /// 同一引擎，作者的 ±10 秒修复也是靠它生效）；封面由 MediaCenter 单独补。
+        ///
+        /// 关于 navigator.mediaSession：这里把它换成一只「影子」——页面读写一切照常
+        /// （metadata、playbackState、setActionHandler 都能用，不会抛错），但 WebKit
+        /// 收不到这些注册，也就不会替网页建一个自己的「正在播放」会话。
+        ///
+        /// 为什么必须这么做：锁屏卡片的「点歌名打开应用」是按会话归属去派发的
+        /// （WebKit bug 267810 记录过同类现象：点标题打不开正确的应用）。应用里只要有
+        /// 网页音频在播，WebKit 就会建一个归属「网页」的会话；点标题时系统派给它，
+        /// 它又找不到可打开的 web app，于是就毫无反应。把网页会话拿掉，锁屏就只剩
+        /// 原生这一家，点击自然归回本应用。
         static let bootJS = """
         window.TrackFerryApp = { media: function (json) { window.webkit.messageHandlers.TrackFerryApp.postMessage(json); } };
+        (function () {
+          try {
+            var stub = {
+              metadata: null,
+              playbackState: 'none',
+              setActionHandler: function () {},
+              setPositionState: function () {},
+              setCameraActive: function () {},
+              setMicrophoneActive: function () {}
+            };
+            var ok = false;
+            try {
+              Object.defineProperty(navigator, 'mediaSession', {
+                get: function () { return stub; },
+                configurable: true
+              });
+              ok = (navigator.mediaSession === stub);
+            } catch (e) {}
+            if (!ok) {
+              // 实例上盖不住就盖原型；再不行只屏蔽按键注册，至少别让它建会话。
+              try {
+                Object.defineProperty(Object.getPrototypeOf(navigator), 'mediaSession', {
+                  get: function () { return stub; },
+                  configurable: true
+                });
+                ok = (navigator.mediaSession === stub);
+              } catch (e) {}
+            }
+            if (!ok) {
+              try {
+                var real = navigator.mediaSession;
+                if (real) {
+                  real.setActionHandler = function () {};
+                  ok = true;
+                }
+              } catch (e) {}
+            }
+            window.__tfMS = ok ? 1 : 0;
+          } catch (e) { window.__tfMS = 0; }
+        })();
         window.__tfBootOK = true;
         try {
           var __tfErr = console.error;
@@ -224,8 +273,8 @@ struct PlaybackWebView: UIViewRepresentable {
         } catch (e) {}
         """
 
-        /// 探针：注入跑了没有、页面接上了没有。
-        static let probeJS = "JSON.stringify({boot: !!window.__tfBootOK, adopt: (typeof window.__trackferryMedia === 'function')})"
+        /// 探针：注入跑了没有、页面接上了没有、网页自建会话有没有被按住。
+        static let probeJS = "JSON.stringify({boot: !!window.__tfBootOK, adopt: (typeof window.__trackferryMedia === 'function'), ms: window.__tfMS === 1})"
 
         // ---- 网页推来的播放状态 ----
 
@@ -289,6 +338,7 @@ struct PlaybackWebView: UIViewRepresentable {
                     let d = BridgeDebug.shared
                     d.boot = (j["boot"] as? Bool == true) ? "OK" : "NO"
                     d.adopted = (j["adopt"] as? Bool == true) ? "OK" : "NO"
+                    d.ms = (j["ms"] as? Bool == true) ? "影" : "无"
                 }
             }
         }

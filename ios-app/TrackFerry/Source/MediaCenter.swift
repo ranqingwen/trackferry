@@ -56,6 +56,10 @@ final class MediaCenter: NSObject {
     private var art: UIImage?
     private var artURL = ""
 
+    /// iOS 16 起给「应用内的播放器」用的正规入口。用 `Any?` 存是为了不让
+    /// 部署目标（16.0）以上版本判断散落在存储属性上。
+    private var npSession: Any?
+
     private var poll: Timer?
     private var ticker: Timer?
     private var bound = false
@@ -270,6 +274,7 @@ final class MediaCenter: NSObject {
         item = newItem
         src = urlString
         nativeOK = false
+        bindSession(p)
         // 先对齐到页面那条时间线，再出声：差个几百毫秒听不出来，但别一开始就错一拍。
         if pageTime > 0.5 { seekNative(to: pageTime) }
         if play { try? AVAudioSession.sharedInstance().setActive(true); p.play() }
@@ -310,6 +315,7 @@ final class MediaCenter: NSObject {
         BridgeDebug.shared.native = "原生:放"
         mutePage()
         detachPageHandlers()
+        activateSession()
         publish()
     }
 
@@ -329,6 +335,8 @@ final class MediaCenter: NSObject {
         src = ""
         loading = ""
         nativeOK = false
+        // 会话跟着播放器一起放掉，否则系统会认为本应用还在占着锁屏。
+        npSession = nil
     }
 
     private static let muteJS = """
@@ -383,6 +391,38 @@ final class MediaCenter: NSObject {
 
     // ---- 原生那份 Now Playing（这次是我们自己的，不用抢）----
 
+    /// 把当前播放器挂到一个 Now Playing 会话上。
+    ///
+    /// 为什么非用它不可：锁屏卡片上的「点歌名打开应用」是按会话归属派发的。
+    /// 只裸写 `MPNowPlayingInfoCenter` 虽然能把卡片画出来，但系统并不认这是
+    /// 本应用的播放会话，点击时就找不到该唤起谁。`MPNowPlayingSession` 是苹果
+    /// 在 iOS 16 给「应用内播放器」的正规入口，用它之后会话明确归属本应用。
+    private func bindSession(_ p: AVPlayer) {
+        guard #available(iOS 16.0, *) else { return }
+        if let s = npSession as? MPNowPlayingSession {
+            s.players = [p]
+            return
+        }
+        let s = MPNowPlayingSession(players: [p])
+        // 它默认会拿 AVPlayer 的元数据自动生成信息（没有封面），所以关掉，自己写。
+        s.automaticallyPublishesNowPlayingInfo = false
+        // 会话自己的命令中心要单独挂一套，否则锁屏按键派发不过来。
+        bindCommands(s.remoteCommandCenter)
+        npSession = s
+    }
+
+    private func activateSession() {
+        guard #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession else {
+            BridgeDebug.shared.np = "无"
+            return
+        }
+        s.becomeActiveIfPossible(completionHandler: { ok in
+            DispatchQueue.main.async {
+                BridgeDebug.shared.np = ok ? "活跃" : "被占"
+            }
+        })
+    }
+
     private var elapsedNow: Double {
         if nativeOK, let t = player?.currentTime().seconds, t.isFinite, t >= 0 { return t }
         var e = (state?.position ?? 0) / 1000
@@ -406,6 +446,10 @@ final class MediaCenter: NSObject {
         if let d = s.duration, d > 0 { info[MPMediaItemPropertyPlaybackDuration] = d / 1000 }
         if let art {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+        }
+        // 会话自己那份优先写：系统据此认定「这是本应用在放」。
+        if #available(iOS 16.0, *), let sess = npSession as? MPNowPlayingSession {
+            sess.nowPlayingInfo = info
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
@@ -505,7 +549,13 @@ final class MediaCenter: NSObject {
     private func registerCommands() {
         guard !bound else { return }
         bound = true
-        let c = MPRemoteCommandCenter.shared()
+        bindCommands(MPRemoteCommandCenter.shared())
+    }
+
+    /// 按键挂到命令中心上。共享的那份要挂，会话自己的那份也要挂——
+    /// 会话一旦成为系统认定的活跃会话，锁屏按键就只走会话那一份，
+    /// 只挂共享那份会全部失灵（上一首/下一首按不动）。
+    private func bindCommands(_ c: MPRemoteCommandCenter) {
         c.playCommand.addTarget { _ in self.send("play"); return .success }
         c.pauseCommand.addTarget { _ in self.send("pause"); return .success }
         c.togglePlayPauseCommand.addTarget { _ in
