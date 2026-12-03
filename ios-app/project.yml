@@ -1,0 +1,28 @@
+name: TrackFerry
+options:
+  bundleIdPrefix: app.trackferry
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  TrackFerry:
+    type: application
+    platform: iOS
+    sources:
+      - path: TrackFerry
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.ios
+        PRODUCT_NAME: TrackFerry
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: TrackFerry/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
