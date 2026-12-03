@@ -57,6 +57,16 @@ final class MediaCenter: NSObject {
     private var art: UIImage?
     private var artURL = ""
 
+    // ---- 锁屏歌词 ----
+    /// iOS 的锁屏卡片没有歌词区，能写字的地方只有标题、副标题两行。同类应用
+    /// （Music Assistant）的做法是：**把正在唱的那一句放进标题**，副标题写「歌名 · 歌手」。
+    /// 那就得知道每一句的时间轴，所以这里自己去服务端要一份 LRC，按原生播放位置算当前行——
+    /// 不依赖页面的定时器（锁屏后页面的 JS 会被系统掐停，行就不会走了）。
+    private var lyricLines: [LyricLine] = []
+    private var lyricSrc = ""        // 歌词属于哪一路流，换歌就作废
+    private var currentLyric = ""
+    private var lyricTask: URLSessionDataTask?
+
     /// iOS 16 起给「应用内的播放器」用的正规入口。用 `Any?` 存是为了不让
     /// 部署目标（16.0）以上版本判断散落在存储属性上。
     private var npSession: Any?
@@ -123,6 +133,11 @@ final class MediaCenter: NSObject {
         stamp = Date()
         art = nil
         artURL = ""
+        lyricTask?.cancel()
+        lyricTask = nil
+        lyricLines = []
+        lyricSrc = ""
+        currentLyric = ""
         if #available(iOS 16.0, *), let s = npSession as? MPNowPlayingSession {
             s.nowPlayingInfoCenter.nowPlayingInfo = nil
             s.nowPlayingInfoCenter.playbackState = .stopped
@@ -422,12 +437,102 @@ final class MediaCenter: NSObject {
             donateMediaIntent()
         }
         BridgeDebug.shared.native = "原生:连…"
+        loadLyrics(for: urlString)
         watchStart(urlString)
     }
 
     /// 看它到底有没有真的放出声音。放不出来就退回网页发声，绝不留个哑巴。
     private func watchStart(_ urlString: String) {
         chase(urlString, tries: 0)
+    }
+
+    // ---- 锁屏歌词 ----
+
+    /// 从这一路流的地址推出歌词地址。
+    ///
+    /// 页面取歌词用的是 `/api/library/tracks/{id}/lyrics`（曲库里的歌）和
+    /// `/api/online/lyrics?key=`（线上搜来的歌），而流地址里正好带着同样的标识：
+    /// `/api/here/audio?track=123` 或 `?online=<key>&title=…`。
+    private func lyricsURL(for stream: URL) -> URL? {
+        guard let comps = URLComponents(url: stream, resolvingAgainstBaseURL: false) else { return nil }
+        let items = comps.queryItems ?? []
+        var api = URLComponents()
+        api.scheme = comps.scheme
+        api.host = comps.host
+        api.port = comps.port
+        if let key = items.first(where: { $0.name == "online" })?.value, !key.isEmpty {
+            api.path = "/api/online/lyrics"
+            api.queryItems = [URLQueryItem(name: "key", value: key)]
+            return api.url
+        }
+        if let id = items.first(where: { $0.name == "track" })?.value, !id.isEmpty {
+            api.path = "/api/library/tracks/\(id)/lyrics"
+            return api.url
+        }
+        return nil
+    }
+
+    /// 换歌时顺手要一份歌词。跟音频走同一套 Cookie，所以权限和播放一致。
+    /// 拿不到就算了——锁屏退回「歌名 + 歌手」，不影响任何别的事。
+    private func loadLyrics(for stream: String) {
+        guard let url = URL(string: stream), let api = lyricsURL(for: url) else { return }
+        guard lyricSrc != stream else { return }
+        lyricSrc = stream
+        lyricLines = []
+        currentLyric = ""
+        lyricTask?.cancel()
+
+        let finish: (String, Double) -> Void = { [weak self] text, offset in
+            let lines = Lyrics.parse(text)
+            guard !lines.isEmpty else { return }
+            // 接口带回来的 offset_ms 是「歌词比实际早/晚多少毫秒」，
+            // 网页那边是拿 `行.at - offset` 去比的，这里把偏移折进时间轴。
+            let shift = offset / 1000
+            let moved = lines.map { LyricLine(at: $0.at - shift, text: $0.text, end: $0.end.map { $0 - shift }) }
+            DispatchQueue.main.async {
+                guard let self, self.lyricSrc == stream else { return }
+                self.lyricLines = moved
+            }
+        }
+
+        cookieHeader(for: api) { [weak self] header in
+            var req = URLRequest(url: api)
+            req.timeoutInterval = 12
+            if !header.isEmpty { req.setValue(header, forHTTPHeaderField: "Cookie") }
+            let task = URLSession.shared.dataTask(with: req) { data, _, _ in
+                guard let data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let text = obj["lyrics"] as? String else { return }
+                let offset = (obj["offset_ms"] as? NSNumber)?.doubleValue ?? 0
+                finish(text, offset)
+            }
+            // 这个回调不在主线程：句柄要回主线程记，换歌时的 cancel 才和它同一个队列。
+            DispatchQueue.main.async { [weak self] in self?.lyricTask = task }
+            task.resume()
+        }
+    }
+
+    private func cookieHeader(for url: URL, _ done: @escaping (String) -> Void) {
+        let store = web?.configuration.websiteDataStore ?? WKWebsiteDataStore.default()
+        store.httpCookieStore.getAllCookies { cookies in
+            let host = url.host ?? ""
+            let mine = cookies.filter { c in
+                let d = c.domain
+                let bare = d.hasPrefix(".") ? String(d.dropFirst()) : d
+                return d == host || bare == host || host.hasSuffix(bare)
+            }
+            done(mine.map { "\($0.name)=\($0.value)" }.joined(separator: "; "))
+        }
+    }
+
+    /// 此刻唱到哪一句。时间取原生播放位置——锁屏之后页面的定时器会被系统掐停，
+    /// 只有原生这一路还在走，所以歌词也得跟着它算。
+    private func refreshLyric() {
+        guard !lyricLines.isEmpty else {
+            currentLyric = ""
+            return
+        }
+        currentLyric = Lyrics.line(in: lyricLines, at: elapsedNow) ?? ""
     }
 
     private func chase(_ urlString: String, tries: Int) {
@@ -614,9 +719,17 @@ final class MediaCenter: NSObject {
         guard let s = state else { return }
         var elapsed = elapsedNow
         if let d = s.duration, d > 0 { elapsed = min(elapsed, d / 1000) }
+
+        refreshLyric()
+        let title = s.title ?? ""
+        let artist = s.artist ?? ""
+        // 有歌词就把标题让给正在唱的那一句，歌名和歌手挪到副标题（「歌名 · 歌手」）。
+        // 这是 iOS 锁屏能做到的极限：卡片上只有这两行字是应用说了算的。
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: s.title ?? "",
-            MPMediaItemPropertyArtist: s.artist ?? "",
+            MPMediaItemPropertyTitle: currentLyric.isEmpty ? title : currentLyric,
+            MPMediaItemPropertyArtist: currentLyric.isEmpty
+                ? artist
+                : [title, artist].filter { !$0.isEmpty }.joined(separator: " · "),
             MPMediaItemPropertyAlbumTitle: s.album ?? "",
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
