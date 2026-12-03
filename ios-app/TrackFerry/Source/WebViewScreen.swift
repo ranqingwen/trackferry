@@ -5,13 +5,15 @@ import WebKit
 let PAGE = Color(red: 0x0d / 255, green: 0x14 / 255, blue: 0x17 / 255)
 let INK = Color(red: 0xf6 / 255, green: 0xf3 / 255, blue: 0xec / 255)
 
-/// 临时诊断面板：桥的每一环有没有通，一眼看完。定位完断点就移除。
+/// 临时诊断面板：锁屏的每一环有没有通，一眼看完。定位完就移除。
 final class BridgeDebug: ObservableObject {
     static let shared = BridgeDebug()
     @Published var boot = "?"       // 文档开始的注入脚本跑了没有
     @Published var adopted = "?"    // 页面把桥接过去了没有（__trackferryMedia 存在）
     @Published var count = 0        // 收到网页推来的 media(json) 条数
-    @Published var title = "-"      // 最近一条的歌名
+    @Published var title = "-"      // 页面 mediaSession 里的歌名
+    @Published var state = "-"      // 页面 mediaSession 的播放状态
+    @Published var art = "-"        // 封面取到没有（OK/无/－）
     @Published var error = "-"      // 页面最近一条 console.error
 }
 
@@ -43,7 +45,8 @@ struct WebViewScreen: View {
     private var debugStrip: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("桥 注入:\(debug.boot) 页面:\(debug.adopted) 收到:\(debug.count)")
-            Text("曲:\(debug.title) 页错:\(debug.error)")
+            Text("曲:\(debug.title) 态:\(debug.state) 封面:\(debug.art)")
+            Text("页错:\(debug.error)")
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .foregroundStyle(.yellow.opacity(0.85))
@@ -95,6 +98,7 @@ struct PlaybackWebView: UIViewRepresentable {
         let web = context.coordinator.buildWebView()
         shell.web = web
         shell.bootIfNeeded()
+        MediaCenter.shared.attach(web)
         return web
     }
 
@@ -122,10 +126,9 @@ struct PlaybackWebView: UIViewRepresentable {
             // 登录要跨启动留着：用持久化的数据仓。
             configuration.websiteDataStore = .default()
 
-            // 锁屏那座桥。网页一进来就会探测 window.TrackFerryApp，所以要在
-            // 它自己的脚本跑起来之前就放好。页面自己的 navigator.mediaSession
-            // 顺手按掉：它和这里的远端控制会互相打架，一个键可能触发两次切换；
-            // 封面、后台播放都由 MediaCenter 负责，页面的那条路用不上。
+            // 锁屏那座桥（后台播放保活与诊断用）。网页一进来就会探测
+            // window.TrackFerryApp，所以要在它自己的脚本跑起来之前就放好。
+            // 页面的 navigator.mediaSession 不做任何手脚，见 bootJS 处的说明。
             configuration.userContentController.addUserScript(
                 WKUserScript(source: Self.bootJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
@@ -144,11 +147,13 @@ struct PlaybackWebView: UIViewRepresentable {
             return view
         }
 
-        /// 桥与 mediaSession 的按法，文档开始时注入一次；页面万一从缓存恢复
+        /// 桥（后台播放与诊断用），文档开始时注入一次；页面万一从缓存恢复
         /// 没赶上那一针，didFinish 里还会再补一次。
+        /// 注意：页面的 navigator.mediaSession 原样保留，一根手指都不碰——
+        /// 标题、进度、上一首/下一首和锁屏按键全走 WebKit 自己的路（与 Safari
+        /// 同一引擎，作者的 ±10 秒修复也是靠它生效）；封面由 MediaCenter 单独补。
         static let bootJS = """
         window.TrackFerryApp = { media: function (json) { window.webkit.messageHandlers.TrackFerryApp.postMessage(json); } };
-        try { Object.defineProperty(navigator, 'mediaSession', { get: function () { return undefined; } }); } catch (e) {}
         window.__tfBootOK = true;
         try {
           var __tfErr = console.error;
@@ -173,9 +178,7 @@ struct PlaybackWebView: UIViewRepresentable {
             case "TrackFerryApp":
                 let d = BridgeDebug.shared
                 d.count += 1
-                MediaCenter.shared.ingest(message.body as? String, web: web) { shown in
-                    d.title = shown
-                }
+                MediaCenter.shared.ingest(message.body as? String)
             case "TrackFerryLog":
                 let d = BridgeDebug.shared
                 d.error = String((message.body as? String)?.prefix(60) ?? "?")
