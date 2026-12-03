@@ -141,14 +141,19 @@ struct PlaybackWebView: UIViewRepresentable {
             // 登录要跨启动留着：用持久化的数据仓。
             configuration.websiteDataStore = .default()
 
-            // 关键：WKWebView 默认会在应用进入后台/锁屏时把页面媒体掐掉（连应用一起被
-            // 系统挂起），哪怕 Info.plist 声明了 audio 后台模式。这个 WebKit 内部开关打
-            // 开后网页音频才有资格在后台继续——Safari 作为浏览器自带这个能力，所以网页
-            // 版锁屏不会暂停。
+            // 这个 WebKit 内部开关（allowsBackgroundMediaPlayback）以前是必需的：
+            // 那时出声的是页面自己，不打开它，锁屏一按页面音频就被掐掉。
+            // 现在出声的是原生 AVPlayer，页面那条只剩一条静音的时间线，而开关的副作用
+            // 恰恰是致命的——开关一开，WebKit 就在后台继续持有自己的媒体会话，锁屏卡片
+            // 的归属一直挂在 WebKit 身上。点歌名时系统把这件事派给 WebKit，它又无从
+            // 打开一个 web app，于是表现成「点了完全没反应」。参照项目（纯原生播放器，
+            // 没有 WKWebView）一直是好的，差别就在这里。
             //
-            // 踩过的坑：这个键在多数系统上只有实例变量、没有 setter，用 responds(to:)
-            // 探测会拿到 NO 然后静默跳过（上一版就是这样白设了一场）。这里直接看 ivar，
-            // 设完再把结果写进诊断条，一眼能看出到底设进没设进。
+            // 关掉它：进后台后系统掐掉页面音频，WebKit 的会话随之失效，锁屏只剩原生
+            // 一家，点击自然归回本应用。页面时间线的恢复由 MediaCenter 在回前台时
+            // 「让页面追上原生」负责（这也顺手修掉了「锁屏到 20 秒、解锁退回 12 秒」）。
+            // 万一某些机器上原生接管失败、退回页面发声，可以用 TF_KEEP_BG 编回旧行为。
+            #if TF_KEEP_BG
             let prefOK = Self.forceTrue(configuration.preferences,
                                         key: "allowsBackgroundMediaPlayback",
                                         ivar: "_allowsBackgroundMediaPlayback")
@@ -156,6 +161,9 @@ struct PlaybackWebView: UIViewRepresentable {
                                                            key: "allowsBackgroundMediaPlayback",
                                                            ivar: "_allowsBackgroundMediaPlayback")
             BridgeDebug.shared.pref = prefOK ? "prefs" : (configOK ? "config" : "无")
+            #else
+            BridgeDebug.shared.pref = "关"
+            #endif
 
             // 锁屏那座桥（后台播放保活与诊断用）。网页一进来就会探测
             // window.TrackFerryApp，所以要在它自己的脚本跑起来之前就放好。

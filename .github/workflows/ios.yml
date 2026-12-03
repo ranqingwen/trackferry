@@ -34,19 +34,20 @@ jobs:
       fail-fast: false
       max-parallel: 2
       # 一次排队出两个包，装在同一台手机上对照：
-      #   nps   —— 走 MPNowPlayingSession（桌面名 TrackFerry）
-      #   plain —— 只写全局 MPNowPlayingInfoCenter（桌面名 TrackFerryG）
-      # 两者 bundle id 不同，可以并存，分别点一次锁屏标题就能确定哪条路是对的。
+      #   main   —— 关掉 WebKit 的后台媒体开关（桌面名 TrackFerry）
+      #   keepbg —— 保留那个开关作对照（桌面名 TrackFerryB）
+      # 两者 bundle id 不同，可以并存。正常只用 main；万一某些机器上主包后台会停，
+      # keepbg 就是那个「后台一定不断、但可能点不动标题」的备胎。
       matrix:
         include:
-          - name: nps
+          - name: main
             bundle: app.trackferry.ios
             product: TrackFerry
-            cond: TF_NPS
-          - name: plain
-            bundle: app.trackferry.ios.g
-            product: TrackFerryG
             cond: TF_NPS_OFF
+          - name: keepbg
+            bundle: app.trackferry.ios.b
+            product: TrackFerryB
+            cond: TF_KEEP_BG
     steps:
       - uses: actions/checkout@v4
 

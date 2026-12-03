@@ -60,14 +60,12 @@ final class MediaCenter: NSObject {
     /// 部署目标（16.0）以上版本判断散落在存储属性上。
     private var npSession: Any?
 
-    /// 是否启用 MPNowPlayingSession。它是苹果给「应用内播放器」的正规入口：
-    /// 只有会话归属本应用，锁屏上点歌名/歌手才会唤起本应用（而不是没反应）。
+    /// 是否启用 MPNowPlayingSession。它是苹果给「应用内播放器」的正规入口。
     ///
-    /// 这一版一次出两个包做对照，省掉一轮 15 分钟的排队：
-    ///   · 定义 TF_NPS 的那个（桌面名 TrackFerry）走会话；
-    ///   · 另一个（桌面名 TrackFerryG）只写全局 MPNowPlayingInfoCenter——
-    ///     能正常点开的同类原生播放器 Music Assistant 就是这么干的。
-    /// 两个都装上、各放一首歌、各点一次锁屏标题，哪个能进去就留哪个。
+    /// 包 8 拿它和「只写全局信息中心」做过一次对照（两个包都装在同一台手机上）：
+    /// 两种做法在锁屏上表现一致，点歌名都打不开应用——说明卡住的地方不在会话归属，
+    /// 而在 WebKit 一直替网页持有媒体会话（见 WebViewScreen 里那个后台媒体开关）。
+    /// 所以默认关掉，只保留代码路径，需要时定义 TF_NPS 即可编回会话方案。
     #if TF_NPS
     private static let useNowPlayingSession = true
     #else
@@ -236,12 +234,44 @@ final class MediaCenter: NSObject {
         if pagePlaying, p.rate == 0 { p.play() }
         if !pagePlaying, p.rate != 0 { p.pause() }
         // 漂了才拉：来回微调反而会有咔哒声。后台不动它，免得把前面的时间拉回来。
+        //
+        // 方向很重要——这里曾经出过一个很显眼的 bug：放 10 秒锁屏，解锁后回到 12 秒。
+        // 原因是页面在锁屏后还会走一点点才被系统掐住，时间线停在了 12 秒；回前台后
+        // 这段代码只按「差得多就对齐」办事，一律把原生拉到页面那边，于是把已经放到
+        // 二十几秒的原生拽回了 12 秒。
+        //   页面在前、原生在后 → 用户拖了进度条，或者页面先起播：把原生拉过去。
+        //   原生在前、页面在后 → 页面在后台掉队了：让页面追上原生，原生一秒都不动。
         let now = p.currentTime().seconds
-        if !inBackground, now.isFinite, abs(now - pageTime) > 1.2,
-           Date().timeIntervalSince(lastSeek) > 2 {
-            lastSeek = Date()
+        guard !inBackground, now.isFinite, pageTime.isFinite,
+              abs(now - pageTime) > 1.2,
+              Date().timeIntervalSince(lastSeek) > 2 else { return }
+        lastSeek = Date()
+        if pageTime > now {
             seekNative(to: pageTime)
+        } else {
+            seekPage(to: now)
         }
+    }
+
+    /// 让页面追上原生：只动页面那一条时间线，原生位置不碰。
+    /// 页面在后台被掐住过时，它停在旧位置，回前台要靠这个追上来。
+    private func seekPage(to seconds: Double) {
+        guard seconds.isFinite, seconds >= 0, let web else { return }
+        let ms = Int(seconds * 1000)
+        web.evaluateJavaScript(
+            "window.__trackferryMedia&&window.__trackferryMedia('seek',\(ms))",
+            completionHandler: nil)
+    }
+
+    /// 直接让页面那个 audio 元素播起来，绕开页面自己的状态机。
+    /// 系统把页面挂起过之后，元素可能停在 paused，而页面的 s.on 还是 true——
+    /// 这时候发 'play' 命令会被页面判成「本来就在播」而什么都不做，下一轮轮询
+    /// 就会读到 paused 并把原生一起暂停，听起来像「解锁后自己停了」。
+    private func resumePageAudio() {
+        web?.evaluateJavaScript(
+            "(function(){try{var a=document.querySelector('audio');"
+            + "if(a&&a.paused){a.play().catch(function(){});}}catch(e){}})()",
+            completionHandler: nil)
     }
 
     private func seekNative(to seconds: Double) {
@@ -332,6 +362,12 @@ final class MediaCenter: NSObject {
         BridgeDebug.shared.native = "原生:放"
         mutePage()
         detachPageHandlers()
+        // WebKit 会给网页媒体维护一份共享音频会话，可能带 .mixWithOthers；
+        // 而 mixable 的会话永远不会被系统选成「正在播放的应用」，锁屏卡片上的点击
+        // 也就不会回到本应用。接管这一刻把会话重新断言成一份干净的 .playback。
+        let sess = AVAudioSession.sharedInstance()
+        try? sess.setCategory(.playback, mode: .default, options: [])
+        try? sess.setActive(true)
         activateSession()
         publish()
     }
@@ -633,6 +669,24 @@ final class MediaCenter: NSObject {
                 self.send("play")
             }
             if self.playing, self.nativeOK, self.player?.rate == 0 { self.player?.play() }
+            // 回前台这一下是「解锁后退回 12 秒」的另一个关口：锁屏期间原生一直在放，
+            // 页面那条时间线停在它被掐住的那一刻。先让页面追上来，再让轮询接管，
+            // 否则第一轮 apply 看到页面落后，就会反过来把原生拽回去（以前就是这么错的）。
+            if self.nativeOK, self.playing {
+                let t = self.player?.currentTime().seconds ?? 0
+                if t.isFinite, t > 0 {
+                    self.send("play")        // 页面状态机：s.on 若已被置回暂停，拉回来
+                    self.resumePageAudio()   // 元素级：绕开状态机，保证它真的在走
+                    self.seekPage(to: t)     // 时间线：追上原生，别让轮询把原生拽回去
+                    self.lastSeek = Date()
+                }
+            }
+            // WebKit 会给网页媒体维护一份共享音频会话，可能把它改成 mixable；
+            // 而 mixable 的会话永远不会被系统选成「正在播放的应用」。每次回前台
+            // 重新断言一次：.playback、不带 .mixWithOthers、会话活跃。
+            let s = AVAudioSession.sharedInstance()
+            try? s.setCategory(.playback, mode: .default, options: [])
+            try? s.setActive(true)
         }
     }
 
