@@ -33,21 +33,22 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 2
-      # 一次排队出两个包，装在同一台手机上对照：
-      #   main   —— 关掉 WebKit 的后台媒体开关（桌面名 TrackFerry）
-      #   keepbg —— 保留那个开关作对照（桌面名 TrackFerryB）
-      # 两者 bundle id 不同，可以并存。正常只用 main；万一某些机器上主包后台会停，
-      # keepbg 就是那个「后台一定不断、但可能点不动标题」的备胎。
+      # 一次排队出两个包：
+      #   main  —— 主应用（桌面名 TrackFerry），两个修复都在里面
+      #   probe —— 媒体探针（桌面名 TF探针），只有原生播放、没有 WebView，
+      #            用来判断「锁屏点歌名打不开应用」是 WebKit 的问题还是应用层面的问题
       matrix:
         include:
           - name: main
+            scheme: TrackFerry
             bundle: app.trackferry.ios
             product: TrackFerry
             cond: TF_NPS_OFF
-          - name: keepbg
-            bundle: app.trackferry.ios.b
-            product: TrackFerryB
-            cond: TF_KEEP_BG
+          - name: probe
+            scheme: Probe
+            bundle: app.trackferry.probe
+            product: TFProbe
+            cond: TF_NPS_OFF
     steps:
       - uses: actions/checkout@v4
 
@@ -68,7 +69,7 @@ jobs:
         run: |
           cd ios-app
           xcodebuild -project TrackFerry.xcodeproj \
-            -scheme TrackFerry \
+            -scheme '${{ matrix.scheme }}' \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \

@@ -79,6 +79,10 @@ final class MediaCenter: NSObject {
     private var lastSeek = Date.distantPast
     private var muteTicks = 0
     private var pageStopped = false   // 页面在后台被系统掐了，原生还在顶着
+    /// 刚从后台回来的这几秒内，页面那条时间线是不可信的（它停在锁屏那一刻），
+    /// 这时才让页面去追原生。过了这个窗口，两台时间线对不上几乎总是因为用户
+    /// 自己拖了进度条或者点了「上一曲」（页面会跳回本曲开头），必须让原生跟过去。
+    private var pageCatchUpUntil = Date.distantPast
 
     // ---- 后台观测（诊断用）----
     private var inBackground = false
@@ -239,18 +243,39 @@ final class MediaCenter: NSObject {
         // 原因是页面在锁屏后还会走一点点才被系统掐住，时间线停在了 12 秒；回前台后
         // 这段代码只按「差得多就对齐」办事，一律把原生拉到页面那边，于是把已经放到
         // 二十几秒的原生拽回了 12 秒。
-        //   页面在前、原生在后 → 用户拖了进度条，或者页面先起播：把原生拉过去。
-        //   原生在前、页面在后 → 页面在后台掉队了：让页面追上原生，原生一秒都不动。
+        //
+        // 但反过来也不能一律让页面追原生：用户按「上一曲」时，页面会跳到本曲开头
+        // （前端的规则是超过 4 秒先回开头），那是用户的意图，不能被当成掉队纠正回来。
+        // 所以只在「刚从后台回来」的窗口内才让页面追原生，其余时间用户操作优先。
         let now = p.currentTime().seconds
         guard !inBackground, now.isFinite, pageTime.isFinite,
               abs(now - pageTime) > 1.2,
-              Date().timeIntervalSince(lastSeek) > 2 else { return }
+              Date().timeIntervalSince(lastSeek) > 1 else { return }
         lastSeek = Date()
-        if pageTime > now {
+        if pageTime > now || Date() >= pageCatchUpUntil {
             seekNative(to: pageTime)
         } else {
             seekPage(to: now)
         }
+    }
+
+    /// 「上一曲」。页面自己的规则是：位置超过 4 秒先回到本曲开头，4 秒内才真的切上一首。
+    ///
+    /// 但页面在后台被系统掐过之后，它读到的播放位置不可信（往往还是 0 或者旧值），
+    /// 于是锁屏点上一首会直接切歌，而应用内点却是回到开头——两端不一致，用户看着像随机。
+    /// 这里改用原生这一路真实的位置来判，判完再让页面同步跟进，锁屏和界面就一致了。
+    private func previous() {
+        let t = player?.currentTime().seconds ?? 0
+        if nativeOK, t.isFinite, t > 4 {
+            // 超过 4 秒：回到本曲开头。页面也拉回 0，进度条才不会停在别处。
+            seekNative(to: 0)
+            seekPage(to: 0)
+            lastSeek = Date()
+            stamp = Date()
+            publish()
+            return
+        }
+        send("previous")
     }
 
     /// 让页面追上原生：只动页面那一条时间线，原生位置不碰。
@@ -629,7 +654,7 @@ final class MediaCenter: NSObject {
             return .success
         }
         c.nextTrackCommand.addTarget { _ in self.send("next"); return .success }
-        c.previousTrackCommand.addTarget { _ in self.send("previous"); return .success }
+        c.previousTrackCommand.addTarget { _ in self.previous(); return .success }
         c.stopCommand.addTarget { _ in self.send("stop"); return .success }
         c.changePlaybackPositionCommand.addTarget { event in
             if let e = event as? MPChangePlaybackPositionCommandEvent {
@@ -675,6 +700,7 @@ final class MediaCenter: NSObject {
             if self.nativeOK, self.playing {
                 let t = self.player?.currentTime().seconds ?? 0
                 if t.isFinite, t > 0 {
+                    self.pageCatchUpUntil = Date().addingTimeInterval(3)
                     self.send("play")        // 页面状态机：s.on 若已被置回暂停，拉回来
                     self.resumePageAudio()   // 元素级：绕开状态机，保证它真的在走
                     self.seekPage(to: t)     // 时间线：追上原生，别让轮询把原生拽回去

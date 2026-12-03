@@ -27,10 +27,34 @@ targets:
         INFOPLIST_FILE: TrackFerry/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
+  # 媒体探针：只有原生播放，没有任何 WebView。
+  # 用来判断「锁屏点歌名打不开应用」到底是 WebKit 那一半的问题，还是应用层面的问题。
+  Probe:
+    type: application
+    platform: iOS
+    sources:
+      - path: Probe
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.probe
+        PRODUCT_NAME: TFProbe
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Probe/Info.plist
+
 schemes:
   TrackFerry:
     build:
       targets:
         TrackFerry: all
+    run:
+      config: Debug
+
+  Probe:
+    build:
+      targets:
+        Probe: all
     run:
       config: Debug
