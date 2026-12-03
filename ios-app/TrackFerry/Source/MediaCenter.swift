@@ -554,14 +554,13 @@ final class MediaCenter: NSObject {
         // 不给的话默认是 .stopped——信息写进去了，但 mediaremoted 不认为这是一个
         // 正在播放的应用，锁屏卡片就可能不是它。这也是探针「有声音、锁屏没播放器」
         // 暴露出来的那件事。
-        let nowState: MPNowPlayingInfoCenter.PlaybackState = playing ? .playing : .paused
         if #available(iOS 16.0, *), let sess = npSession as? MPNowPlayingSession {
             sess.nowPlayingInfoCenter.nowPlayingInfo = info
-            sess.nowPlayingInfoCenter.playbackState = nowState
+            sess.nowPlayingInfoCenter.playbackState = playing ? .playing : .paused
         } else {
             let center = MPNowPlayingInfoCenter.default()
             center.nowPlayingInfo = info
-            center.playbackState = nowState
+            center.playbackState = playing ? .playing : .paused
         }
     }
 
