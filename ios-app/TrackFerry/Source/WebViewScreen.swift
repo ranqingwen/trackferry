@@ -127,6 +127,19 @@ struct PlaybackWebView: UIViewRepresentable {
             // 登录要跨启动留着：用持久化的数据仓。
             configuration.websiteDataStore = .default()
 
+            // 关键：WKWebView 默认会在应用进入后台/锁屏时暂停页面媒体，哪怕 Info.plist
+            // 声明了 audio 后台模式。这个 WebKit 内部偏好打开后，网页音频才有资格在
+            // 后台继续——Safari 作为浏览器自带这个能力，所以网页版锁屏不会暂停。
+            // 名字不在公开 API 里，先探测再设，老系统上不存在也不会崩。
+            let prefs: NSObject = configuration.preferences
+            for key in ["allowsBackgroundMediaPlayback", "_allowsBackgroundMediaPlayback"] {
+                let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + String(key.dropFirst()) + ":")
+                if prefs.responds(to: setter) {
+                    prefs.setValue(true, forKey: key)
+                    break
+                }
+            }
+
             // 锁屏那座桥（后台播放保活与诊断用）。网页一进来就会探测
             // window.TrackFerryApp，所以要在它自己的脚本跑起来之前就放好。
             // 页面的 navigator.mediaSession 不做任何手脚，见 bootJS 处的说明。
