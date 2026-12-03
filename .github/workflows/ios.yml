@@ -10,13 +10,9 @@ on:
 
 jobs:
   build:
-    # 免费账户的 macOS 机器很抢手，排队十几分钟等不到就直接作废（已经栽过两次）。
-    # 所以同一次运行同时向两个池要机器，谁先排到就用谁的产物，另一个作废也无所谓。
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-14]
-    runs-on: ${{ matrix.os }}
+    # 免费账户的 macOS 机器很抢手，排队十几分钟等不到就直接作废（已经栽过三次）。
+    # macos-14 这个标签在这里是「立刻取消」，所以只用 macos-15；排队靠多排几个作业来抓机会。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -45,5 +41,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TrackFerry-ipa-${{ matrix.os }}
+          name: TrackFerry-ipa
           path: ios-app/TrackFerry-unsigned.ipa
