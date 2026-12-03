@@ -128,9 +128,9 @@ final class ProbeCore: ObservableObject {
 
         let opts = session.categoryOptions
         let mixed = opts.contains(.mixWithOthers) ? "开" : "关"
-        let live = session.isActive ? "是" : "否"
+        let other = session.isOtherAudioPlaying ? "有别的应用在放" : "没有别的应用在放"
         let kind = session.category.rawValue
-        status = m.title + "\n分类 " + kind + " · 混音 " + mixed + " · 活跃 " + live
+        status = m.title + "\n分类 " + kind + " · 混音 " + mixed + " · " + other
             + "\n现在锁屏，看有没有「TrackFerry 探针」的播放器。"
     }
 
