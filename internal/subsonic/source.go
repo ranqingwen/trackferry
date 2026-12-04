@@ -59,7 +59,7 @@ func (s *Source) Search(ctx context.Context, q string) ([]online.Candidate, erro
 			continue
 		}
 		d := Seconds(x.Duration)
-		out = append(out, online.Candidate{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album,
+		out = append(out, online.Candidate{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album, AlbumID: x.AlbumID,
 			Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x), File: online.Tech{Kbps: x.BitRate, SampleRate: x.SamplingRate, Bits: x.BitDepth},
 			Cover: coverID(strings.TrimPrefix(s.name, Prefix), x.CoverArt)})
 	}

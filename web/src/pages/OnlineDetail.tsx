@@ -23,7 +23,7 @@ const nameOf = (s: string) => (stopLabel as Record<string, string>)[s] ?? s;
 const yearOf = (ms?: number) => (ms && ms > 0 ? new Date(ms).getUTCFullYear() : undefined);
 
 /** A song a search turned up, or an album read named: one shape for both. */
-type Row = { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; track?: number; year?: number; restricted?: boolean; dead?: string; note?: string };
+type Row = { key: string; source: OnlineSource; title: string; artist: string; album?: string; albumId?: string; cover?: string; duration_ms: number; track?: number; year?: number; restricted?: boolean; dead?: string; note?: string };
 
 /** An album on a singer's shelf: the platform's own list when it has one, the songs found when not. */
 type Tile = { id: string; name: string; artist: string; cover: string; tracks: number; songs?: number; year?: number; source?: string; albumId?: string };
@@ -31,7 +31,7 @@ type Tile = { id: string; name: string; artist: string; cover: string; tracks: n
 /** One source's shelf of an artist: the artist entry it gave (its own face) and their albums. */
 type Wall = { shelf: OnlineShelf; items: OnlineShelf[]; more: boolean; page: number };
 
-const ofSong = (s: OnlineSong): Row => ({ key: s.key, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms, restricted: s.restricted, dead: s.dead, note: s.note });
+const ofSong = (s: OnlineSong): Row => ({ key: s.key, source: s.source, title: s.title, artist: s.artist, album: s.album, albumId: s.album_id, cover: s.cover, duration_ms: s.duration_ms, restricted: s.restricted, dead: s.dead, note: s.note });
 const ofSaved = (s: OnlineSaved): Row => ({ key: `${s.source}:${s.id}`, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms || s.listed_ms, track: s.track, year: s.year });
 const listed = (r: Row): HereListed => ({ id: 0, online: r.key, title: r.title, artist: r.artist, album: r.album, cover: r.cover, duration_ms: r.duration_ms, source: r.source });
 
@@ -173,7 +173,6 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const fill = async (upto: number) => {
     const mine = turn.current;
     if (page.current === 0) setBusy(true); else setPaging(true);
-    let stale = 0;
     try {
       while (page.current < upto && hasMore.current) {
         const r = await api.searchOnline(query, page.current + 1);
@@ -182,8 +181,8 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         hasMore.current = !!r.more;
         const seen = new Set(rows.map((x) => x.key));
         const add = r.songs.filter((s) => !seen.has(s.key));
-        if (add.length) { setRows((have) => [...have, ...add.map(ofSong)]); stale = 0; }
-        else if (++stale >= 2) break; // two pages without a new song: the rest will not be new either
+        if (!add.length) { hasMore.current = false; break; } // 这一页没有一首是新的：再往下也一样
+        setRows((have) => [...have, ...add.map(ofSong)]);
       }
       setMore(hasMore.current);
     } catch (e) {
@@ -269,9 +268,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   // 平台列表缺的年份和封面，从专辑自己那里问：一次最多问几十张，问过就记着。
   useEffect(() => {
     if (album) return;
-    const want = wallItems
-      .filter((x) => x.id && (!x.cover || !yearOf(x.released_ms)))
-      .map((x) => ({ source: x.source, id: x.id, name: x.name, artist: x.artist ?? '' }))
+    const want = asks
       .filter((x) => !factAsked.has(factKey(x.source, x.name, x.artist)))
       .slice(0, 40);
     if (!want.length) return;
@@ -303,55 +300,82 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     return scoped.filter((r) => r.album && holds(r.album, name) && (!by || !r.artist || holds(r.artist, by)));
   }, [exact, exactRows, album, scoped, name, by]);
 
-  /** 从搜到的歌里归堆出来的那一份：曲目数、缺的封面和年份从这里补。 */
+  /** 从搜到的歌里归堆出来的那一份：封面、曲目数、平台的专辑 id 从这里补。 */
   const gathered = useMemo(() => {
-    const m = new Map<string, { cover: string; tracks: number }>();
+    const m = new Map<string, { name: string; artist: string; cover: string; tracks: number; albumId?: string; source: string }>();
     for (const r of scoped) {
       if (!r.album) continue;
       const k = albumKey(r.album, r.artist);
       const had = m.get(k);
-      if (had) { had.tracks++; if (!had.cover && r.cover) had.cover = r.cover; continue; }
-      m.set(k, { cover: r.cover ?? '', tracks: 1 });
+      if (had) {
+        had.tracks++;
+        if (!had.cover && r.cover) had.cover = r.cover;
+        had.albumId ||= r.albumId;
+        continue;
+      }
+      m.set(k, { name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, albumId: r.albumId, source: r.source });
     }
     return m;
   }, [scoped]);
 
-  const albums = useMemo<Tile[]>(() => {
-    // 平台自己的名单：封面、发行年、曲目数都是真的；缺的从专辑自己那里补。
-    // 两家各列各的：洛雪的《JJ陆》14 首、网易云的 7 首不是一张，并成一张就只能打开一家。
-    if (wallItems.length) {
-      const m = new Map<string, Tile>();
-      for (const x of wallItems) {
-        const k = `${x.source}\u0000${albumKey(x.name, x.artist ?? '')}`;
-        const f = facts[factKey(x.source, x.name, x.artist ?? '')] ?? factCache.get(factKey(x.source, x.name, x.artist ?? ''))?.v ?? undefined;
-        const got = gathered.get(albumKey(x.name, x.artist ?? ''));
-        const tile: Tile = {
-          id: k, name: x.name, artist: x.artist ?? '',
-          cover: x.cover || f?.cover || got?.cover || '',
-          tracks: got?.tracks ?? 0, songs: x.songs || f?.songs,
-          year: yearOf(x.released_ms) ?? f?.year, source: x.source, albumId: x.id,
-        };
-        const had = m.get(k);
-        if (!had) { m.set(k, tile); continue; }
-        // 同一家把一张专辑列了两遍：留说得最清楚的那条
-        const worth = (t: Tile) => (t.cover ? 4 : 0) + (t.year ? 2 : 0) + (t.songs ? 1 : 0);
-        if (worth(tile) > worth(had)) m.set(k, tile);
-      }
-      return sortAlbums([...m.values()], albumOrder);
+  /** 需要问专辑自己的那些：没年份的（「发行 ↑↓」要用），或者连封面都没有的。
+      洛雪这类服务器的名单**封面是它自己画的占位图**、年份倒是给了，就不能只看它说缺不缺。 */
+  const asks = useMemo(() => {
+    const out: { source: string; id: string; name: string; artist: string }[] = [];
+    const seen = new Set<string>();
+    const add = (source: string, id: string | undefined, nm: string, ar: string, cover: string, year?: number) => {
+      if (!id || (cover && year)) return;
+      const k = factKey(source, nm, ar);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ source, id, name: nm, artist: ar });
+    };
+    for (const x of wallItems) {
+      const ar = x.artist ?? '';
+      const got = gathered.get(albumKey(x.name, ar));
+      // 平台的 cover 不算「有封面」：洛雪给的是它自己画的占位图，看着有其实不是那张专辑。
+      add(x.source, x.id, x.name, ar, got?.cover || '', yearOf(x.released_ms));
     }
-    // 平台没有歌手页：退回从歌里归堆，年份和曲目数靠另外问的那一次。
+    for (const [key, g] of gathered) {
+      if (!g.albumId) continue;
+      const [nm, ar] = key.split('\u0000');
+      add(g.source, g.albumId, nm, ar, g.cover, undefined);
+    }
+    return out.slice(0, 60);
+  }, [wallItems, gathered]);
+
+  const albums = useMemo<Tile[]>(() => {
+    const factOf = (source: string, nm: string, ar: string): Fact | undefined => {
+      const k = factKey(source, nm, ar);
+      return facts[k] ?? factCache.get(k)?.v ?? undefined;
+    };
     const m = new Map<string, Tile>();
-    for (const r of scoped) {
-      if (!r.album) continue;
-      const k = albumKey(r.album, r.artist);
-      const f = facts[factKey(r.source, r.album, r.artist)] ?? undefined;
-      const had = m.get(k);
-      if (had) { had.tracks++; if (!had.cover && r.cover) had.cover = r.cover; continue; }
-      m.set(k, { id: k, name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1,
-        songs: f?.songs, year: f?.year, source: r.source });
+    // 平台自己的名单：名字、发行年、真实曲目数由它说；封面它常常不给（洛雪给的是服务器
+    // 自己画的占位图），所以从搜到的歌里补 —— 歌的封面就是这张专辑的封面。
+    for (const x of wallItems) {
+      const ar = x.artist ?? '';
+      const k = `${x.source}\u0000${albumKey(x.name, ar)}`;
+      const got = gathered.get(albumKey(x.name, ar));
+      const f = factOf(x.source, x.name, ar);
+      m.set(k, {
+        id: k, name: x.name, artist: ar,
+        cover: got?.cover || f?.cover || x.cover || '',
+        tracks: got?.tracks ?? 0, songs: x.songs || f?.songs,
+        year: yearOf(x.released_ms) ?? f?.year,
+        source: x.source, albumId: x.id,
+      });
+    }
+    // 搜到了、平台的名单里却没有的专辑（它只给一页，或者名单本来不全）：也列出来。
+    // 归堆是搜索覆盖到的，一张都不该少 —— 少了就是现在这种「只有 20 张」。
+    for (const [key, g] of gathered) {
+      const k = `${g.source}\u0000${key}`;
+      if (m.has(k)) continue;
+      const f = factOf(g.source, g.name, g.artist);
+      m.set(k, { id: k, name: g.name, artist: g.artist, cover: g.cover || f?.cover || '',
+        tracks: g.tracks, songs: f?.songs, year: f?.year, source: g.source, albumId: g.albumId });
     }
     return sortAlbums([...m.values()], albumOrder);
-  }, [wallItems, facts, scoped, gathered, albumOrder]);
+  }, [wallItems, facts, gathered, albumOrder]);
 
   const ordered = sortSongs(songs, album && order === 'default' ? 'track' : order, 1);
   /** The source this page is speaking for: the one picked, else the one the album came from. */
@@ -360,7 +384,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const artistShelf = walls[pick]?.shelf ?? walls[src]?.shelf
     ?? Object.values(walls).find((w) => w.shelf.cover)?.shelf ?? Object.values(walls)[0]?.shelf;
   const lead = album
-    ? (shelf?.cover ?? songs.find((x) => x.cover)?.cover)
+    ? (songs.find((x) => x.cover)?.cover ?? shelf?.cover)
     : (artistShelf?.cover ?? albums.find((a) => a.cover)?.cover ?? rows.find((r) => r.cover)?.cover);
   const playable = ordered.filter((x) => !x.restricted && !x.dead);
   useBackdrop(songPicture({ title: name, artist: album ? by : undefined, cover: lead }));
@@ -519,8 +543,6 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
             ))}
           </div>
           {moreAlbums}
-          {/* 专辑是从搜到的歌里归堆的：再往下翻才有的专辑也在这里 */}
-          {loadMore}
         </Fold>
       )}
 

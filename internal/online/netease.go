@@ -194,6 +194,7 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 				} `json:"ar"`
 				Fee int `json:"fee"`
 				Al  struct {
+					ID   int64  `json:"id"`
 					Name text   `json:"name"`
 					Pic  string `json:"picUrl"`
 				} `json:"al"`
@@ -219,6 +220,9 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 			Duration: time.Duration(s.Dt) * time.Millisecond, DurationMS: s.Dt, Restricted: s.P.Pl <= 0 || s.P.St < 0}
 		c.Member = s.Fee != 0 && s.Fee != 8
 		c.Album = unesc(s.Al.Name)
+		if s.Al.ID > 0 {
+			c.AlbumID = strconv.FormatInt(s.Al.ID, 10)
+		}
 		if s.Al.Pic != "" {
 			c.Cover = CoverID(s.Al.Pic + "?param=500y500")
 		}

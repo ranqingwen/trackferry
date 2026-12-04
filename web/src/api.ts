@@ -42,7 +42,7 @@ export type OnlineSource = 'kuwo' | 'kugou' | 'migu' | 'netease' | ServerSource;
 export interface OnlineShelf { kind: 'album' | 'artist'; id: string; source: string; name: string; artist?: string; cover?: string; songs?: number; albums?: number; released_ms?: number }
 export type ShelfPage = { items: OnlineShelf[]; total: number; more: boolean; page: number };
 export const shelfList = (s: OnlineShelf) => `${s.kind}:${s.source}:${s.id}`;
-export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string; dead?: string }
+export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string; dead?: string }
 /** A song an album read named, before it has been asked to play. */
 export interface OnlineSaved { source: OnlineSource; id: string; title: string; artist: string; duration_ms: number; listed_ms: number; album?: string; cover?: string; track?: number; year?: number }
 /** Covers found online for the library: how far it is. */
