@@ -16,7 +16,7 @@ import { useAlbumCount } from '../onlineCount';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
-import { hasAlbumYear, hasTrack, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
+import { hasAlbumYear, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 import { songPicture, useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
 import { activeTV } from '../tv';
@@ -96,19 +96,41 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const srcs = useMemo<OnlineSong['source'][]>(() => [...new Set(songs.map((s) => s.source))], [songs]); // the sources seen, in the order they answered
 
   // An album page asks the platform for the album itself: that is the only place the track
-  // numbers and the whole track list are. Without it, the songs the searches found stand in.
-  const albumId = album ? keptAlbumId('album', name, of, place.src) : undefined;
-  const [detail, setDetail] = useState<OnlineAlbum | null>(() => (albumId && place.src ? knownAlbum(place.src, albumId, false) : null));
+  // numbers and the whole track list are. The album's own ID comes from the search that led
+  // here; when that has been forgotten (a reload, a page opened later), the songs it found
+  // still name the album they are from.
+  const keptId = album ? keptAlbumId('album', name, of, place.src) : undefined;
+  const guided = album && src
+    ? scoped.find((s) => s.source === src && !!s.album_id && (!s.album || holds(s.album, name)))
+    : undefined;
+  const albumId = keptId ?? guided?.album_id;
+  const detailSrc = (keptId ? src : guided?.source ?? src) as OnlineSong['source'] | '';
+  const [detail, setDetail] = useState<OnlineAlbum | null>(() => (albumId && detailSrc ? knownAlbum(detailSrc, albumId, false) : null));
   useEffect(() => {
-    if (!albumId || !src) { setDetail(null); return; }
+    if (!albumId || !detailSrc) { setDetail(null); return; }
     let on = true;
-    const hit = knownAlbum(src, albumId, false);
+    const hit = knownAlbum(detailSrc, albumId, false);
     if (hit) setDetail(hit);
-    void loadAlbum(src, albumId, false).then((v) => { if (on && v) setDetail(v); });
+    void loadAlbum(detailSrc, albumId, false).then((v) => { if (on && v) setDetail(v); });
     return () => { on = false; };
-  }, [albumId, src]);
-  const exact = !!album && !!detail && detail.source === src && !!src && !!detail.songs?.length;
-  const pool = exact ? detail!.songs! : scoped;
+  }, [albumId, detailSrc]);
+  const exact = !!album && !!detail && detail.source === detailSrc && !!detailSrc && !!detail.songs?.length;
+  const pool = useMemo(() => {
+    if (!exact) return scoped;
+    // The album's own list first, in its own order; a song the search found but the album did
+    // not list (some servers only list what their own source can resolve) is kept, after them:
+    // an album page should hold every song the platform has, not only those it answered with.
+    const out = [...detail!.songs!];
+    const keys = new Set(out.map((s) => s.key));
+    for (const s of scoped) {
+      if (s.source !== detailSrc || keys.has(s.key)) continue;
+      if (!s.album || !holds(s.album, name)) continue;
+      if (out.some((x) => low(x.title) === low(s.title))) continue;
+      keys.add(s.key);
+      out.push(s);
+    }
+    return out;
+  }, [exact, detail, scoped, detailSrc, name]);
 
   /** The songs of this very page: what the words name, one copy of a song per source (so the same
      song from 网易云 and from LXServer are both there, each labelled, but copies inside one source
@@ -135,9 +157,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const where = of ?? (album ? people(mine[0]?.artist ?? '')[0] : name);
   useBackdrop(mine.length ? songPicture({ title, artist: where, cover }, album ? 1024 : 600) : undefined);
 
-  // An album's natural order is its track numbers; the sources that do not give them keep
-  // the order they answered in. A person's list stays in the order the songs were found.
-  const effective: SongOrder = order === 'default' && album && hasTrack(mine) ? 'track' : order;
+  // An album's natural order is its track numbers — the ones without a number stay where the
+  // platform put them, at the end. A person's list stays in the order the songs were found.
+  const effective: SongOrder = order === 'default' && album ? 'track' : order;
   const ordered = useMemo(() => sortSongs(mine, effective), [mine, effective]);
   const playable = ordered.filter((s) => !s.restricted);
   // An artist's albums, each with the earliest year its songs name, in the order the sources
@@ -216,7 +238,10 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const songChips = (label?: string) => found > 0 ? <SortChips order={order} choose={chooseOrder} songs={mine} album={album} defaultLabel="平台热度" label={label} /> : null;
   const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
-  const again = more && !error && !exact // an album asked for by its ID is whole already
+  // More songs are out there when the searches have more, and also when the album's own answer
+  // is shorter than the album says it is (a server listing only what it can resolve).
+  const short = !exact || (detail!.count || 0) > (detail!.songs?.length || 0);
+  const again = more && !error && short
     ? <p className="center"><button type="button" className="btn btn-quiet load-more" disabled={paging} onClick={() => fill(page.current + 1)}>{paging ? <><span className="spinner spinner-tiny" />正在加载</> : '加载更多'}</button></p>
     : null;
   const failed = error ? <p className="field-error" role="alert">{error} {retry}</p> : null;

@@ -5,6 +5,8 @@ import { api, type OnlineAlbum } from './api';
     answer leaves out: the track numbers, the release year and how many songs there really are.
     Answers are kept a while, and only a few lookups run at once. */
 const TTL = 10 * 60_000;
+/** A failed lookup is remembered only a little while: the album itself may be slow, not gone. */
+const FAIL = 60_000;
 type Entry = { at: number; album: OnlineAlbum | null };
 const cache = new Map<string, Entry>();
 const pending = new Map<string, Promise<OnlineAlbum | null>>();
@@ -40,7 +42,7 @@ export function loadAlbum(source: string, id: string, meta: boolean): Promise<On
       cache.set(key, { at: Date.now(), album });
       return album;
     } catch {
-      cache.set(key, { at: Date.now(), album: null });
+      cache.set(key, { at: Date.now() - (TTL - FAIL), album: null });
       return null;
     } finally {
       free();

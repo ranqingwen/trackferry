@@ -64,3 +64,13 @@ test('随机打乱不丢歌，同一个种子打乱一次就稳定下来', () =>
   assert.deepEqual(draw(many, 7).map((s) => s.title), once.map((s) => s.title));
   assert.deepEqual(many.map((s) => s.title), Array.from({ length: 30 }, (_, i) => `歌${i}`));
 });
+
+test('有的歌没曲目号时，有号的按号在前，没号的不动、留在后面', () => {
+  const partial = [
+    { title: '外一首' },
+    { title: '第二' , track: 2 },
+    { title: '再一首' },
+    { title: '第一', track: 1 },
+  ];
+  assert.deepEqual(sortSongs(partial, 'track').map((s) => s.title), ['第一', '第二', '外一首', '再一首']);
+});

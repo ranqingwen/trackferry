@@ -3,6 +3,7 @@ package online
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -138,5 +139,42 @@ func TestPageOf(t *testing.T) {
 	}
 	if n, size := pageOf(WithPage(context.Background(), 0, 999)); n != 1 || size != 50 {
 		t.Fatalf("bounded: %d %d", n, size)
+	}
+}
+
+// A server that hands out its own file as it is (洛雪 gives FLAC whatever was asked for) is
+// playable: what matters is that it is audio of a real length, not an MP3.
+func TestCheckTakesTheServersOwnFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ctype string
+		body  string
+		ok    bool
+	}{
+		"flac":      {"audio/flac", "fLaC" + strings.Repeat("\x00", 3<<20), true},
+		"flac-hint": {"audio/flac; charset=binary", "fLaC" + strings.Repeat("\x00", 3<<20), true},
+		"page":      {"text/html", "<html>no</html>", false},
+		"fragment":  {"audio/flac", "fLaC" + strings.Repeat("\x00", 60<<10), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.ctype)
+				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(tc.body))
+			}))
+			defer srv.Close()
+			s := &Service{log: slog.New(slog.DiscardHandler), probe: srv.Client()}
+			st, err := s.check(context.Background(), srv.URL, 4*time.Minute)
+			if !tc.ok {
+				if !errors.Is(err, ErrNoAudio) {
+					t.Fatalf("%s: %v %+v", tc.ctype, err, st)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(st.Type, "audio/flac") || st.Duration != 4*time.Minute {
+				t.Fatalf("%+v", st)
+			}
+		})
 	}
 }

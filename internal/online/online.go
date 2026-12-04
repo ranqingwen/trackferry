@@ -212,6 +212,9 @@ const (
 	maxPerSource   = 3
 	shortestSong   = 45 * time.Second
 	shownPerSource = 6
+	// minBytesPerSecond is the least audio a second of any format takes: below it a file is a
+	// fragment, a page, or nothing.
+	minBytesPerSecond = 4000
 )
 
 // Service asks all platforms. It is safe for concurrent use.
@@ -767,7 +770,11 @@ func (s *Service) fault(err *error) {
 func (s *Service) resolveOne(ctx context.Context, src Source, c Candidate) (st Stream, err error) {
 	defer func() {
 		if err == nil {
-			s.noteTech(c.Source+":"+c.ID, Tech{Format: "mp3", Kbps: st.Kbps, SampleRate: st.SampleRate, Bits: 16})
+			format := "mp3"
+			if f := formatOfType(st.Type); f != "" {
+				format = f
+			}
+			s.noteTech(c.Source+":"+c.ID, Tech{Format: format, Kbps: st.Kbps, SampleRate: st.SampleRate, Bits: 16})
 		}
 	}()
 	st, err = s.tryOne(ctx, src, c)
@@ -871,12 +878,44 @@ func (s *Service) check(ctx context.Context, u string, want time.Duration) (Stre
 	info := audio.MP3Info(body, total-off)
 	d := info.Duration
 	if d == 0 {
-		return Stream{}, fmt.Errorf("%w（不是 MP3，类型 %.24q，%d 字节）", ErrNoAudio, ctype, total)
+		// Not MP3. Some servers give their own file as it is (洛雪 and the like hand out FLAC
+		// whatever was asked for): that is audio, and the players that take it play it. What
+		// matters here is that it is a whole file of some length, not a fragment.
+		if !audioType(ctype) || total < int64(shortestSong/time.Second)*minBytesPerSecond {
+			return Stream{}, fmt.Errorf("%w（不是 MP3，类型 %.24q，%d 字节）", ErrNoAudio, ctype, total)
+		}
+		if want == 0 {
+			want = time.Duration(total/minBytesPerSecond) * time.Second
+		}
+		return Stream{URL: u, Duration: want, Type: ctype}, nil
 	}
 	if d < shortestSong && (want == 0 || want >= shortestSong) || want > 0 && float64(d) < minFullShare*float64(want) {
 		return Stream{}, ErrTrial
 	}
 	return Stream{URL: u, Duration: d, Type: ctype, Kbps: info.Kbps, SampleRate: info.SampleRate}, nil
+}
+
+// formatOfType names the format a content type says, for FLAC and the other files a server
+// hands out as they are; "" for the MP3 every platform gives.
+func formatOfType(ctype string) string {
+	for f, want := range map[string]string{
+		"flac": "audio/flac", "wav": "audio/wav", "m4a": "audio/mp4", "aac": "audio/aac",
+		"ogg": "audio/ogg", "opus": "audio/opus", "ape": "audio/x-ape",
+	} {
+		if strings.HasPrefix(strings.ToLower(ctype), want) {
+			return f
+		}
+	}
+	return ""
+}
+
+// audioType tells an audio file from a page or an error dressed as one.
+func audioType(ctype string) bool {
+	ctype = strings.ToLower(strings.TrimSpace(ctype))
+	if i := strings.IndexByte(ctype, ';'); i >= 0 {
+		ctype = strings.TrimSpace(ctype[:i])
+	}
+	return strings.HasPrefix(ctype, "audio/") || ctype == "application/ogg" || ctype == "application/octet-stream"
 }
 
 func (s *Service) fetch(ctx context.Context, u string, from int64) (b []byte, total int64, ctype string, err error) {
@@ -1336,11 +1375,59 @@ func (s *Service) Take(ctx context.Context, key string) (*Found, error) {
 		st, err := s.resolveOne(ctx, e.src, c)
 		if err != nil {
 			s.log.Warn("音源　点的歌放不了", "音源", c.Source, "原因", reason(err))
+			// The same song is often on another platform: ask the others for it by its name
+			// and singer before telling anyone it cannot be played.
+			if f := s.tryElsewhere(ctx, c); f != nil {
+				s.log.Info("音源　换一家放这一首", "从", c.Source, "到", f.Candidate.Source, "歌", c.Title)
+				return f, nil
+			}
 			return nil, errors.New(reason(err))
 		}
 		return &Found{Candidate: c, Stream: st}, nil
 	}
 	return nil, ErrGone
+}
+
+// tryElsewhere finds the same song on another platform: a server whose own source cannot give
+// a song (洛雪's upstream refusing, say) should not leave the song unplayable when 网易云 and
+// the rest have it. Only a song whose name and singer are as they are counts.
+func (s *Service) tryElsewhere(ctx context.Context, c Candidate) *Found {
+	title, _ := names.SplitTitle(strings.TrimSpace(c.Title))
+	artist := ""
+	if as := names.Artists(c.Artist); len(as) > 0 {
+		artist = as[0]
+	}
+	if title == "" {
+		return nil
+	}
+	q := strings.TrimSpace(title + " " + artist)
+	rs := []Reading{{Title: c.Title, Artist: artist}}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	for _, e := range s.all() {
+		if e.src.Name() == c.Source || ctx.Err() != nil {
+			continue
+		}
+		s.mu.Lock()
+		on := e.enabled
+		s.mu.Unlock()
+		if !on {
+			continue
+		}
+		cands, err := s.search(ctx, e.src, q)
+		if err != nil || len(cands) == 0 {
+			continue
+		}
+		for _, h := range choose(cands, rs, q) {
+			if h.near || h.c.Restricted || h.c.ID == c.ID && h.c.Source == c.Source {
+				continue
+			}
+			if st, err := s.resolveOne(ctx, e.src, h.c); err == nil {
+				return &Found{Candidate: h.c, Stream: st}
+			}
+		}
+	}
+	return nil
 }
 
 // PageOf is the page of search results a Search is asked for, from 1: the first 15 when

@@ -479,7 +479,9 @@ func (s *Server) onlineAlbum(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_album", "要给音源和专辑号")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	// A server's album is asked of the platform's own source, which may take its time to
+	// resolve every song (洛雪 asks upstream for each one).
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	a, err := s.Router.Online.Album(ctx, source, id, q.Get("meta") == "1")
 	if err != nil {

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, type MediaView, type MusicServer, type MusicServers, type ServerDraft, type ServerReport, type ServerStep } from '../api';
+import { api, ApiError, type MediaView, type MusicServer, type MusicServers, type NeteaseAccount, type ServerDraft, type ServerReport, type ServerStep } from '../api';
 import { clock, timeAgo } from '../copy';
 import { ms } from '../route';
 import { Setting, type Light } from './Setting';
 import { Sheet } from './Sheet';
-import { ServerLogo } from './SourceIcon';
+import { ServerLogo, SourceIcon } from './SourceIcon';
 import './servers.css';
 
 /** Servers that speak the Subsonic API, with the port each listens on out of the box. */
@@ -157,66 +157,79 @@ export function ServersCard({ onLight }: { onLight: (l: Light) => void }) {
         </ul>
       )}
       {data && <p className="hint srv-note">收令牌的服务器只存由密码算出的令牌，不存密码；不收令牌的（标着“存了密码”）只能把密码存下来。两者都在这台 NAS 的私有目录里，只有 TrackFerry 读得到，页面上不再显示。搜歌只发歌名和歌手。歌经 TrackFerry 中转给音箱和浏览器，服务器地址和账号不会交给它们。{full && ` 最多加 ${data.max} 台。`}</p>}
-      <OtherAPI />
       {error && data && <p className="field-error" role="alert">{error}</p>}
       {editing && <ServerSheet server={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(d) => { setData(d); setEditing(null); }} />}
     </Setting>
   );
 }
 
-/** 别的协议：NCM-API 说的是网易云那套接口，不是 Subsonic，所以单独一栏，不和上面的服务器混在一起。
-    填上地址，网易云这一路就改从这里问：搜索、取歌地址、歌单、扫码登录都走它。 */
-function OtherAPI() {
-  const [saved, setSaved] = useState<string | null>(null);
+/** 别的协议：NCM-API 说的是网易云那套接口，不是 Subsonic，所以不和服务器混在一栏。
+    一栏一张卡，和 Subsonic 服务器平级：一个开关说网易云这一路走不走它，地址填了就留着，
+    关了也还在，下次打开还是它。 */
+export function OtherAPICard({ onLight }: { onLight?: (l: Light) => void }) {
+  const [acc, setAcc] = useState<NeteaseAccount | null>(null);
+  const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
-    api.netease().then((a) => { setSaved(a.api ?? ''); setText(a.api ?? ''); }).catch(() => setSaved(''));
+    api.netease().then((a) => { setAcc(a); setText(a.api ?? ''); }, () => setAcc({ linked: false, vip: false, expired: false }));
   }, []);
-  const save = async (next: string) => {
+  const saved = acc?.api ?? '';
+  const on = !!acc?.api_on && !!saved;
+  const light: Light = !saved ? 'off' : on ? 'ok' : 'off';
+  useEffect(() => { if (acc) onLight?.(light); }, [acc, light, onLight]);
+
+  const put = async (addr: string, use: boolean) => {
     setBusy(true);
     setMsg(null);
     try {
-      const a = await api.neteaseSetApi(next.trim());
-      setSaved(a.api ?? '');
+      const a = await api.neteaseSetApi(addr, use);
+      setAcc(a);
       setText(a.api ?? '');
-      setOpen(false);
-      setMsg({ ok: true, text: a.api ? `已改用 ${a.api}，网易云的搜索和取歌都走它` : '已改回网易云自己的接口' });
+      setEditing(false);
+      setMsg({ ok: true, text: !a.api ? '地址已清掉，网易云照旧用自己的接口' : a.api_on ? `现在网易云的搜索和取歌都走 ${a.api}` : '已关掉，网易云照旧用自己的接口；地址留着，随时可以再打开' });
     } catch (e) {
       setMsg({ ok: false, text: (e as ApiError).message });
     } finally {
       setBusy(false);
     }
   };
-  if (saved === null) return null;
+  const flip = async (next: boolean) => {
+    if (!saved) { setEditing(true); setMsg({ ok: false, text: '先填上 NCM-API 的地址，才能打开这个开关' }); return; }
+    await put(saved, next);
+  };
+
+  if (!acc) return null;
+  const addr = saved
+    ? <p className="srv-other-now">地址：<span className="mono">{saved}</span>{on ? '，正在用' : '，留着没用（开关关着）'}</p>
+    : <p className="srv-other-now">还没有填地址。填上你本机跑的那个 NCM-API，再打开开关，网易云的搜索和取歌就从它走。</p>;
   return (
-    <div className="srv-other">
-      <div className="srv-other-head">
-        <div>
-          <b>其他</b>
-          <small>不属于 Subsonic 的接口。NCM-API 用的是网易云那套接口（<span className="mono">/cloudsearch</span>、<span className="mono">/song/url</span>……），和 <span className="mono">/rest/*</span> 不一样，所以放这里，不能当服务器加在上面的列表里。</small>
-        </div>
-        {!open && <button className="btn btn-small" onClick={() => { setText(saved); setMsg(null); setOpen(true); }}>{saved ? '修改' : '添加'}</button>}
-      </div>
-      {saved
-        ? <p className="srv-other-now">现在：<span className="mono">{saved}</span>，网易云这一路从这里问。<button className="link" onClick={() => save('')} disabled={busy}>改回官方接口</button></p>
-        : <p className="srv-other-now">现在：用网易云自己的接口（同一个 IP 请求多了会被限流）。</p>}
-      {open && (
-        <form className="srv-other-form" onSubmit={(e) => { e.preventDefault(); void save(text); }}>
+    <Setting id="other-api" icon={<SourceIcon name="netease" />} title="其他接口"
+      light={light} state={saved ? (on ? '自建接口' : '官方接口') : undefined}
+      says="NCM-API 不在 Subsonic 那一栏：它用的是网易云自己的接口（/cloudsearch、/song/url……），和 /rest/* 不是一回事。"
+      aside={addr}
+      toggle={{
+        on, label: on ? '网易云正在走自建的 NCM-API：关掉就用自己的接口' : '网易云正在用官方接口：打开就走填的 NCM-API',
+        onToggle: (next) => void flip(next), busy, expand: !saved || editing || !on, disabled: busy,
+      }}>
+      <p className="hint">这个开关只管一件事：网易云这一路走哪儿。开着，搜歌、取歌、歌单、扫码登录都问你填的 NCM-API，用你那台的限额；关了，还是问网易云自己的接口（同一个 IP 请求多了会被限流）。关掉只是不用它，地址留着，随时能再打开。</p>
+      {saved && !editing && <div className="card-actions"><button className="btn btn-small btn-quiet" onClick={() => { setText(saved); setMsg(null); setEditing(true); }}>修改地址</button></div>}
+      {(editing || !saved) && (
+        <form className="srv-other-form" onSubmit={(e) => { e.preventDefault(); void put(text.trim(), true); }}>
           <label className="field"><span>NCM-API 地址</span>
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder="http://192.168.1.10:3000" inputMode="url" autoCapitalize="off" spellCheck={false} autoFocus />
-            <small>你本机跑的那个 NCM-API，带端口；留空就用网易云官方接口。</small>
+            <small>带 http:// 和端口。保存后这个开关会打开，网易云就走它。</small>
           </label>
           <div className="card-actions">
-            <button className="btn btn-primary" disabled={busy}>{busy ? '正在保存…' : '保存'}</button>
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => { setOpen(false); setText(saved); setMsg(null); }}>取消</button>
+            <button className="btn btn-primary" disabled={busy}>{busy ? '正在保存…' : '保存并打开'}</button>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => { setEditing(false); setText(saved); setMsg(null); }}>{saved ? '取消' : '先不填'}</button>
+            {!!saved && <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void put('', false)}>清掉地址</button>}
           </div>
         </form>
       )}
       {msg && <p className={msg.ok ? 'ok-text' : 'field-error'} role="status">{msg.text}</p>}
-    </div>
+    </Setting>
   );
 }
 

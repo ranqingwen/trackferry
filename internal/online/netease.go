@@ -30,6 +30,7 @@ type Netease struct {
 
 	apiMu sync.RWMutex
 	api   string
+	apiOn bool // whether 网易云 is asked through it; the address is kept either way
 
 	mu  sync.Mutex
 	ses neteaseSession
@@ -38,6 +39,10 @@ type Netease struct {
 
 // NeteaseAPISetting is the setting an NCM-API address is kept under.
 const NeteaseAPISetting = "online.netease_api"
+
+// NeteaseAPIOnSetting says whether the kept address is in use: "0" when it is switched off,
+// and the address is only what is remembered then.
+const NeteaseAPIOnSetting = "online.netease_api_on"
 
 // SetAPI points the source at an NCM-API server, like http://192.168.1.2:3000; "" is 网易云
 // itself. The address is let through the guarded client while it is in use.
@@ -55,25 +60,73 @@ func (n *Netease) SetAPI(raw string) error {
 	n.apiMu.Lock()
 	old := n.api
 	n.api = raw
+	on := n.apiOn || raw != ""
+	if raw == "" {
+		on = false
+	}
+	n.apiOn = on
 	n.apiMu.Unlock()
 	if raw == old {
 		return nil
 	}
-	if u != nil {
+	if u != nil && on {
 		AllowServer(HostPort(u))
 	}
 	if old != "" {
 		if o, err := url.Parse(old); err == nil {
 			ForgetServer(HostPort(o))
 		}
+		if raw != "" && on {
+			if v, err := url.Parse(raw); err == nil {
+				AllowServer(HostPort(v))
+			}
+		}
 	}
 	return nil
+}
+
+// SetAPIOn switches the kept address on or off without forgetting it: off, 网易云 is asked
+// at its own interface again, and the address stays there for the next time it is wanted.
+func (n *Netease) SetAPIOn(on bool) {
+	n.apiMu.Lock()
+	n.apiOn = on
+	addr := n.api
+	n.apiMu.Unlock()
+	if addr == "" {
+		return
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return
+	}
+	if on {
+		AllowServer(HostPort(u))
+	} else {
+		ForgetServer(HostPort(u))
+	}
+}
+
+// APIOn says whether the kept NCM-API address is the one in use.
+func (n *Netease) APIOn() bool {
+	n.apiMu.RLock()
+	defer n.apiMu.RUnlock()
+	return n.apiOn && n.api != ""
+}
+
+// APIAddress is the NCM-API address that was kept, in use or not.
+func (n *Netease) APIAddress() string {
+	n.apiMu.RLock()
+	defer n.apiMu.RUnlock()
+	return n.api
 }
 
 // APIServer is the NCM-API server in use, empty when the songs come from 网易云 itself.
 func (n *Netease) APIServer() string {
 	n.apiMu.RLock()
 	defer n.apiMu.RUnlock()
+	if !n.apiOn {
+		return ""
+	}
 	return n.api
 }
 
@@ -92,7 +145,8 @@ type NeteaseAccount struct {
 	VIP      bool   `json:"vip"`
 	LinkedMS int64  `json:"linked_ms,omitempty"`
 	Expired  bool   `json:"expired"`
-	API      string `json:"api,omitempty"` // the NCM-API server in use, when one is
+	API      string `json:"api,omitempty"`    // the NCM-API server kept, in use or not
+	APIOn    bool   `json:"api_on,omitempty"` // whether it is the one being used
 }
 
 // States of a QR login.
@@ -159,7 +213,8 @@ func (n *Netease) Account() NeteaseAccount {
 	defer n.mu.Unlock()
 	s := n.ses
 	a := NeteaseAccount{Linked: s.Cookie != "", Name: s.Name, VIP: s.VIP, LinkedMS: s.LinkedMS, Expired: s.Expired}
-	a.API = n.APIServer()
+	a.API = n.APIAddress()
+	a.APIOn = n.APIOn()
 	return a
 }
 

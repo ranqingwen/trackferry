@@ -14,10 +14,11 @@ func (s *Server) neteaseAccount(w http.ResponseWriter, _ *http.Request) {
 }
 
 // neteaseSetAPI points 网易云 at an NCM-API server the owner runs — its own limits — or, with
-// nothing, back at 网易云 itself.
+// nothing, back at 网易云 itself. `on` is the switch: off keeps the address, asks 网易云 again.
 func (s *Server) neteaseSetAPI(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		API string `json:"api"`
+		On  *bool  `json:"on"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -26,11 +27,22 @@ func (s *Server) neteaseSetAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_api", err.Error())
 		return
 	}
-	if err := s.Store.SetSetting(r.Context(), online.NeteaseAPISetting, s.Netease.APIServer()); err != nil {
+	if req.On != nil {
+		s.Netease.SetAPIOn(*req.On)
+	}
+	on := "0"
+	if s.Netease.APIOn() {
+		on = "1"
+	}
+	if err := s.Store.SetSetting(r.Context(), online.NeteaseAPISetting, s.Netease.APIAddress()); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "接口地址没能存下来")
 		return
 	}
-	s.Log.Info("网易云　接口地址已改", "地址", s.Netease.APIServer())
+	if err := s.Store.SetSetting(r.Context(), online.NeteaseAPIOnSetting, on); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "开关没能存下来")
+		return
+	}
+	s.Log.Info("网易云　接口设置已改", "地址", s.Netease.APIAddress(), "在用", s.Netease.APIOn())
 	writeJSON(w, http.StatusOK, s.Netease.Account())
 }
 

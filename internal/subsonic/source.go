@@ -72,6 +72,17 @@ func (s *Source) Album(ctx context.Context, id string, meta bool) (online.Album,
 	}
 	out := online.Album{Source: s.name, ID: a.ID, Name: a.Name, Artist: a.Artist, Year: a.Year,
 		Cover: coverID(strings.TrimPrefix(s.name, Prefix), a.CoverArt), Count: a.SongCount}
+	// Some servers name the album's artist after themselves when its songs have more than one
+	// (洛雪's "LX Music"): the songs say who it is.
+	if out.Artist == "" || strings.EqualFold(out.Artist, "lx music") {
+		out.Artist = ""
+		for _, x := range a.Song {
+			if x.Artist != "" {
+				out.Artist = x.Artist
+				break
+			}
+		}
+	}
 	if meta {
 		return out, nil
 	}

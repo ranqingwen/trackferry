@@ -439,7 +439,13 @@ func serve() error {
 		if err := netease.SetAPI(v); err != nil {
 			log.Warn("网易云　接口地址不认，还是问网易云本身", "原因", err)
 		} else {
-			log.Info("网易云　走自建接口", "地址", v)
+			// The address is kept even switched off: it is remembered, not used.
+			if on, err := st.Setting(ctx, online.NeteaseAPIOnSetting); err == nil && strings.TrimSpace(on) == "0" {
+				netease.SetAPIOn(false)
+				log.Info("网易云　自建接口关着，还是问网易云本身", "地址", v)
+			} else {
+				log.Info("网易云　走自建接口", "地址", v)
+			}
 		}
 	}
 	go netease.Run(ctx)
