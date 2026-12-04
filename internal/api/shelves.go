@@ -13,6 +13,12 @@ import (
 // shelfPage is how many albums or artists a search shows at a time.
 const shelfPage = 20
 
+// artistAlbumsPage is how many of a singer's albums one page of their page holds. The platforms
+// list them newest first, while the page shows them oldest first: with 20 in a page, the first
+// screen was their newest twenty — sorted oldest-first among themselves — and the older ones
+// only turned up after 加载更多. Reading them whole puts the oldest first, as the page says.
+const artistAlbumsPage = 100
+
 // onlineShelves finds albums or artists online by name, a page at a time: the search page's
 // 歌手、专辑 tabs, and 加载更多 under them. With source, only that platform is asked: a singer's
 // page reads their albums from the one platform it is showing.
@@ -56,7 +62,7 @@ func (s *Server) onlineArtistAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	pn, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	pn = min(max(pn, 1), 50)
-	p, err := c.ArtistAlbums(r.Context(), r.PathValue("source"), r.PathValue("id"), pn, shelfPage)
+	p, err := c.ArtistAlbums(r.Context(), r.PathValue("source"), r.PathValue("id"), pn, artistAlbumsPage)
 	switch {
 	case errors.Is(err, online.ErrNoShelf):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
