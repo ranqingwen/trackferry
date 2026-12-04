@@ -151,6 +151,9 @@ const (
 	maxPerSource   = 3
 	shortestSong   = 45 * time.Second
 	shownPerSource = 6
+	// minBytesPerSecond is the least audio a second of any format takes: below it a file is a
+	// fragment, not a song.
+	minBytesPerSecond = 4000
 )
 
 // Service asks all platforms. It is safe for concurrent use.
@@ -836,12 +839,30 @@ func (s *Service) check(ctx context.Context, u string, want time.Duration) (Stre
 	info := audio.MP3Info(body, total-off)
 	d := info.Duration
 	if d == 0 {
-		return Stream{}, fmt.Errorf("%w（不是 MP3，类型 %.24q，%d 字节）", ErrNoAudio, ctype, total)
+		// Not MP3. Some servers give their own file as it is (洛雪 and the like hand out FLAC
+		// whatever was asked for): that is audio, and the players that take it play it. What
+		// matters here is that it is a whole file of some length, not a fragment.
+		if !audioType(ctype) || total < int64(shortestSong/time.Second)*minBytesPerSecond {
+			return Stream{}, fmt.Errorf("%w（不是 MP3，类型 %.24q，%d 字节）", ErrNoAudio, ctype, total)
+		}
+		if want == 0 {
+			want = time.Duration(total/minBytesPerSecond) * time.Second
+		}
+		return Stream{URL: u, Duration: want, Type: ctype}, nil
 	}
 	if d < shortestSong && (want == 0 || want >= shortestSong) || want > 0 && float64(d) < minFullShare*float64(want) {
 		return Stream{}, ErrTrial
 	}
 	return Stream{URL: u, Duration: d, Type: ctype, Kbps: info.Kbps, SampleRate: info.SampleRate}, nil
+}
+
+// audioType tells an audio file from a page or an error dressed as one.
+func audioType(ctype string) bool {
+	ctype = strings.ToLower(strings.TrimSpace(ctype))
+	if i := strings.IndexByte(ctype, ';'); i >= 0 {
+		ctype = strings.TrimSpace(ctype[:i])
+	}
+	return strings.HasPrefix(ctype, "audio/") || ctype == "application/ogg" || ctype == "application/octet-stream"
 }
 
 func (s *Service) fetch(ctx context.Context, u string, from int64) (b []byte, total int64, ctype string, err error) {
@@ -1084,9 +1105,20 @@ func ServerClient(hostport string) *http.Client {
 	return &http.Client{Transport: guard{tr, func(u *url.URL) bool { return only(HostPort(u)) }}, CheckRedirect: redirects}
 }
 
-func redirects(_ *http.Request, via []*http.Request) error {
+// hop says a request is a redirect sent by a music server people added. Only this package's
+// own redirect handler sets it, and the transport takes it off before the request leaves.
+const hop = "Trackferry-One-Hop"
+
+// redirects follows an answer to where it points. A music server the people here added knows
+// where its songs are: it may hand a song to a platform's file host, which the platform list
+// does not name. That one chain is followed — the address it points at still has to be a
+// public one, which the dialer makes sure of.
+func redirects(req *http.Request, via []*http.Request) error {
 	if len(via) > 4 {
 		return errors.New("too many redirects")
+	}
+	if len(via) > 0 && servers.has(HostPort(via[0].URL)) {
+		req.Header.Set(hop, "1")
 	}
 	return nil
 }
@@ -1164,8 +1196,12 @@ type guard struct {
 }
 
 func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Scheme != "http" && r.URL.Scheme != "https" || !g.ok(r.URL) {
-		return nil, errors.New("host not allowed")
+	fromServer := r.Header.Get(hop) != ""
+	if fromServer {
+		r.Header.Del(hop)
+	}
+	if (r.URL.Scheme != "http" && r.URL.Scheme != "https") || (!g.ok(r.URL) && !fromServer) {
+		return nil, fmt.Errorf("host not allowed: %s", r.URL.Hostname())
 	}
 	return g.next.RoundTrip(r)
 }
