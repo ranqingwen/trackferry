@@ -1,8 +1,9 @@
 import { flushSync } from 'react-dom';
 
 export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts' | 'online';
-/** `artist` is who an online album is by: the platforms name albums after the singer, not with an id. */
-export interface Place { page: Page; kind?: 'album' | 'artist' | 'playlist' | 'favorites' | 'playlists' | 'missing'; id?: string; artist?: string }
+/** `artist` is who an online album is by: the platforms name albums after the singer, not with an id.
+    `src` is which online source a page shows, as one singer is a different page per source. */
+export interface Place { page: Page; kind?: 'album' | 'artist' | 'playlist' | 'favorites' | 'playlists' | 'missing'; id?: string; artist?: string; src?: string }
 
 const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv', 'charts', 'online'];
 
@@ -20,9 +21,15 @@ export function readPlace(): Place | null {
     try { return { page, kind, id: decodeURIComponent(rest.join('/')) }; } catch { return { page }; }
   }
   if (page === 'library' && (kind === 'missing' || kind === 'favorites' || kind === 'playlists')) return { page, kind };
-  // An artist or an album as the online sources have it: #/online/album/<album>/<artist>
+  // An artist or an album as the online sources have it: #/online/album/<album>/<artist>/<source>
   if (page === 'online' && (kind === 'artist' || kind === 'album') && rest.length) {
-    try { return { page, kind, id: decodeURIComponent(rest[0]), artist: rest[1] ? decodeURIComponent(rest[1]) : undefined }; } catch { return { page }; }
+    try {
+      const place: Place = { page, kind, id: decodeURIComponent(rest[0]) };
+      if (kind === 'album' && rest[1]) place.artist = decodeURIComponent(rest[1]);
+      const tail = kind === 'album' ? rest[2] : rest[1];
+      if (tail) place.src = decodeURIComponent(tail);
+      return place;
+    } catch { return { page }; }
   }
   if (page === 'tv' && /^[a-f0-9]{32}$/.test(kind ?? '')) return { page: 'home', id: kind };
   if (page === 'flow' && /^r?\d+$/.test(kind ?? '')) return { page, id: kind };
@@ -32,7 +39,10 @@ export function readPlace(): Place | null {
 export function href(p: Place) {
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;
   if (p.page === 'charts' && p.id) return `#/charts/${p.id}`; // 平台/榜单，都是小写字母
-  if (p.page === 'online' && p.id) return `#/online/${p.kind ?? 'artist'}/${encodeURIComponent(p.id)}${p.artist ? `/${encodeURIComponent(p.artist)}` : ''}`;
+  if (p.page === 'online' && p.id) {
+    const mid = p.kind === 'album' && p.artist ? `/${encodeURIComponent(p.artist)}` : '';
+    return `#/online/${p.kind ?? 'artist'}/${encodeURIComponent(p.id)}${mid}${p.src ? `/${encodeURIComponent(p.src)}` : ''}`;
+  }
   return `#/${p.page}${p.kind ? `/${p.kind}${p.id ? `/${encodeURIComponent(p.id)}` : ''}` : ''}`;
 }
 

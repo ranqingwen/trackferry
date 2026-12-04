@@ -8,7 +8,7 @@ import { deviceTitle, length, singers as people } from '../copy';
 import { connected } from '../ear';
 import { hereName } from '../here';
 import { href, type Place } from '../nav';
-import { gather, keepGathered, keptGathered, listName, low } from '../onlineGroups';
+import { holds, keepGathered, keptGathered, low } from '../onlineGroups';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
@@ -26,8 +26,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const name = place.id ?? '';
   const of = place.artist;
   const query = kind === 'album' ? [name, of].filter(Boolean).join(' ') : name;
+  const album = kind === 'album';
+  const listTitle = album ? `专辑“${name}”` : `${name}的歌`;
 
-  const [songs, setSongs] = useState<OnlineSong[]>(() => keptGathered(kind, name, of) ?? []);
+  const [songs, setSongs] = useState<OnlineSong[]>(() => keptGathered(kind, name, of, place.src) ?? []);
+  const [src, setSrc] = useState<OnlineSong['source'] | ''>((place.src as OnlineSong['source'] | undefined) ?? ''); // which online source this page shows: '' is all of them
   const [busy, setBusy] = useState(true);
   const [paging, setPaging] = useState(false);
   const [more, setMore] = useState(true);
@@ -70,37 +73,51 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     turn.current += 1;
     page.current = 0;
     hasMore.current = true;
-    held.current = keptGathered(kind, name, of) ?? [];
+    held.current = keptGathered(kind, name, of, place.src) ?? [];
     setSongs(held.current);
+    setSrc((place.src as OnlineSong['source'] | undefined) ?? '');
     setBusy(true); setPaging(false); setMore(true); setError(null);
     fill(FIRST);
     return () => { turn.current += 1; };
-  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, place.src]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const gathered = useMemo(() => {
-    if (!songs.length) return null;
-    const groups = gather(songs, name, kind);
-    return (of ? groups.find((g) => low(g.artist ?? '') === low(of)) : undefined)
-      ?? groups.find((g) => low(g.name) === low(name)) ?? groups[0] ?? null;
-  }, [songs, name, kind, of]);
+  const scoped = useMemo(() => (src ? songs.filter((s) => s.source === src) : songs), [songs, src]);
+  const srcs = useMemo<OnlineSong['source'][]>(() => [...new Set(songs.map((s) => s.source))], [songs]); // the sources seen, in the order they answered
 
-  const title = gathered?.name || name;
-  const album = kind === 'album';
-  const where = of ?? gathered?.artist;
-  useBackdrop(gathered ? songPicture({ title, artist: where, cover: gathered.cover }, album ? 1024 : 600) : undefined);
+  /** The songs of this very page: what the words name, one copy of a song per source (so the same
+     song from 网易云 and from LXServer are both there, each labelled, but copies inside one source
+     are not repeated). */
+  const mine = useMemo(() => {
+    const out: OnlineSong[] = [];
+    const seen = new Map<string, number>();
+    for (const s of scoped) {
+      const ok = album ? (s.album ? holds(s.album, name) : false) : people(s.artist).some((a) => holds(a, name));
+      if (!ok) continue;
+      const k = `${s.source}\u0000${low(s.title)}`;
+      const at = seen.get(k);
+      if (at === undefined) { seen.set(k, out.length); out.push(s); }
+      else if (out[at].restricted && !s.restricted) out[at] = s;
+    }
+    return out;
+  }, [scoped, name, kind, of]);
 
-  const playable = gathered ? gathered.songs.filter((s) => !s.restricted) : [];
+  const title = name;
+  const cover = mine.find((s) => s.cover)?.cover;
+  const where = of ?? (album ? people(mine[0]?.artist ?? '')[0] : name);
+  useBackdrop(mine.length ? songPicture({ title, artist: where, cover }, album ? 1024 : 600) : undefined);
+
+  const playable = mine.filter((s) => !s.restricted);
   const albums = useMemo(() => {
-    const m = new Map<string, { name: string; artist: string; cover?: string; count: number }>();
-    for (const s of gathered?.songs ?? []) {
+    const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number }>();
+    for (const s of mine) {
       if (!s.album) continue;
       let a = m.get(low(s.album));
-      if (!a) m.set(low(s.album), a = { name: s.album, artist: people(s.artist)[0] ?? title, cover: undefined, count: 0 });
+      if (!a) m.set(low(s.album), a = { name: s.album, artist: people(s.artist)[0] ?? title, source: s.source, cover: undefined, count: 0 });
       a.count += 1;
       a.cover ||= s.cover;
     }
     return [...m.values()].sort((a, b) => b.count - a.count);
-  }, [gathered, title]);
+  }, [mine, title]);
 
   const speaker = connected(devices).find((d) => d.device_id === target);
   const tv = activeTV(target);
@@ -108,14 +125,14 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const minutes = Math.round(playable.reduce((a, s) => a + (s.duration_ms || 0), 0) / 60000);
 
   const playFrom = async (from?: OnlineSong) => {
-    if (!gathered || busyKey) return;
-    const list = gathered.songs.filter((s) => !s.restricted);
+    if (!mine.length || busyKey) return;
+    const list = playable;
     const start = from ? list.findIndex((s) => s.key === from.key) : 0;
     if (!list.length || start < 0) return;
     setBusyKey(from?.key ?? 'all');
     try {
-      const r = await playOn(target, { online: { list: listName(gathered), songs: list }, start });
-      if (r && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放` : `${from ? `《${from.title}》` : listName(gathered)}已送往${output}${tookNote()}` });
+      const r = await playOn(target, { online: { list: listTitle, songs: list }, start });
+      if (r && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放` : `${from ? `《${from.title}》` : listTitle}已送往${output}${tookNote()}` });
     } catch (e) {
       say({ tone: 'bad', text: (e as ApiError).message });
     } finally {
@@ -127,24 +144,32 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     <li key={s.key} className={s.restricted ? 'locked' : undefined}>
       <button type="button" className="hit" disabled={s.restricted || !!busyKey} onClick={() => playFrom(s)} aria-label={`播放${s.title}${s.artist ? `，${s.artist}` : ''}`}>
         <i>{s.cover ? <Cover cover={s.cover} title={s.title} artist={s.artist} /> : <SourceIcon name={s.source} />}{busyKey === s.key && <span className="spinner" />}</i>
-        <span><b>{s.title}</b><small>{[s.artist, album ? '' : s.album, stopLabel[s.source], length(s.duration_ms), s.restricted ? '要会员' : s.note].filter(Boolean).join('　')}</small></span>
+        <span><b>{s.title}</b><small>{[s.artist, album ? '' : s.album, src ? '' : stopLabel[s.source], length(s.duration_ms), s.restricted ? '要会员' : s.note].filter(Boolean).join('　')}</small></span>
       </button>
     </li>
   );
 
-  const found = gathered ? gathered.songs.length : 0;
-  const playAll = gathered ? { online: { list: listName(gathered), songs: playable }, start: 0 } : null;
+  /** Pick a source to show: only offered when more than one answered. */
+  const srcChips = srcs.length > 1 && (
+    <div className="kind-chips" role="group" aria-label="只看哪个音源">
+      <button type="button" aria-pressed={src === ''} onClick={() => setSrc('')}>全部音源</button>
+      {srcs.map((s) => <button key={s} type="button" aria-pressed={src === s} onClick={() => setSrc(s)}>{stopLabel[s]}</button>)}
+    </div>
+  );
+
+  const found = mine.length;
+  const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
   const again = more && !error
     ? <p className="center"><button type="button" className="btn btn-quiet load-more" disabled={paging} onClick={() => fill(page.current + 1)}>{paging ? <><span className="spinner spinner-tiny" />正在加载</> : '加载更多'}</button></p>
     : null;
   const failed = error ? <p className="field-error" role="alert">{error} {retry}</p> : null;
 
-  const nothing = !gathered && !busy && (
-    <p className="muted">在线源里没找到{album ? `这张专辑“${name}”` : `这位歌手“${name}”`}。 <button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ page: 'search' })}>回搜索</button></p>
+  const nothing = !found && !busy && (
+    <p className="muted">{src ? `${stopLabel[src]}里没找到` : '在线源里没找到'}{album ? `这张专辑“${name}”` : `这位歌手“${name}”`}。 {src && <button type="button" className="btn btn-quiet btn-small" onClick={() => setSrc('')}>看全部音源</button>} <button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ page: 'search' })}>回搜索</button></p>
   );
 
-  if (busy && !gathered) return <><div className="library-output"><PlaybackTarget devices={devices} /></div><article className="artist"><Back navigate={navigate} /><div className="boot"><span className="spinner" /></div></article></>;
+  if (busy && !found) return <><div className="library-output"><PlaybackTarget devices={devices} /></div><article className="artist"><Back navigate={navigate} /><div className="boot"><span className="spinner" /></div></article></>;
 
   return <>
     <div className="library-output"><PlaybackTarget devices={devices} /></div>
@@ -152,18 +177,19 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       <article className="album">
         <div className="album-side">
           <Back navigate={navigate} />
-          <Cover className="hero" cover={gathered?.cover} title={title} artist={where} size={1024} eager />
+          <Cover className="hero" cover={cover} title={title} artist={where} size={1024} eager />
         </div>
         <div className="album-main">
           <h1>{title}</h1>
           <p className="album-by">
             <span>{where || '没有歌手信息'}</span>
-            <span className="num">在线源　{found} 首{minutes > 0 && `，${minutes} 分钟`}</span>
+            <span className="num">{src ? stopLabel[src] : '在线源'}　{found} 首{minutes > 0 && `，${minutes} 分钟`}</span>
             {playAll && playable.length > 0 && <Play what={playAll} title={title} devices={devices} label="播放专辑" />}
           </p>
           {failed}
+          {srcChips}
           {nothing}
-          {found > 0 && <ol className="hits">{gathered!.songs.map((s) => row(s))}</ol>}
+          {found > 0 && <ol className="hits">{mine.map((s) => row(s))}</ol>}
           {found > 0 && again}
         </div>
       </article>
@@ -171,20 +197,21 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       <article className="artist">
         <Back navigate={navigate} />
         <header className="artist-head">
-          <Cover key={gathered?.cover} className="hero" cover={gathered?.cover} title={title} size={600} eager />
+          <Cover key={cover} className="hero" cover={cover} title={title} size={600} eager />
           <div>
             <h1>{title}</h1>
-            {gathered && <p className="album-by"><span className="num">在线源　{found} 首，{albums.length} 张专辑</span>{playAll && playable.length > 0 && <Play what={playAll} title={`${title}的歌`} devices={devices} label="播放这位歌手" />}</p>}
+            {found > 0 && <p className="album-by"><span className="num">{src ? stopLabel[src] : '在线源'}　{found} 首，{albums.length} 张专辑</span>{playAll && playable.length > 0 && <Play what={playAll} title={`${title}的歌`} devices={devices} label="播放这位歌手" />}</p>}
           </div>
         </header>
         {failed}
+        {srcChips}
         {nothing}
         {albums.length > 0 && (
           <section className="shelf"><h2>专辑</h2>
             <div className="rail">
               {albums.map((a) => {
-                const to = { page: 'online' as const, kind: 'album' as const, id: a.name, artist: a.artist };
-                const g = { id: '', kind: 'album' as const, name: a.name, artist: a.artist, cover: a.cover, songs: gathered!.songs.filter((s) => low(s.album ?? '') === low(a.name)) };
+                const to = { page: 'online' as const, kind: 'album' as const, id: a.name, artist: a.artist, src: src || a.source };
+                const g = { id: '', kind: 'album' as const, name: a.name, artist: a.artist, source: src || a.source, cover: a.cover, songs: mine.filter((s) => low(s.album ?? '') === low(a.name)) };
                 return (
                   <a key={a.name} className="tile" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>
                     <Cover cover={a.cover} title={a.name} artist={a.artist} size={600} />
@@ -197,7 +224,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         )}
         {found > 0 && (
           <section className="shelf"><h2>歌曲</h2>
-            <ol className="hits">{gathered!.songs.map((s) => row(s))}</ol>
+            <ol className="hits">{mine.map((s) => row(s))}</ol>
             {again}
           </section>
         )}
