@@ -56,6 +56,7 @@ type neteaseSong struct {
 	ID int64 `json:"id"`
 	N  text  `json:"name"`
 	Dt int64 `json:"dt"`
+	No int   `json:"no"` // its place on the album
 	Ar []struct {
 		Name string `json:"name"`
 	} `json:"ar"`
@@ -72,7 +73,7 @@ func (s neteaseSong) saved() Saved {
 			as = append(as, a.Name)
 		}
 	}
-	o := Saved{Source: "netease", ID: strconv.FormatInt(s.ID, 10), Title: unesc(s.N), Artist: strings.Join(as, "/"), ListedMS: s.Dt, Album: unesc(s.Al.Name)}
+	o := Saved{Source: "netease", ID: strconv.FormatInt(s.ID, 10), Title: unesc(s.N), Artist: strings.Join(as, "/"), ListedMS: s.Dt, Album: unesc(s.Al.Name), Track: s.No}
 	if s.Al.Pic != "" {
 		o.Cover = CoverID(https(s.Al.Pic) + "?param=500y500")
 	}

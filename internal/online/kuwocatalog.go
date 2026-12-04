@@ -56,6 +56,7 @@ type kuwoSong struct {
 	Artist   text `json:"artist"`
 	Album    text `json:"album"`
 	Duration text `json:"duration"`
+	Track    text `json:"track"` // its place on the album
 	Pic      text `json:"web_albumpic_short"`
 	Head     text `json:"web_artistpic_short"`
 }
@@ -65,7 +66,7 @@ func (s kuwoSong) saved(cover string) Saved {
 	if id == "" {
 		id = string(s.ID)
 	}
-	o := Saved{Source: "kuwo", ID: id, Title: unesc(s.Name), Artist: kuwoArtists(unesc(s.Artist)), Album: unesc(s.Album), ListedMS: seconds(s.Duration).Milliseconds()}
+	o := Saved{Source: "kuwo", ID: id, Title: unesc(s.Name), Artist: kuwoArtists(unesc(s.Artist)), Album: unesc(s.Album), ListedMS: seconds(s.Duration).Milliseconds(), Track: s.Track.int()}
 	if o.Cover = kuwoCover(string(s.Pic)); o.Cover == "" {
 		o.Cover = cover
 	}
@@ -213,9 +214,12 @@ func (k *KuwoCatalog) Album(ctx context.Context, id string) (Shelf, []Saved, err
 	}
 	r.kuwoAlbum.ID = text(id)
 	sh := r.kuwoAlbum.shelf()
+	year := YearOf(sh.Released)
 	out := make([]Saved, 0, len(r.Songs))
 	for _, s := range r.Songs {
-		out = append(out, s.saved(sh.Cover))
+		v := s.saved(sh.Cover)
+		v.Year = year
+		out = append(out, v)
 	}
 	sh.Songs = len(out)
 	return sh, out, nil

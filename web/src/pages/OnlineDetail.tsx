@@ -3,7 +3,7 @@ import { api, ApiError, type Device, type HereListed, type OnlineSaved, type Onl
 import { Cover } from '../components/Cover';
 import { Fold } from '../components/Fold';
 import { Notice } from '../components/Notice';
-import { Play } from '../components/Play';
+import { Play, PlaybackTarget } from '../components/Play';
 import { AlbumSortChips, SortChips } from '../components/SortChips';
 import { SourceIcon } from '../components/SourceIcon';
 import { length, singers as people } from '../copy';
@@ -22,10 +22,10 @@ const low = (s: string) => s.trim().toLowerCase();
 const nameOf = (s: string) => (stopLabel as Record<string, string>)[s] ?? s;
 
 /** A song a search turned up, or an album read named: one shape for both. */
-type Row = { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted?: boolean; dead?: string; note?: string };
+type Row = { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; track?: number; year?: number; restricted?: boolean; dead?: string; note?: string };
 
 const ofSong = (s: OnlineSong): Row => ({ key: s.key, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms, restricted: s.restricted, dead: s.dead, note: s.note });
-const ofSaved = (s: OnlineSaved): Row => ({ key: `${s.source}:${s.id}`, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms || s.listed_ms });
+const ofSaved = (s: OnlineSaved): Row => ({ key: `${s.source}:${s.id}`, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms || s.listed_ms, track: s.track, year: s.year });
 const listed = (r: Row): HereListed => ({ id: 0, online: r.key, title: r.title, artist: r.artist, album: r.album, cover: r.cover, duration_ms: r.duration_ms, source: r.source });
 
 /** Whether one name is the other, as far as a search goes: equal, or one holding the other.
@@ -236,7 +236,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
           <li key={r.key} className={locked ? 'locked' : undefined}>
             <button type="button" className="hit" disabled={locked} onClick={() => void play(r)} aria-label={`播放${r.title}`}>
               <i>{r.cover ? <Cover cover={r.cover} title={r.title} artist={r.artist} /> : <SourceIcon name={r.source} />}</i>
-              <span><b>{r.title}</b><small>{meta(r)}</small></span>
+              <span><b>{album && r.track ? <span className="hit-no num">{r.track}</span> : null}{r.title}</b><small>{meta(r)}</small></span>
             </button>
           </li>
         );
@@ -250,7 +250,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
   if (album) {
     const count = songs.length;
+    // 发行年：平台读专辑时会带上，歌里也各有一份，取对得上的那个。
+    const released = shelf?.released_ms ? new Date(shelf.released_ms).getFullYear() : songs.find((x) => x.year)?.year;
     return (
+      <>
+      <div className="library-output"><PlaybackTarget devices={devices} /></div>
       <article className="album">
         <div className="album-side">
           {backBtn}
@@ -262,6 +266,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
             <span className="num">
               {[
                 by || shelf?.artist || '没有歌手信息',
+                released ? `${released} 年` : undefined,
                 speaking ? nameOf(speaking) : '在线源',
                 !busy && count ? `${count} 首${exact ? '（专辑完整曲目）' : ''}` : undefined,
               ].filter(Boolean).join('　')}
@@ -284,10 +289,13 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
           {!busy && !count && !error && <p className="muted">在线没有这张专辑的完整曲目。</p>}
         </div>
       </article>
+      </>
     );
   }
 
   return (
+    <>
+    <div className="library-output"><PlaybackTarget devices={devices} /></div>
     <article className="artist">
       {backBtn}
       <header className="artist-head">
@@ -338,5 +346,6 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
       {!busy && !songs.length && !error && <p className="muted">在线没有找到这位歌手。</p>}
     </article>
+    </>
   );
 }

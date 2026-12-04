@@ -14,6 +14,8 @@ type Saved struct {
 	Artist     string `json:"artist"`
 	DurationMS int64  `json:"duration_ms"` // of the audio
 	ListedMS   int64  `json:"listed_ms"`   // as the platform lists it
+	Track      int    `json:"track,omitempty"` // its place on the album, when the platform names one
+	Year       int    `json:"year,omitempty"`  // the year that album came out
 	Kbps       int    `json:"kbps,omitempty"`
 	SampleRate int    `json:"sample_rate,omitempty"`
 	Album      string `json:"album,omitempty"`
@@ -45,6 +47,14 @@ func (s Saved) Found() *Found {
 	return &Found{Candidate: Candidate{Source: s.Source, ID: s.ID, Key: s.Source + ":" + s.ID, ref: s.Ref, Title: s.Title, Artist: s.Artist,
 		Duration: time.Duration(s.ListedMS) * time.Millisecond, DurationMS: s.ListedMS, Album: s.Album, Cover: s.Cover, Format: s.Format, File: file, lyric: s.Lyric},
 		Stream: Stream{Duration: time.Duration(s.DurationMS) * time.Millisecond, Type: "audio/mpeg", Kbps: s.Kbps, SampleRate: s.SampleRate}}
+}
+
+// YearOf is the year a release time names; 0 when the platform named none.
+func YearOf(ms int64) int {
+	if ms <= 0 {
+		return 0
+	}
+	return time.UnixMilli(ms).UTC().Year()
 }
 
 // Enabled reports whether a platform is switched on.

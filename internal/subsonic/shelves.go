@@ -37,7 +37,7 @@ func (s *Source) album(a Album) online.Shelf {
 func (s *Source) saved(x Song) online.Saved {
 	d := Seconds(x.Duration)
 	return online.Saved{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album, ListedMS: d.Milliseconds(),
-		Kbps: x.BitRate, SampleRate: x.SamplingRate, Format: format(x), Cover: coverID(s.server(), x.CoverArt)}
+		Kbps: x.BitRate, SampleRate: x.SamplingRate, Format: format(x), Cover: coverID(s.server(), x.CoverArt), Track: x.Track, Year: x.Year}
 }
 
 // page is what a search of size from offset says: the server does not count what it has, so

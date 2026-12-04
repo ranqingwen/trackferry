@@ -150,12 +150,14 @@ func (n *Netease) Album(ctx context.Context, id string) (Shelf, []Saved, error) 
 		return Shelf{}, nil, ErrNoShelf
 	}
 	sh := r.Album.shelf()
+	year := YearOf(sh.Released)
 	out := make([]Saved, 0, len(r.Songs))
 	for _, s := range r.Songs {
 		v := s.saved()
 		if v.Cover == "" {
 			v.Cover = sh.Cover
 		}
+		v.Year = year
 		out = append(out, v)
 	}
 	sh.Songs = len(out)
