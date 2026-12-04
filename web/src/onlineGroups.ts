@@ -21,7 +21,7 @@ export function gather(songs: OnlineSong[], key: string, by: 'artist' | 'album')
       const id = `${x.source}\u0000${by === 'artist' ? low(name) : `${low(name)}\u0000${low(lead ?? '')}`}`;
       let g = groups.get(id);
       if (!g) groups.set(id, g = { id, kind: by, name, artist: by === 'album' ? lead : undefined, source: x.source, songs: [], seen: new Map(), at: i });
-      const t = low(x.title);
+      const t = `${x.track ?? 0}\u0000${low(x.title)}`;
       const at = g.seen.get(t);
       if (at === undefined) { g.seen.set(t, g.songs.length); g.songs.push(x); } else if (g.songs[at].restricted && !x.restricted) g.songs[at] = x;
       g.cover ||= x.cover;

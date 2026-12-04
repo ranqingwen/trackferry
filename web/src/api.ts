@@ -235,6 +235,9 @@ export interface Track {
   sample_rate: number;
   bits: number;
   tagged: boolean;
+  /** Tags of the file: track number on the album and release year, when the file says. */
+  track?: number;
+  year?: number;
   cover?: string;
   album_id?: string;
   favorite?: boolean;

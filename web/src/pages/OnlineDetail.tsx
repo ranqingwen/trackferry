@@ -10,6 +10,7 @@ import { connected } from '../ear';
 import { hereName } from '../here';
 import { href, type Place } from '../nav';
 import { holds, keepGathered, keptGathered, low } from '../onlineGroups';
+import { useAlbumCount } from '../onlineCount';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
@@ -101,7 +102,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       const byArtist = !of || holds(s.artist, of) || people(s.artist).some((a) => holds(a, of));
       const ok = album ? (s.album ? holds(s.album, name) && byArtist : false) : people(s.artist).some((a) => holds(a, name));
       if (!ok) continue;
-      const k = `${s.source}\u0000${low(s.title)}`;
+      const k = `${s.source}\u0000${s.track ?? 0}\u0000${low(s.title)}`;
       const at = seen.get(k);
       if (at === undefined) { seen.set(k, out.length); out.push(s); }
       else if (out[at].restricted && !s.restricted) out[at] = s;
@@ -123,10 +124,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number }>();
     for (const s of mine) {
       if (!s.album) continue;
-      let a = m.get(low(s.album));
-      if (!a) m.set(low(s.album), a = { name: s.album, artist: people(s.artist)[0] ?? title, source: s.source, cover: undefined, count: 0 });
-      a.count += 1;
-      a.cover ||= s.cover;
+      const a = people(s.artist)[0] ?? title;
+      const k = `${s.source}\u0000${low(s.album)}\u0000${low(a)}`;
+      let g = m.get(k);
+      if (!g) m.set(k, g = { name: s.album, artist: a, source: s.source, cover: undefined, count: 0 });
+      g.count += 1;
+      g.cover ||= s.cover;
     }
     return [...m.values()].sort((a, b) => b.count - a.count);
   }, [mine, title]);
@@ -170,7 +173,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   );
 
   const found = mine.length;
-  const sortChips = found > 0 && <SortChips order={order} choose={chooseOrder} songs={mine} album={album} />;
+  const sortChips = found > 0 && <SortChips order={order} choose={chooseOrder} songs={mine} album={album} defaultLabel="平台热度" />;
   const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
   const again = more && !error
@@ -223,17 +226,10 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         {nothing}
         {albums.length > 0 && (
           <section className="shelf"><h2>专辑</h2>
-            <div className="rail">
-              {albums.map((a) => {
-                const to = { page: 'online' as const, kind: 'album' as const, id: a.name, artist: a.artist, src: src || a.source };
-                const g = { id: '', kind: 'album' as const, name: a.name, artist: a.artist, source: src || a.source, cover: a.cover, songs: mine.filter((s) => low(s.album ?? '') === low(a.name)) };
-                return (
-                  <a key={a.name} className="tile" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>
-                    <Cover cover={a.cover} title={a.name} artist={a.artist} size={600} />
-                    <b>{a.name}</b><small>搜到 {a.count} 首</small>
-                  </a>
-                );
-              })}
+            <div className="album-grid">
+              {albums.map((a) => (
+                <OnlineAlbumTile key={`${a.source}\u0000${a.name}\u0000${a.artist}`} album={a} songs={mine} src={src} navigate={navigate} />
+              ))}
             </div>
           </section>
         )}
@@ -247,6 +243,42 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     )}
     {toast}
   </>;
+}
+
+/** One album of an online artist: small cover, real length, and its own detail page. */
+function OnlineAlbumTile({ album, songs, src, navigate }: {
+  album: { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number };
+  songs: OnlineSong[]; src: OnlineSong['source'] | ''; navigate: Nav;
+}) {
+  const source = src || album.source;
+  const tile = useRef<HTMLAnchorElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = tile.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setVisible(true); io.disconnect(); } }, { rootMargin: '240px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const count = useAlbumCount(album.name, album.artist, source, album.count, visible);
+  const to: Place = { page: 'online', kind: 'album', id: album.name, artist: album.artist, src: source };
+  const collected: OnlineSong[] = [];
+  const seen = new Set<string>();
+  for (const s of songs) {
+    if (s.source !== source || !s.album || low(s.album) !== low(album.name)) continue;
+    if (!people(s.artist).some((a) => low(a) === low(album.artist))) continue;
+    const k = `${s.track ?? 0}\u0000${low(s.title)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    collected.push(s);
+  }
+  const g = { id: '', kind: 'album' as const, name: album.name, artist: album.artist, source, cover: album.cover, songs: collected };
+  return (
+    <a ref={tile} className="tile" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>
+      <Cover cover={album.cover} title={album.name} artist={album.artist} size={600} />
+      <b>{album.name}</b><small>{count} 首</small>
+    </a>
+  );
 }
 
 function Back({ navigate }: { navigate: Nav }) {

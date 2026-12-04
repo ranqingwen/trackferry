@@ -685,7 +685,8 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				note(rel, false)
 			}
 			t := store.TrackRow{Path: rel, Root: rr.Name, Size: fi.Size(), MTimeMS: fi.ModTime().UnixMilli(), Title: m.Title, Artist: m.Artist,
-				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != ""}
+				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != "",
+				Year: m.Year, Track: m.Track}
 			t.AlbumID = localAlbumID(rr.Name, rel, m.Album, m.AlbumArtist)
 			t.Cover = covers.cover(t, m.Picture)
 			if t.Cover == "" && ok && strings.HasPrefix(old.Cover, NetCover) {

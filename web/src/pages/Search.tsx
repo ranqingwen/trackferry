@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Album, type Artist, type Collection, type Device, type OnlineSong, type Track } from '../api';
 import { AddToSheet } from '../components/AddTo';
 import { Cover } from '../components/Cover';
@@ -16,8 +16,11 @@ import { hereSong, onlineHere, trackHere, useHere } from '../here';
 import { onDeck, songOf, useLive } from '../live';
 import { href, type Place } from '../nav';
 import { gather, holds, keepGathered, listName, low, type Gathered } from '../onlineGroups';
+import { useAlbumCount } from '../onlineCount';
 import { playOn } from '../playback';
+import { readOrder, sortSongs, writeOrder, type SongOrder } from '../sort';
 import { stopLabel } from '../route';
+import { SortChips } from '../components/SortChips';
 import { activeTV, useTVOutputs } from '../tv';
 import { useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
@@ -46,6 +49,12 @@ const playIcon = <svg viewBox="0 0 12 14" width="11" height="13" aria-hidden="tr
 
 function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7" /><circle cx="10" cy="10" r="1.7" /><circle cx="16" cy="10" r="1.7" /></svg>; }
 
+/** The number found while searching a singer is only a glimpse; ask the album itself. */
+function AlbumCount({ g, rough }: { g: Gathered; rough: number }) {
+  const n = useAlbumCount(g.name, g.artist ?? '', g.source, rough);
+  return <>{n} 首</>;
+}
+
 /** Find a song, and a tap has it on the speaker. */
 export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   useBackdrop();
@@ -73,6 +82,8 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [more, setMore] = useState<Song | null>(null);
   const [adding, setAdding] = useState<Track | null>(null);
   const [src, setSrc] = useState<OnlineSong['source'] | ''>(''); // 只看一个音源：'' 是全部
+  const [order, setOrder] = useState<SongOrder>(() => readOrder('search:online'));
+  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder('search:online', o); };
   const [toast, say] = useToast();
   const input = useRef<HTMLInputElement>(null);
   const online = useOnline(key, asked.q, asked.turn);
@@ -174,6 +185,8 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const pickOnline = kind === 'song' ? scoped.filter((x) => holds(x.title, key))
     : kind === 'artist' ? scoped.filter((x) => holds(x.artist, key))
     : kind === 'album' ? scoped.filter((x) => holds(x.album, key)) : scoped;
+  // The platforms' own order is their idea of what is hot; it is also what we play.
+  const shownOnline = useMemo(() => sortSongs(pickOnline, order), [pickOnline, order]);
   const singersOnline = side === 'online' ? gather(scoped, key, 'artist') : [];
   const albumsOnline = side === 'online' ? gather(scoped, key, 'album') : [];
   const count = side === 'here'
@@ -186,7 +199,10 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     const to: Place = g.kind === 'artist'
       ? { page: 'online', kind: 'artist', id: g.name, src: g.source }
       : { page: 'online', kind: 'album', id: g.name, artist: g.artist, src: g.source };
-    const what = <><Cover className={g.kind === 'artist' ? 'round' : undefined} cover={g.cover} title={g.name} artist={g.artist} /><span><b>{g.name}</b><small>{g.kind === 'artist' ? `${stopLabel[g.source]}　${n} 首` : `${stopLabel[g.source]}　${[g.artist, `${n} 首`].filter(Boolean).join('　')}`}</small></span></>;
+    const count = g.kind === 'album'
+      ? <><AlbumCount g={g} rough={n} />{g.artist ? `　${g.artist}` : ''}</>
+      : `${n} 首`;
+    const what = <><Cover className={g.kind === 'artist' ? 'round' : undefined} cover={g.cover} title={g.name} artist={g.artist} /><span><b>{g.name}</b><small>{stopLabel[g.source]}　{count}</small></span></>;
     return (
       <li key={g.kind + g.id}>
         <a className="pick" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>{what}</a>
@@ -275,7 +291,10 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
               {albumsOnline.slice(0, 3).map((g) => card(g))}
             </ul>}
             {gathered.length > 0 && <ul className="groups">{gathered.map((g) => card(g))}</ul>}
-            {kind !== 'artist' && kind !== 'album' && pickOnline.length > 0 && <ol className="hits">{pickOnline.map((s) => row(ofOnline(s)))}</ol>}
+            {kind !== 'artist' && kind !== 'album' && pickOnline.length > 0 && <>
+              <SortChips order={order} choose={chooseOrder} songs={pickOnline} defaultLabel="平台热度" />
+              <ol className="hits">{shownOnline.map((s) => row(ofOnline(s)))}</ol>
+            </>}
             {online.res && !online.busy && songsOnline.length === 0 && <p className="muted">在线源也没有找到。</p>}
             {online.res && !online.busy && songsOnline.length > 0 && (kind === 'artist' || kind === 'album' ? !gathered.length : !pickOnline.length) && <p className="muted">这些结果里没有{kind === 'artist' ? '歌手' : kind === 'album' ? '专辑' : '歌名'}带“{key}”的。</p>}
             {online.res && !online.busy && online.res.more && <p className="center"><button type="button" className="btn btn-quiet load-more" disabled={online.paging} onClick={() => online.more()}>{online.paging ? <><span className="spinner spinner-tiny" />正在加载</> : '加载更多'}</button></p>}

@@ -43,7 +43,7 @@ func TestOpenMigratesAndPersistsAcrossReopen(t *testing.T) {
 		t.Fatalf("first boot = %+v, want %+v", got, first)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 17 {
+	if err != nil || v != 18 {
 		t.Fatalf("schema version = %d, %v", v, err)
 	}
 }

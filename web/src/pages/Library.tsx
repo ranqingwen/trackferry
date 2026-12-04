@@ -441,7 +441,7 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
         <div><h1>{name}</h1>{tracks && <p className="album-by"><span className="num">{tracks.length.toLocaleString('zh-CN')} 首，{list.length} 张专辑</span>{tracks.length > 0 && <Play what={from} title={`${name}的歌`} devices={devices} label="播放这位歌手" />}</p>}</div>
       </header>
       {error && <Notice tone="error" title={error} />}
-      {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="rail">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
+      {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="album-grid">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
       {tracks && tracks.length > 0 && (
         <section className="shelf"><h2>歌曲</h2><SortChips order={order} choose={chooseOrder} songs={ordered} />{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
           <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />

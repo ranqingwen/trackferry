@@ -136,6 +136,10 @@ small { font-size: 13px; }
 .tile b, .tile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tile small { color: var(--ink2); }
 .newest { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 28px 24px; } .newest .tile:first-child { grid-column: span 2; grid-row: span 2; } .newest .tile:first-child b { font: 420 24px/1.3 var(--sans); }
 .rail { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(140px, 15vw, 210px); gap: 22px; overflow-x: auto; margin-inline: calc(-1 * var(--gut)); padding: 10px var(--gut) 24px; scrollbar-width: thin; }
+/* Every album fits on the page: rows wrap with the screen width, no sideways scrolling. */
+.album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(104px, 12vw, 168px), 1fr)); gap: 26px 18px; }
+.album-grid .tile .cover { width: 100%; margin-bottom: 9px; }
+.album-grid .tile b { font-size: 15px; } .album-grid .tile small { font-size: 13px; }
 .artists { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 30px 20px; } .artists a { display: block; text-align: center; text-decoration: none; } .artists .cover { width: 100%; border-radius: 50%; margin-bottom: 10px; transition: transform .5s var(--out); } .artists a:hover .cover { transform: rotate(14deg) scale(1.05); } .artists b, .artists small { display: block; } .artists b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .artists small { color: var(--ink2); }
 .tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); column-gap: 48px; }
 .tracks li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto 46px; gap: 16px; align-items: center; min-height: 66px; padding: 8px 12px; margin-inline: -12px; border-radius: 6px; animation: rise .6s calc(var(--i) * 28ms) var(--out) both; } .tracks li:hover, .tracks li:focus-within { background: rgb(246 243 236 / .1); }
@@ -621,6 +625,7 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
   .shelf { margin-top: 44px; } .shelf-head { flex-wrap: nowrap; min-height: 44px; } .shelf-head h2 { white-space: nowrap; } .shelf-more { white-space: nowrap; } .shelf-head .btn { border-radius: 22px; white-space: nowrap; }
   .tracks.paged { grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(4, auto); grid-auto-columns: calc(100% - 26px); column-gap: 18px; margin-inline: calc(-1 * var(--gut)); padding-inline: var(--gut); scroll-padding-inline: var(--gut); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; } .tracks.paged::-webkit-scrollbar, .rail::-webkit-scrollbar { display: none; } .tracks.paged li { scroll-snap-align: start; min-width: 0; } .tracks.paged:not(:has(li:nth-child(5))) { grid-auto-columns: 100%; }
   .rail, .newest, .artists { scrollbar-width: none; overscroll-behavior-x: contain; } .list-rail { grid-auto-columns: 136px; gap: 14px; }
+  .album-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 20px 12px; }
   .newest, .artists { grid-template-columns: none; grid-auto-flow: column; overflow-x: auto; margin-inline: calc(-1 * var(--gut)); padding: 2px var(--gut) 8px; } .newest { grid-auto-columns: 150px; gap: 14px; } .newest .tile:first-child { grid-column: auto; grid-row: auto; } .newest .tile:first-child b { font: inherit; font-weight: inherit; } .artists { grid-template-rows: auto auto; grid-auto-columns: 88px; gap: 20px 16px; } .newest::-webkit-scrollbar, .artists::-webkit-scrollbar { display: none; }
   .list-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; }
 }

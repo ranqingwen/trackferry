@@ -28,9 +28,12 @@ type TrackRow struct {
 	AlbumID  string `json:"album_id,omitempty"`
 	Favorite bool   `json:"favorite,omitempty"`
 	AddedMS  int64  `json:"added_ms,omitempty"`
+	// From the file's tags: release year and number on the album, 0 when unknown.
+	Year  int `json:"year,omitempty"`
+	Track int `json:"track,omitempty"`
 }
 
-const trackCols = `id, path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, guid, cover, album_id, favorite, added_ms FROM tracks`
+const trackCols = `id, path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, guid, cover, album_id, favorite, added_ms, year, track FROM tracks`
 
 // Tracks reads the whole index.
 func (s *Store) Tracks(ctx context.Context) ([]TrackRow, error) {
@@ -57,7 +60,7 @@ func (s *Store) tracksPage(ctx context.Context, after int64, out *[]TrackRow) (i
 		var t TrackRow
 		var tagged, fav int
 		if err := rows.Scan(&t.ID, &t.Path, &t.Root, &t.Size, &t.MTimeMS, &t.Title, &t.Artist, &t.Album, &t.DurationMS,
-			&t.Format, &t.SampleRate, &t.Bits, &tagged, &t.GUID, &t.Cover, &t.AlbumID, &fav, &t.AddedMS); err != nil {
+			&t.Format, &t.SampleRate, &t.Bits, &tagged, &t.GUID, &t.Cover, &t.AlbumID, &fav, &t.AddedMS, &t.Year, &t.Track); err != nil {
 			return n, err
 		}
 		t.Tagged, t.Favorite = tagged == 1, fav == 1
@@ -76,13 +79,14 @@ func (s *Store) SaveTracks(ctx context.Context, scanID int64, changed []TrackRow
 	}
 	defer tx.Rollback()
 	for _, t := range changed {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tracks(path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, scan_id, guid, cover, album_id, favorite, added_ms)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tracks(path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, scan_id, guid, cover, album_id, favorite, added_ms, year, track)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(path) DO UPDATE SET root=excluded.root, size=excluded.size, mtime_ms=excluded.mtime_ms, title=excluded.title,
 			artist=excluded.artist, album=excluded.album, duration_ms=excluded.duration_ms, format=excluded.format,
 			sample_rate=excluded.sample_rate, bits=excluded.bits, tagged=excluded.tagged, scan_id=excluded.scan_id, guid=excluded.guid,
-			cover=excluded.cover, album_id=excluded.album_id, favorite=excluded.favorite, added_ms=excluded.added_ms`,
-			t.Path, t.Root, t.Size, t.MTimeMS, t.Title, t.Artist, t.Album, t.DurationMS, t.Format, t.SampleRate, t.Bits, b2i(t.Tagged), scanID, t.GUID, t.Cover, t.AlbumID, b2i(t.Favorite), t.AddedMS); err != nil {
+			cover=excluded.cover, album_id=excluded.album_id, favorite=excluded.favorite, added_ms=excluded.added_ms,
+			year=excluded.year, track=excluded.track`,
+			t.Path, t.Root, t.Size, t.MTimeMS, t.Title, t.Artist, t.Album, t.DurationMS, t.Format, t.SampleRate, t.Bits, b2i(t.Tagged), scanID, t.GUID, t.Cover, t.AlbumID, b2i(t.Favorite), t.AddedMS, t.Year, t.Track); err != nil {
 			return err
 		}
 	}
