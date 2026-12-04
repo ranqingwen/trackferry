@@ -755,7 +755,7 @@ export const api = {
   tryHook: (id: string, event?: HookEvent) =>
     request<HookResult>('POST', `/api/hooks/${encodeURIComponent(id)}/try${event ? `?event=${encodeURIComponent(event)}` : ''}`),
   searchOnline: (q: string, page = 1) => request<{ songs: OnlineSong[]; sources: OnlineOutcome[]; page?: number; more?: boolean }>('GET', `/api/library/online?q=${encodeURIComponent(q)}&page=${page}`),
-  onlineShelves: (kind: 'album' | 'artist', q: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/${kind}s?q=${encodeURIComponent(q)}&page=${page}`),
+  onlineShelves: (kind: 'album' | 'artist', q: string, page = 1, source = '') => request<ShelfPage>('GET', `/api/library/online/${kind}s?q=${encodeURIComponent(q)}&page=${page}${source ? `&source=${encodeURIComponent(source)}` : ''}`),
   /** One album as the platform itself lists it: the whole track list, in its own order. */
   onlineAlbum: (source: string, id: string) => request<{ album: OnlineShelf; songs: OnlineSaved[] }>('GET', `/api/library/online/album?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
   onlineArtistAlbums: (source: string, id: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/artists/${encodeURIComponent(source)}/${encodeURIComponent(id)}/albums?page=${page}`),

@@ -14,7 +14,8 @@ import (
 const shelfPage = 20
 
 // onlineShelves finds albums or artists online by name, a page at a time: the search page's
-// 歌手、专辑 tabs, and 加载更多 under them.
+// 歌手、专辑 tabs, and 加载更多 under them. With source, only that platform is asked: a singer's
+// page reads their albums from the one platform it is showing.
 func (s *Server) onlineShelves(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -28,8 +29,18 @@ func (s *Server) onlineShelves(kind string) http.HandlerFunc {
 		}
 		pn, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		pn = min(max(pn, 1), 50)
-		p, err := c.Find(r.Context(), kind, q, pn, shelfPage)
-		if err != nil {
+		var p online.ShelfPage
+		var err error
+		if source := strings.TrimSpace(r.URL.Query().Get("source")); source != "" {
+			p, err = c.FindSource(r.Context(), source, kind, q, pn, shelfPage)
+		} else {
+			p, err = c.Find(r.Context(), kind, q, pn, shelfPage)
+		}
+		switch {
+		case errors.Is(err, online.ErrNoShelf):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case err != nil:
 			writeError(w, http.StatusBadGateway, "online_failed", "在线平台这次没有回应："+online.Describe(err))
 			return
 		}

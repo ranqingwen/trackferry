@@ -102,8 +102,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       let id = place.albumId ?? '';
       if (!id) {
         try {
-          const found = await api.onlineShelves('album', query);
-          const fit = found.items.filter((x) => holds(x.name, name) && (!by || !x.artist || holds(x.artist, by)));
+          // 名字搜索会把两家的同名专辑并成一条，所以先只问这一页选定的那一家。
+          const found = src
+            ? await api.onlineShelves('album', query, 1, src).catch(() => null)
+            : null;
+          const all = found ?? await api.onlineShelves('album', query);
+          const fit = all.items.filter((x) => holds(x.name, name) && (!by || !x.artist || holds(x.artist, by)));
           const hit = fit.find((x) => x.source === src) ?? fit[0];
           if (hit) { source = hit.source; id = hit.id; }
         } catch { /* no catalogue: the search below still has something to show */ }
@@ -176,11 +180,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     let on = true;
     void (async () => {
       try {
-        const found = await api.onlineShelves('artist', name);
-        if (!on) return;
-        const near = found.items.filter((x) => !active || x.source === active);
-        const pick = near.find((x) => low(x.name) === low(name)) ?? near.find((x) => holds(x.name, name))
-          ?? found.items.find((x) => low(x.name) === low(name));
+        // 只问这一家：名字搜索会把「周杰伦」在两家下的条目并成一条，拿到的是先答的那家。
+        const found = active
+          ? await api.onlineShelves('artist', name, 1, active).catch(() => null)
+          : await api.onlineShelves('artist', name);
+        if (!on || !found) return;
+        const pick = found.items.find((x) => low(x.name) === low(name)) ?? found.items.find((x) => holds(x.name, name));
         if (!pick) return;
         setArtistShelf(pick);
         const p = await api.onlineArtistAlbums(pick.source, pick.id, 1);

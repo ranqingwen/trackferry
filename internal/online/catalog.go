@@ -193,6 +193,16 @@ func shelfKey(s Shelf) string {
 }
 
 // Album is an album and every song on it, read from the platform it is on.
+// FindSource is Find asked of one platform only: a singer's shelf belongs to the platform the
+// page was opened for, and a name search mixes the two (洛雪's 周杰伦 and 网易云's are one entry).
+func (c *Catalog) FindSource(ctx context.Context, source, kind, q string, page, size int) (ShelfPage, error) {
+	if sh := c.one(source); sh != nil {
+		return sh.FindShelves(ctx, kind, q, page, size)
+	}
+	return ShelfPage{}, ErrNoShelf
+}
+
+// Album is an album and every song on it, read from the platform it is on.
 func (c *Catalog) Album(ctx context.Context, source, id string) (Shelf, []Saved, error) {
 	if sh := c.one(source); sh != nil {
 		return sh.Album(ctx, id)
