@@ -345,6 +345,7 @@ func (s *Server) Handler() http.Handler {
 			authed("POST /api/sources/netease/qr", s.neteaseStart)
 			authed("GET /api/sources/netease/qr", s.neteaseQR)
 			authed("DELETE /api/sources/netease/qr", s.neteaseCancel)
+			authed("PUT /api/sources/netease/api", s.neteaseSetAPI)
 		}
 	}
 	authed("GET /api/storage", s.storage)

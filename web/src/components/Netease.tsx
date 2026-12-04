@@ -92,11 +92,40 @@ function Login({ onDone, onClose }: { onDone: (a: NeteaseAccount) => void; onClo
     </dialog>, document.body);
 }
 
-/** One line under 网易云: whose account it plays with. */
+/** The address of an NCM-API server, as what it is worth showing: its host. */
+const hostOf = (u: string) => u.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+
+/** Where 网易云's songs are asked for: 网易云 itself, or a server the owner runs. */
+function Api({ value, onDone, onClose }: { value: string; onDone: (a: NeteaseAccount) => void; onClose: () => void }) {
+  const [text, setText] = useState(value);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      onDone(await api.neteaseSetApi(text.trim()));
+    } catch (x) {
+      setError((x as ApiError).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="ne-api" onSubmit={send}>
+      <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://192.168.1.2:3000（留空用官方接口）" aria-label="网易云接口地址" autoComplete="off" spellCheck={false} />
+      <button className="btn btn-small" disabled={busy}>{busy ? '…' : '保存'}</button>
+      <button type="button" className="btn btn-small btn-quiet" onClick={onClose}>取消</button>
+      {error && <span className="field-error" role="alert">{error}</span>}
+    </form>
+  );
+}
+
+/** One line under 网易云: whose account it plays with, and where it is asked. */
 export function Netease() {
   const [a, setA] = useState<NeteaseAccount | null>(null);
   const [open, setOpen] = useState(false);
   const [sure, setSure] = useState(false);
+  const [where, setWhere] = useState(false);
   useEffect(() => { api.netease().then(setA).catch(() => {}); }, []);
   const leave = () => api.neteaseLogout().then((x) => { setA(x); setSure(false); }, () => setSure(false));
   if (!a) return null;
@@ -106,6 +135,9 @@ export function Netease() {
       {a.linked && !a.expired
         ? sure ? <><button type="button" onClick={leave}>确认退出</button><button type="button" onClick={() => setSure(false)}>取消</button></> : <button type="button" onClick={() => setSure(true)}>退出</button>
         : <button type="button" onClick={() => setOpen(true)}>{a.expired ? '重新登录' : '扫码登录'}</button>}
+      {where
+        ? <Api value={a.api ?? ''} onDone={(x) => { setA(x); setWhere(false); }} onClose={() => setWhere(false)} />
+        : <button type="button" onClick={() => setWhere(true)} title="用自己的 NCM-API 取歌">{a.api ? `接口 ${hostOf(a.api)}` : '自建接口'}</button>}
       {open && <Login onDone={(x) => { setA(x); setOpen(false); }} onClose={() => setOpen(false)} />}
     </small>
   );

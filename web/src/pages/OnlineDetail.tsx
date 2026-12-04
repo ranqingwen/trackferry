@@ -251,6 +251,8 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
                 <OnlineAlbumTile key={`${a.source}\u0000${a.name}\u0000${a.artist}`} album={a} songs={mine} src={src} navigate={navigate} />
               ))}
             </div>
+            {/* Albums are what the searches have shown so far: there are more of them further in. */}
+            {again}
           </Fold>
         )}
         {found > 0 && (

@@ -110,9 +110,15 @@ func (n *Netease) Playlist(ctx context.Context, id string) (NeteaseList, error) 
 			} `json:"creator"`
 		} `json:"playlist"`
 	}
-	form := url.Values{"id": {id}, "n": {strconv.Itoa(maxPlaylist)}, "s": {"0"}}
-	if _, err := n.post(ctx, "/api/v6/playlist/detail", form, n.cookie(), &r); err != nil {
-		return NeteaseList{}, err
+	if api := n.APIServer(); api != "" {
+		if _, err := n.ncm(ctx, api, "/playlist/detail", url.Values{"id": {id}}, n.cookie(), &r); err != nil {
+			return NeteaseList{}, err
+		}
+	} else {
+		form := url.Values{"id": {id}, "n": {strconv.Itoa(maxPlaylist)}, "s": {"0"}}
+		if _, err := n.post(ctx, "/api/v6/playlist/detail", form, n.cookie(), &r); err != nil {
+			return NeteaseList{}, err
+		}
 	}
 	p := r.Playlist
 	if p == nil || r.Code != 200 {
@@ -179,7 +185,15 @@ func (n *Netease) songs(ctx context.Context, ids []int64) ([]Saved, error) {
 	var r struct {
 		Songs []neteaseSong `json:"songs"`
 	}
-	if _, err := n.post(ctx, "/api/v3/song/detail", url.Values{"c": {string(b)}}, n.cookie(), &r); err != nil {
+	if api := n.APIServer(); api != "" {
+		nums := make([]string, len(ids))
+		for i, id := range ids {
+			nums[i] = strconv.FormatInt(id, 10)
+		}
+		if _, err := n.ncm(ctx, api, "/song/detail", url.Values{"ids": {"[" + strings.Join(nums, ",") + "]"}}, n.cookie(), &r); err != nil {
+			return nil, err
+		}
+	} else if _, err := n.post(ctx, "/api/v3/song/detail", url.Values{"c": {string(b)}}, n.cookie(), &r); err != nil {
 		return nil, err
 	}
 	out := make([]Saved, 0, len(r.Songs))
@@ -196,18 +210,36 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 	if cookie == "" {
 		return nil, ErrNotSigned
 	}
-	var me struct {
-		Profile *struct {
-			ID int64 `json:"userId"`
-		} `json:"profile"`
+	var uid string
+	if api := n.APIServer(); api != "" {
+		var who struct {
+			Data struct {
+				Profile *struct {
+					ID int64 `json:"userId"`
+				} `json:"profile"`
+			} `json:"data"`
+		}
+		if _, err := n.ncm(ctx, api, "/login/status", nil, cookie, &who); err != nil {
+			return nil, err
+		}
+		if who.Data.Profile == nil {
+			return nil, errors.New("网易云的登录过期了，到“线上音源”里重新扫码")
+		}
+		uid = strconv.FormatInt(who.Data.Profile.ID, 10)
+	} else {
+		var me struct {
+			Profile *struct {
+				ID int64 `json:"userId"`
+			} `json:"profile"`
+		}
+		if _, err := n.post(ctx, "/api/nuser/account/get", url.Values{}, cookie, &me); err != nil {
+			return nil, err
+		}
+		if me.Profile == nil {
+			return nil, errors.New("网易云的登录过期了，到“线上音源”里重新扫码")
+		}
+		uid = strconv.FormatInt(me.Profile.ID, 10)
 	}
-	if _, err := n.post(ctx, "/api/nuser/account/get", url.Values{}, cookie, &me); err != nil {
-		return nil, err
-	}
-	if me.Profile == nil {
-		return nil, errors.New("网易云的登录过期了，到“线上音源”里重新扫码")
-	}
-	uid := strconv.FormatInt(me.Profile.ID, 10)
 	var r struct {
 		Playlist []struct {
 			ID          int64  `json:"id"`
@@ -221,7 +253,12 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 			} `json:"creator"`
 		} `json:"playlist"`
 	}
-	if _, err := n.post(ctx, "/api/user/playlist", url.Values{"uid": {uid}, "limit": {"1000"}, "offset": {"0"}}, cookie, &r); err != nil {
+	lists := url.Values{"uid": {uid}, "limit": {"1000"}, "offset": {"0"}}
+	if api := n.APIServer(); api != "" {
+		if _, err := n.ncm(ctx, api, "/user/playlist", lists, cookie, &r); err != nil {
+			return nil, err
+		}
+	} else if _, err := n.post(ctx, "/api/user/playlist", lists, cookie, &r); err != nil {
 		return nil, err
 	}
 	out := []NeteaseList{}

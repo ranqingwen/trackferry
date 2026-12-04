@@ -189,3 +189,43 @@ func TestNeteaseSignedInAsksAsTheDesktopClientAndThenAsAStranger(t *testing.T) {
 		}
 	}
 }
+
+// An NCM-API server the owner runs is asked by its own paths: the same songs, the same shapes.
+func TestNeteaseAsksTheOwnAPI(t *testing.T) {
+	var path, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.Path, r.URL.RawQuery
+		w.Write([]byte(`{"code":200,"result":{"songs":[{"id":7,"name":"甲","dt":1000,"ar":[{"name":"乙"}],"al":{"name":"丙"},"fee":0,"privilege":{"pl":1,"st":0}}]}}`))
+	}))
+	defer srv.Close()
+	n := &Netease{Client: srv.Client(), Base: srv.URL}
+	if err := n.SetAPI(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	defer n.SetAPI("")
+	got, err := n.Search(context.Background(), "甲")
+	if err != nil || len(got) != 1 || got[0].ID != "7" || got[0].Artist != "乙" || got[0].Album != "丙" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if path != "/cloudsearch" || !strings.Contains(query, "keywords=") {
+		t.Fatalf("%s?%s", path, query)
+	}
+	if !strings.HasPrefix(n.Account().API, "http://") {
+		t.Fatalf("接口地址没记住：%q", n.Account().API)
+	}
+}
+
+func TestNeteaseAPIMustBeAnAddress(t *testing.T) {
+	n := &Netease{}
+	for _, bad := range []string{"192.168.1.2:3000", "ftp://x", "http://"} {
+		if n.SetAPI(bad) == nil {
+			t.Errorf("%q 不该被当成地址", bad)
+		}
+	}
+	if err := n.SetAPI("http://192.168.1.2:3000/"); err != nil || n.APIServer() != "http://192.168.1.2:3000" {
+		t.Fatalf("%v %q", err, n.APIServer())
+	}
+	if err := n.SetAPI(""); err != nil || n.APIServer() != "" {
+		t.Fatalf("%v %q", err, n.APIServer())
+	}
+}

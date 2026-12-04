@@ -4,3 +4,8 @@
 .ne-login::backdrop { background: rgb(4 10 13 / .72); } .ne-login > div { display: grid; justify-items: center; gap: 12px; padding: 24px; text-align: center; } .ne-login h3 { font-size: 18px; font-weight: 520; } .ne-login small { color: var(--ink3); }
 .ne-code { position: relative; display: grid; place-items: center; width: 208px; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: #fff; } .ne-code svg { width: 100%; height: 100%; } .ne-code.stale svg { opacity: .12; } .ne-code .btn { position: absolute; color: #0f181b; }
 .ne-paste { display: grid; gap: 14px; width: 100%; text-align: left; } .ne-paste ol { display: grid; gap: 4px; margin: 0; padding-left: 1.3em; list-style: decimal; color: var(--ink2); font-size: 14px; } .ne-paste a { color: var(--stone); } .ne-paste .btn { justify-self: stretch; justify-content: center; }
+/* Where the songs are asked for: a server the owner runs instead of 网易云's own interface. */
+.ne-api { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; margin-top: 6px; }
+.ne-api input { flex: 1 1 16em; min-width: 0; padding: 5px 9px; border: 1px solid var(--line, rgb(255 255 255 / .16)); border-radius: 7px; background: rgb(255 255 255 / .04); color: var(--ink); font: inherit; font-size: 13px; }
+.ne-api .btn { position: static; padding: 4px 10px; } .ne-api .btn::after { content: none; }
+.ne-api .field-error { flex-basis: 100%; }

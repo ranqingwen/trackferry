@@ -13,6 +13,27 @@ func (s *Server) neteaseAccount(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Netease.Account())
 }
 
+// neteaseSetAPI points 网易云 at an NCM-API server the owner runs — its own limits — or, with
+// nothing, back at 网易云 itself.
+func (s *Server) neteaseSetAPI(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		API string `json:"api"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.Netease.SetAPI(req.API); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_api", err.Error())
+		return
+	}
+	if err := s.Store.SetSetting(r.Context(), online.NeteaseAPISetting, s.Netease.APIServer()); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "接口地址没能存下来")
+		return
+	}
+	s.Log.Info("网易云　接口地址已改", "地址", s.Netease.APIServer())
+	writeJSON(w, http.StatusOK, s.Netease.Account())
+}
+
 func (s *Server) neteaseStart(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()

@@ -19,14 +19,62 @@ import (
 
 // Netease is 网易云音乐. Signed out it plays what is free in full; signed in, what the
 // owner's own account may play in full. Trial clips are refused either way.
+//
+// API points the whole source at an NCM-API server instead — the same songs asked through
+// the people's own copy of 网易云's interface, which has its own limits — and everything
+// else stays as it is, the session included.
 type Netease struct {
 	Client *http.Client
 	File   string // where the session is kept, 0600; empty: nowhere
 	Base   string // endpoint override for tests
 
+	apiMu sync.RWMutex
+	api   string
+
 	mu  sync.Mutex
 	ses neteaseSession
 	key string // the QR login in progress
+}
+
+// NeteaseAPISetting is the setting an NCM-API address is kept under.
+const NeteaseAPISetting = "online.netease_api"
+
+// SetAPI points the source at an NCM-API server, like http://192.168.1.2:3000; "" is 网易云
+// itself. The address is let through the guarded client while it is in use.
+func (n *Netease) SetAPI(raw string) error {
+	raw = strings.TrimSpace(raw)
+	var u *url.URL
+	if raw != "" {
+		v, err := url.Parse(raw)
+		if err != nil || (v.Scheme != "http" && v.Scheme != "https") || v.Host == "" {
+			return errors.New("接口地址要像 http://192.168.1.2:3000 这样")
+		}
+		u = v
+		raw = strings.TrimRight(v.Scheme+"://"+v.Host+v.Path, "/")
+	}
+	n.apiMu.Lock()
+	old := n.api
+	n.api = raw
+	n.apiMu.Unlock()
+	if raw == old {
+		return nil
+	}
+	if u != nil {
+		AllowServer(HostPort(u))
+	}
+	if old != "" {
+		if o, err := url.Parse(old); err == nil {
+			ForgetServer(HostPort(o))
+		}
+	}
+	return nil
+}
+
+// APIServer is the NCM-API server in use, empty when the songs come from 网易云 itself.
+func (n *Netease) APIServer() string {
+	n.apiMu.RLock()
+	defer n.apiMu.RUnlock()
+	return n.api
 }
 
 type neteaseSession struct {
@@ -44,6 +92,7 @@ type NeteaseAccount struct {
 	VIP      bool   `json:"vip"`
 	LinkedMS int64  `json:"linked_ms,omitempty"`
 	Expired  bool   `json:"expired"`
+	API      string `json:"api,omitempty"` // the NCM-API server in use, when one is
 }
 
 // States of a QR login.
@@ -109,7 +158,9 @@ func (n *Netease) Account() NeteaseAccount {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s := n.ses
-	return NeteaseAccount{Linked: s.Cookie != "", Name: s.Name, VIP: s.VIP, LinkedMS: s.LinkedMS, Expired: s.Expired}
+	a := NeteaseAccount{Linked: s.Cookie != "", Name: s.Name, VIP: s.VIP, LinkedMS: s.LinkedMS, Expired: s.Expired}
+	a.API = n.APIServer()
+	return a
 }
 
 func (n *Netease) cookie() string {
@@ -166,6 +217,51 @@ func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie
 	return resp.Cookies(), json.Unmarshal(b, v)
 }
 
+// ncm asks an NCM-API server, which answers the same songs in the same shapes. It returns the
+// session in the answer, when the server puts one there (a login does).
+func (n *Netease) ncm(ctx context.Context, base, path string, q url.Values, cookie string, v any) (string, error) {
+	if q == nil {
+		q = url.Values{}
+	}
+	if cookie != "" {
+		q.Set("cookie", cookie)
+	}
+	q.Set("timestamp", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	client := *n.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", unaddressed(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return "", ErrLimited
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", httpError(resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	var head struct {
+		Code   int    `json:"code"`
+		Cookie string `json:"cookie"`
+	}
+	if err := json.Unmarshal(b, &head); err != nil {
+		return "", err
+	}
+	if head.Code == 405 || head.Code == -460 || head.Code == -462 {
+		return "", ErrLimited
+	}
+	return head.Cookie, json.Unmarshal(b, v)
+}
+
 // Search implements Source. Its answer says what the account at hand may play.
 func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 	var r struct {
@@ -190,9 +286,16 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 		} `json:"result"`
 	}
 	pn, size := pageOf(ctx)
-	form := url.Values{"s": {q}, "type": {"1"}, "limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa((pn - 1) * size)}}
-	if _, err := n.post(ctx, "/api/cloudsearch/pc", form, n.cookie(), &r); err != nil {
-		return nil, err
+	if api := n.APIServer(); api != "" {
+		q := url.Values{"keywords": {q}, "type": {"1"}, "limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa((pn - 1) * size)}}
+		if _, err := n.ncm(ctx, api, "/cloudsearch", q, n.cookie(), &r); err != nil {
+			return nil, err
+		}
+	} else {
+		form := url.Values{"s": {q}, "type": {"1"}, "limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa((pn - 1) * size)}}
+		if _, err := n.post(ctx, "/api/cloudsearch/pc", form, n.cookie(), &r); err != nil {
+			return nil, err
+		}
 	}
 	var out []Candidate
 	for _, s := range r.Result.Songs {
@@ -254,9 +357,24 @@ func (n *Netease) songURL(ctx context.Context, path, cookie string, c Candidate)
 	if QualityOf(ctx) == Standard {
 		level, br = "standard", "128000"
 	}
-	form := url.Values{"ids": {"[" + c.ID + "]"}, "level": {level}, "encodeType": {"mp3"}, "br": {br}}
-	if _, err := n.post(ctx, path, form, cookie, &r); err != nil {
-		return "", err
+	if api := n.APIServer(); api != "" {
+		// The older endpoint asks for a bit rate where the newer one asks for a level.
+		var q url.Values
+		if path == neteaseOldURL {
+			q = url.Values{"id": {c.ID}, "br": {br}}
+			path = "/song/url"
+		} else {
+			q = url.Values{"id": {c.ID}, "level": {level}}
+			path = "/song/url/v1"
+		}
+		if _, err := n.ncm(ctx, api, path, q, cookie, &r); err != nil {
+			return "", err
+		}
+	} else {
+		form := url.Values{"ids": {"[" + c.ID + "]"}, "level": {level}, "encodeType": {"mp3"}, "br": {br}}
+		if _, err := n.post(ctx, path, form, cookie, &r); err != nil {
+			return "", err
+		}
 	}
 	if len(r.Data) == 0 {
 		return "", fmt.Errorf("%w（没有数据）", ErrNoAudio)
@@ -277,6 +395,9 @@ func (n *Netease) songURL(ctx context.Context, path, cookie string, c Candidate)
 
 // StartQR begins a login and returns what the code says.
 func (n *Netease) StartQR(ctx context.Context) (string, error) {
+	if api := n.APIServer(); api != "" {
+		return n.startQRvia(ctx, api)
+	}
 	var r struct {
 		Key string `json:"unikey"`
 	}
@@ -292,6 +413,37 @@ func (n *Netease) StartQR(ctx context.Context) (string, error) {
 	return "https://music.163.com/login?codekey=" + url.QueryEscape(r.Key), nil
 }
 
+// startQRvia begins a login on an NCM-API server, which makes the code itself.
+func (n *Netease) startQRvia(ctx context.Context, api string) (string, error) {
+	var k struct {
+		Data struct {
+			Unikey string `json:"unikey"`
+		} `json:"data"`
+	}
+	if _, err := n.ncm(ctx, api, "/login/qr/key", nil, "", &k); err != nil {
+		return "", err
+	}
+	key := k.Data.Unikey
+	if key == "" {
+		return "", errors.New("网易云没有给出二维码")
+	}
+	var c struct {
+		Data struct {
+			QRURL string `json:"qrurl"`
+		} `json:"data"`
+	}
+	if _, err := n.ncm(ctx, api, "/login/qr/create", url.Values{"key": {key}}, "", &c); err != nil {
+		return "", err
+	}
+	n.mu.Lock()
+	n.key = key
+	n.mu.Unlock()
+	if c.Data.QRURL != "" {
+		return c.Data.QRURL, nil
+	}
+	return "https://music.163.com/login?codekey=" + url.QueryEscape(key), nil
+}
+
 // QR asks how the login in progress stands, and signs in when it is done.
 func (n *Netease) QR(ctx context.Context) (string, error) {
 	n.mu.Lock()
@@ -301,9 +453,16 @@ func (n *Netease) QR(ctx context.Context) (string, error) {
 		return "", ErrNoQR
 	}
 	var r struct {
-		Code int `json:"code"`
+		Code   int    `json:"code"`
+		Cookie string `json:"cookie"` // a server that keeps the session itself answers with it here
 	}
-	got, err := n.post(ctx, "/api/login/qrcode/client/login", url.Values{"key": {key}, "type": {"3"}}, "", &r)
+	var got []*http.Cookie
+	var err error
+	if api := n.APIServer(); api != "" {
+		_, err = n.ncm(ctx, api, "/login/qr/check", url.Values{"key": {key}}, "", &r)
+	} else {
+		got, err = n.post(ctx, "/api/login/qrcode/client/login", url.Values{"key": {key}, "type": {"3"}}, "", &r)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -320,13 +479,16 @@ func (n *Netease) QR(ctx context.Context) (string, error) {
 	default:
 		return "", refused("网易云没有同意这次登录（" + strconv.Itoa(r.Code) + "），过一会儿再试")
 	}
-	var keep []string
-	for _, c := range got {
-		if (c.Name == "MUSIC_U" || c.Name == "__csrf") && c.Value != "" {
-			keep = append(keep, c.Name+"="+c.Value)
+	cookie := keptCookie(r.Cookie)
+	if cookie == "" {
+		var keep []string
+		for _, c := range got {
+			if (c.Name == "MUSIC_U" || c.Name == "__csrf") && c.Value != "" {
+				keep = append(keep, c.Name+"="+c.Value)
+			}
 		}
+		cookie = strings.Join(keep, "; ")
 	}
-	cookie := strings.Join(keep, "; ")
 	if !strings.Contains(cookie, "MUSIC_U=") {
 		return "", refused("网易云没有给出登录凭据，请重新扫码")
 	}
@@ -351,6 +513,18 @@ var (
 	csrf   = regexp.MustCompile(`(?:^|[;\s])__csrf=([A-Za-z0-9]{1,128})(?:$|[;\s])`)
 	bare   = regexp.MustCompile(`^[A-Za-z0-9%._~+/-]{32,}$`)
 )
+
+// keptCookie is the part of a cookie header worth keeping: the login, and the csrf it pairs with.
+func keptCookie(header string) string {
+	var keep []string
+	if m := musicU.FindStringSubmatch(header); m != nil {
+		keep = append(keep, "MUSIC_U="+m[1])
+	}
+	if c := csrf.FindStringSubmatch(header); c != nil {
+		keep = append(keep, "__csrf="+c[1])
+	}
+	return strings.Join(keep, "; ")
+}
 
 // SignIn takes the session of a browser that is signed in: the value of MUSIC_U, or a cookie
 // header with it. It is kept only if 网易云 knows it.
@@ -388,6 +562,24 @@ func (n *Netease) SignIn(ctx context.Context, text string) error {
 
 // ask tells whose session a cookie is; not linked: nobody's.
 func (n *Netease) ask(ctx context.Context, cookie string) (NeteaseAccount, error) {
+	if api := n.APIServer(); api != "" {
+		var r struct {
+			Code int `json:"code"`
+			Data struct {
+				Profile *struct {
+					Name string `json:"nickname"`
+					VIP  int    `json:"vipType"`
+				} `json:"profile"`
+			} `json:"data"`
+		}
+		if _, err := n.ncm(ctx, api, "/login/status", nil, cookie, &r); err != nil {
+			return NeteaseAccount{}, err
+		}
+		if r.Data.Profile == nil {
+			return NeteaseAccount{}, nil
+		}
+		return NeteaseAccount{Linked: true, Name: r.Data.Profile.Name, VIP: r.Data.Profile.VIP > 0}, nil
+	}
 	var r struct {
 		Code    int `json:"code"`
 		Profile *struct {
@@ -461,7 +653,11 @@ func (n *Netease) Logout(ctx context.Context) error {
 	n.mu.Unlock()
 	if cookie != "" {
 		var r struct{}
-		n.post(ctx, "/api/logout", url.Values{}, cookie, &r)
+		if api := n.APIServer(); api != "" {
+			n.ncm(ctx, api, "/logout", nil, cookie, &r)
+		} else {
+			n.post(ctx, "/api/logout", url.Values{}, cookie, &r)
+		}
 	}
 	return err
 }
