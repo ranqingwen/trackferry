@@ -321,7 +321,12 @@ func reason(err error) string {
 			return err.Error()
 		}
 	}
-	return describe(err)
+	if d := describe(err); d != "平台返回了看不懂的内容" {
+		return d
+	}
+	// A plain error (a refused address, a broken body) has no public name. Keep the words
+	// it did say so the log — and the person who asked for the song — can tell what happened.
+	return err.Error()
 }
 
 type progressKey struct{}
@@ -1246,7 +1251,7 @@ func (s *Service) Take(ctx context.Context, key string) (*Found, error) {
 		st, err := s.resolveOne(ctx, e.src, c)
 		if err != nil {
 			s.log.Warn("音源　点的歌放不了", "音源", c.Source, "原因", reason(err))
-			return nil, errors.New(describe(err))
+			return nil, errors.New(reason(err))
 		}
 		return &Found{Candidate: c, Stream: st}, nil
 	}

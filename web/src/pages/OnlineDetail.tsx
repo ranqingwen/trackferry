@@ -91,7 +91,10 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     const out: OnlineSong[] = [];
     const seen = new Map<string, number>();
     for (const s of scoped) {
-      const ok = album ? (s.album ? holds(s.album, name) : false) : people(s.artist).some((a) => holds(a, name));
+      // Two artists can put out albums with the same name; a person named in the address
+      // must still be one of the artists of the song (洛雪's 十一月的萧邦 by Zayn杨 is not 周杰伦's).
+      const byArtist = !of || holds(s.artist, of) || people(s.artist).some((a) => holds(a, of));
+      const ok = album ? (s.album ? holds(s.album, name) && byArtist : false) : people(s.artist).some((a) => holds(a, name));
       if (!ok) continue;
       const k = `${s.source}\u0000${low(s.title)}`;
       const at = seen.get(k);
