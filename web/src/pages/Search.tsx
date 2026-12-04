@@ -292,7 +292,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             </ul>}
             {gathered.length > 0 && <ul className="groups">{gathered.map((g) => card(g))}</ul>}
             {kind !== 'artist' && kind !== 'album' && pickOnline.length > 0 && <>
-              <SortChips order={order} choose={chooseOrder} songs={pickOnline} defaultLabel="平台热度" />
+              <SortChips order={order} choose={chooseOrder} songs={pickOnline} defaultLabel="平台热度" label="歌曲" />
               <ol className="hits">{shownOnline.map((s) => row(ofOnline(s)))}</ol>
             </>}
             {online.res && !online.busy && songsOnline.length === 0 && <p className="muted">在线源也没有找到。</p>}

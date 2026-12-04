@@ -25,7 +25,48 @@ export function sortSongs<T extends Sortable>(list: readonly T[], order: SongOrd
   }
 }
 
+/** How the albums of one artist are shown: the most songs first, oldest first, newest first,
+    or by name — pinyin order for Chinese, the collator's for the rest. */
+export type AlbumOrder = 'default' | 'old' | 'new' | 'name' | 'reverse';
+
+export type AlbumSortable = { name: string; year?: number };
+
+const byAlbumName = (a: AlbumSortable, b: AlbumSortable) => collator.compare(a.name, b.name);
+/** Dated albums first, oldest to newest; the undated ones after them, by name. */
+const byAlbumYear = (a: AlbumSortable, b: AlbumSortable) => {
+  const x = a.year || 0, y = b.year || 0;
+  if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1) || byAlbumName(a, b);
+  return x - y || byAlbumName(a, b);
+};
+/** Newest first; the undated ones still last, not first. */
+const byAlbumNew = (a: AlbumSortable, b: AlbumSortable) => {
+  const x = a.year || 0, y = b.year || 0;
+  if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1) || byAlbumName(a, b);
+  return y - x || byAlbumName(a, b);
+};
+
+export const hasAlbumYear = (list: readonly AlbumSortable[]) => list.some((a) => (a.year ?? 0) > 0);
+
+/** A copy in the asked order. Albums without a year go last; ties use the name. */
+export function sortAlbums<T extends AlbumSortable>(list: readonly T[], order: AlbumOrder): T[] {
+  const out = [...list];
+  switch (order) {
+    case 'old': return hasAlbumYear(list) ? out.sort(byAlbumYear) : out;
+    case 'new': return hasAlbumYear(list) ? out.sort(byAlbumNew) : out;
+    case 'name': return out.sort(byAlbumName);
+    case 'reverse': return out.sort((a, b) => -byAlbumName(a, b));
+    default: return out;
+  }
+}
+
+/** The year an album came out, as its songs tell it: the earliest one any of them names. */
+export const albumYear = (years: readonly (number | undefined)[]) => {
+  const known = years.filter((y): y is number => !!y && y > 0);
+  return known.length ? Math.min(...known) : undefined;
+};
+
 const KEY = 'trackferry.song-order.';
+const AKEY = 'trackferry.album-order.';
 
 /** The remembered choice for one list; 'default' is what the source gave us. */
 export function readOrder(scope: string): SongOrder {
@@ -37,4 +78,16 @@ export function readOrder(scope: string): SongOrder {
 
 export function writeOrder(scope: string, order: SongOrder) {
   try { localStorage.setItem(KEY + scope, order); } catch { /* this visit only */ }
+}
+
+/** The remembered album order for one artist. */
+export function readAlbumOrder(scope: string): AlbumOrder {
+  try {
+    const v = localStorage.getItem(AKEY + scope);
+    return v === 'old' || v === 'new' || v === 'name' || v === 'reverse' || v === 'default' ? v : 'default';
+  } catch { return 'default'; }
+}
+
+export function writeAlbumOrder(scope: string, order: AlbumOrder) {
+  try { localStorage.setItem(AKEY + scope, order); } catch { /* this visit only */ }
 }

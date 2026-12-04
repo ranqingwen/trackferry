@@ -1121,3 +1121,18 @@ html.flat .quality { background: rgb(255 255 255 / .09); }
 
 /* ---- how a song list is ordered: the same order is used when playing it ---- */
 .sort-chips { margin-top: 10px; margin-bottom: 10px; }
+/* The chips sit on the heading of the list they order, so they cannot be read as the other list's. */
+.chips-for { flex: none; display: inline-flex; align-items: center; padding-right: 3px; color: var(--ink3); font-size: 13px; }
+.shelf-head > .kind-chips, .sort-head > .kind-chips { margin: 0; }
+.sort-head { margin: 34px 0 8px; flex-wrap: wrap; } .sort-head h2 { margin: 0; font-size: 22px; }
+/* A shelf that folds: the heading is the handle, what it hides goes away. */
+.fold-head { gap: 8px 16px; flex-wrap: wrap; }
+.fold-head h2 { margin: 0; }
+.fold-btn { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: inherit; cursor: pointer; text-align: left; }
+.fold-btn .chev { flex: none; color: var(--ink3); transform: rotate(90deg); transition: transform .22s var(--out); }
+.fold.is-folded .fold-btn .chev { transform: rotate(0deg); }
+@media (hover: hover) { .fold-btn:hover { color: var(--stone); } }
+@media (max-width: 760px) {
+  .fold-head > .kind-chips, .sort-head > .kind-chips { width: 100%; }
+  .sort-head { margin-top: 26px; }
+}

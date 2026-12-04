@@ -5,8 +5,9 @@ import { api, ApiError, type Album, type Artist, type Device, type FeiniuInfo, t
 import { onlineHere } from '../here';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
+import { Fold } from '../components/Fold';
 import { Heart } from '../components/Heart';
-import { SortChips } from '../components/SortChips';
+import { AlbumSortChips, SortChips } from '../components/SortChips';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
 import { Play, PlaybackTarget } from '../components/Play';
@@ -16,7 +17,7 @@ import { day, length } from '../copy';
 import { Singers } from '../components/Singers';
 import { href, type Place } from '../nav';
 import { songPicture, useBackdrop } from '../stage/Stage';
-import { readOrder, sortSongs, writeOrder, type SongOrder } from '../sort';
+import { readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 
 type Nav = (p: Place, from?: Element | null) => void;
 
@@ -400,7 +401,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
         <h1>{album.name}</h1>
         <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
         {error && <Notice tone="error" title={error} />}
-        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album />}
+        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album label="歌曲" />}
         {tracks && <Tracks tracks={ordered.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
       </div>
@@ -416,21 +417,25 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   const [q, setQ] = useState('');
   const [order, setOrder] = useState<SongOrder>(() => readOrder(`artist:${name}`));
   const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(`artist:${name}`, o); };
+  const [albumOrder, setAlbumOrder] = useState<AlbumOrder>(() => readAlbumOrder(`artist:${name}`));
+  const chooseAlbumOrder = (o: AlbumOrder) => { setAlbumOrder(o); writeAlbumOrder(`artist:${name}`, o); };
   const ordered = sortSongs(tracks ?? [], order);
   const hit = within(ordered, q);
   const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks: ordered } : undefined };
   useEffect(() => {
     api.artist(name).then((r) => setTracks(r.tracks ?? [])).catch((e) => setError((e as ApiError).message));
   }, [name]);
-  const albums = new Map<string, Album>();
+  const albums = new Map<string, Album & { year?: number }>();
   for (const t of tracks ?? []) {
     if (!t.album_id || !t.album) continue;
     const a = albums.get(t.album_id) ?? { id: t.album_id, name: t.album, artist: t.artist, cover: '', tracks: 0, added_ms: 0 };
     a.tracks++;
     a.cover ||= t.cover ?? '';
+    if (t.year && t.year > 0 && (!a.year || t.year < a.year)) a.year = t.year;
     albums.set(t.album_id, a);
   }
-  const list = [...albums.values()].sort((a, b) => b.tracks - a.tracks);
+  const byCount = [...albums.values()].sort((a, b) => b.tracks - a.tracks);
+  const list = sortAlbums(byCount, albumOrder);
   const lead = list.find((a) => a.cover);
   useBackdrop(tracks ? songPicture({ title: name, cover: lead?.cover }) : undefined);
   return (
@@ -441,13 +446,20 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
         <div><h1>{name}</h1>{tracks && <p className="album-by"><span className="num">{tracks.length.toLocaleString('zh-CN')} 首，{list.length} 张专辑</span>{tracks.length > 0 && <Play what={from} title={`${name}的歌`} devices={devices} label="播放这位歌手" />}</p>}</div>
       </header>
       {error && <Notice tone="error" title={error} />}
-      {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="album-grid">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
+      {list.length > 0 && (
+        <Fold id={`artist-albums\u0000${name}`} title="专辑" count={list.length}
+          aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={list} />}>
+          <div className="album-grid">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div>
+        </Fold>
+      )}
       {tracks && tracks.length > 0 && (
-        <section className="shelf"><h2>歌曲</h2><SortChips order={order} choose={chooseOrder} songs={ordered} />{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
+        <Fold id={`artist-songs\u0000${name}`} title="歌曲" count={tracks.length}
+          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} />}>
+          {tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
           <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}
           {shown < hit.length && <More onMore={grow} />}
-        </section>
+        </Fold>
       )}
       {tracks && tracks.length === 0 && <p className="muted">曲库里没有这位歌手的歌。</p>}
     </article>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasTrack, hasYear, sortSongs } from '../src/sort.ts';
+import { albumYear, hasAlbumYear, hasTrack, hasYear, sortAlbums, sortSongs } from '../src/sort.ts';
 
 const songs = [
   { title: '夜曲', track: 1, year: 2005 },
@@ -27,4 +27,28 @@ test('默认顺序保持原样，排序不改原数组', () => {
   const copy = [...songs];
   assert.deepEqual(sortSongs(songs, 'default'), songs);
   assert.deepEqual(songs, copy);
+});
+
+const albums = [
+  { name: '叶惠美', year: 2003 },
+  { name: '范特西', year: 2001 },
+  { name: '最伟大的作品', year: 2022 },
+  { name: '合辑', year: undefined },
+];
+
+test('专辑按发行年份排，没有年份的排到最后', () => {
+  assert.equal(hasAlbumYear(albums), true);
+  assert.deepEqual(sortAlbums(albums, 'old').map((a) => a.name), ['范特西', '叶惠美', '最伟大的作品', '合辑']);
+  assert.deepEqual(sortAlbums(albums, 'new').map((a) => a.name), ['最伟大的作品', '叶惠美', '范特西', '合辑']);
+});
+
+test('专辑按名字排，用拼音；默认保持原样', () => {
+  assert.deepEqual(sortAlbums(albums, 'name').map((a) => a.name), ['范特西', '合辑', '叶惠美', '最伟大的作品']);
+  assert.deepEqual(sortAlbums(albums, 'reverse').map((a) => a.name), ['最伟大的作品', '叶惠美', '合辑', '范特西']);
+  assert.deepEqual(sortAlbums(albums, 'default'), albums);
+});
+
+test('一张专辑的年份取它最早的那首', () => {
+  assert.equal(albumYear([2005, 2004, undefined, 0]), 2004);
+  assert.equal(albumYear([undefined, 0]), undefined);
 });

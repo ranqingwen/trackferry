@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Device, type OnlineSong } from '../api';
 import { Cover } from '../components/Cover';
+import { Fold } from '../components/Fold';
 import { Play, PlaybackTarget } from '../components/Play';
-import { SortChips } from '../components/SortChips';
+import { AlbumSortChips, SortChips } from '../components/SortChips';
 import { SourceIcon } from '../components/SourceIcon';
 import { useToast } from '../components/Toast';
 import { deviceTitle, length, singers as people } from '../copy';
@@ -14,7 +15,7 @@ import { useAlbumCount } from '../onlineCount';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
-import { hasTrack, readOrder, sortSongs, writeOrder, type SongOrder } from '../sort';
+import { hasTrack, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 import { songPicture, useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
 import { activeTV } from '../tv';
@@ -40,8 +41,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState('');
   const orderScope = `${kind}\u0000${name}\u0000${of ?? ''}\u0000${place.src ?? ''}`;
+  const pageKey = `${kind}\u0000${name}\u0000${of ?? ''}`; // the folded state follows the page, not the source chosen on it
   const [order, setOrder] = useState<SongOrder>(() => readOrder(orderScope));
   const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(orderScope, o); };
+  const [albumOrder, setAlbumOrder] = useState<AlbumOrder>(() => readAlbumOrder(orderScope));
+  const chooseAlbumOrder = (o: AlbumOrder) => { setAlbumOrder(o); writeAlbumOrder(orderScope, o); };
   const [toast, say] = useToast();
   const [target] = useTarget(devices);
 
@@ -120,8 +124,10 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const effective: SongOrder = order === 'default' && album && hasTrack(mine) ? 'track' : order;
   const ordered = useMemo(() => sortSongs(mine, effective), [mine, effective]);
   const playable = ordered.filter((s) => !s.restricted);
+  // An artist's albums, each with the earliest year its songs name, in the order the sources
+  // gave them (most songs first); the chips above the shelf reorder what is here.
   const albums = useMemo(() => {
-    const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number }>();
+    const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number; year?: number }>();
     for (const s of mine) {
       if (!s.album) continue;
       const a = people(s.artist)[0] ?? title;
@@ -130,9 +136,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       if (!g) m.set(k, g = { name: s.album, artist: a, source: s.source, cover: undefined, count: 0 });
       g.count += 1;
       g.cover ||= s.cover;
+      if (s.year && s.year > 0 && (!g.year || s.year < g.year)) g.year = s.year;
     }
     return [...m.values()].sort((a, b) => b.count - a.count);
   }, [mine, title]);
+
+  const albumList = useMemo(() => sortAlbums(albums, albumOrder), [albums, albumOrder]);
 
   const speaker = connected(devices).find((d) => d.device_id === target);
   const tv = activeTV(target);
@@ -173,7 +182,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   );
 
   const found = mine.length;
-  const sortChips = found > 0 && <SortChips order={order} choose={chooseOrder} songs={mine} album={album} defaultLabel="平台热度" />;
+  // Online lists open in the platforms' own order — their idea of what is hot — and the chips
+  // sit on the heading of the list they sort, so nothing else can be mistaken for them.
+  const songChips = (label?: string) => found > 0 ? <SortChips order={order} choose={chooseOrder} songs={mine} album={album} defaultLabel="平台热度" label={label} /> : null;
   const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
   const again = more && !error
@@ -204,7 +215,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
           </p>
           {failed}
           {srcChips}
-          {sortChips}
+          {found > 0 && (
+            <div className="shelf-head sort-head">
+              <h2>歌曲</h2>
+              {songChips()}
+            </div>
+          )}
           {nothing}
           {found > 0 && <ol className="hits">{ordered.map((s) => row(s))}</ol>}
           {found > 0 && again}
@@ -222,22 +238,22 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         </header>
         {failed}
         {srcChips}
-        {sortChips}
         {nothing}
         {albums.length > 0 && (
-          <section className="shelf"><h2>专辑</h2>
+          <Fold id={`online-albums\u0000${pageKey}`} title="专辑" count={albums.length}
+            aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} />}>
             <div className="album-grid">
-              {albums.map((a) => (
+              {albumList.map((a) => (
                 <OnlineAlbumTile key={`${a.source}\u0000${a.name}\u0000${a.artist}`} album={a} songs={mine} src={src} navigate={navigate} />
               ))}
             </div>
-          </section>
+          </Fold>
         )}
         {found > 0 && (
-          <section className="shelf"><h2>歌曲</h2>
+          <Fold id={`online-songs\u0000${pageKey}`} title="歌曲" count={found} aside={songChips()}>
             <ol className="hits">{ordered.map((s) => row(s))}</ol>
             {again}
-          </section>
+          </Fold>
         )}
       </article>
     )}
