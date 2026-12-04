@@ -278,6 +278,9 @@ export interface Track {
   album_id?: string;
   favorite?: boolean;
   added_ms?: number;
+  /** Read from the file's tags: release year and number on the album, absent when unknown. */
+  year?: number;
+  track?: number;
   /** Found by one misheard character, as nothing matched what was typed. */
   near?: boolean;
 }

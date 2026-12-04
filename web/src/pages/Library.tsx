@@ -4,6 +4,9 @@ import { createPortal } from 'react-dom';
 import { api, ApiError, shelfList, type ShelfPage, type Album, type Artist, type CatalogPage, type Collection, type Device, type FeiniuInfo, type LibraryStatus, type ListEntry, type ListInfo, type ListSummary, type Missing, type NeteaseMineList, type Playlist, type PlaylistListening, type PlaylistSource, type Shelf, type Track } from '../api';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
+import { Fold } from '../components/Fold';
+import { AlbumSortChips, SortChips } from '../components/SortChips';
+import { hasAlbumYear, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 import { EditableListCover, ListCover } from '../components/ListCover';
 import { ListSourcePicker, NewList } from '../components/AddTo';
 import { Heart, listsChanged, useListsChanged } from '../components/Heart';
@@ -673,13 +676,21 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
   const [album, setAlbum] = useState<Album | null>(keptAlbums.get(id) ?? null);
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // An album is laid out in its own track order; the buttons are for when the tags disagree.
+  const [order, setOrder] = useState<SongOrder>(() => readOrder(`album:${id}`));
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
+  const chooseOrder = (o: SongOrder) => {
+    if (o === 'random') setSeed(Math.floor(Math.random() * 1e9));
+    setOrder(o); writeOrder(`album:${id}`, o);
+  };
   useBackdrop(album ? songPicture({ title: album.name, artist: album.artist, cover: album.cover }) : undefined);
   useEffect(() => {
     api.album(id).then((r) => { setAlbum(r.album); setTracks(r.tracks); }).catch((e) => setError((e as ApiError).message));
   }, [id]);
   if (!album) return <>{error ? <><Back navigate={navigate} /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
-  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks } : undefined };
+  const ordered = sortSongs(tracks ?? [], order, seed);
+  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks: ordered } : undefined };
   return (
     <article className="album">
       <div className="album-side">
@@ -690,7 +701,8 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
         <h1>{album.name}</h1>
         <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
         {error && <Notice tone="error" title={error} />}
-        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
+        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album noYear label="歌曲" />}
+        {tracks && <Tracks tracks={ordered.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
       </div>
     </article>
@@ -703,20 +715,35 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   const [error, setError] = useState<string | null>(null);
   const { shown, grow } = useGrow();
   const [q, setQ] = useState('');
-  const hit = within(tracks ?? [], q);
-  const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks } : undefined };
+  // A singer's list has no order of its own worth a button: oldest release first, unless asked.
+  const [order, setOrder] = useState<SongOrder>(() => { const v = readOrder(`artist:${name}`); return v === 'default' ? 'old' : v; });
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
+  const chooseOrder = (o: SongOrder) => {
+    if (o === 'random') setSeed(Math.floor(Math.random() * 1e9)); // the same button again draws again
+    setOrder(o); writeOrder(`artist:${name}`, o);
+  };
+  const [albumOrder, setAlbumOrder] = useState<AlbumOrder>(() => readAlbumOrder(`artist:${name}`));
+  const chooseAlbumOrder = (o: AlbumOrder) => { setAlbumOrder(o); writeAlbumOrder(`artist:${name}`, o); };
+  const ordered = sortSongs(tracks ?? [], order, seed);
+  const hit = within(ordered, q);
+  const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks: ordered } : undefined };
   useEffect(() => {
     api.artist(name).then((r) => setTracks(r.tracks ?? [])).catch((e) => setError((e as ApiError).message));
   }, [name]);
-  const albums = new Map<string, Album>();
+  const albums = new Map<string, Album & { year?: number }>();
   for (const t of tracks ?? []) {
     if (!t.album_id || !t.album) continue;
     const a = albums.get(t.album_id) ?? { id: t.album_id, name: t.album, artist: t.artist, cover: '', tracks: 0, added_ms: 0 };
     a.tracks++;
     a.cover ||= t.cover ?? '';
+    if (t.year && t.year > 0 && (!a.year || t.year < a.year)) a.year = t.year;
     albums.set(t.album_id, a);
   }
-  const list = [...albums.values()].sort((a, b) => b.tracks - a.tracks);
+  const byCount = [...albums.values()].sort((a, b) => b.tracks - a.tracks);
+  // Albums are shown oldest first; with no year anywhere, by name — the buttons say which.
+  const dated = hasAlbumYear(byCount);
+  const shownAlbumOrder: AlbumOrder = dated ? albumOrder : 'name';
+  const list = sortAlbums(byCount, shownAlbumOrder);
   const lead = list.find((a) => a.cover);
   useBackdrop(tracks ? songPicture({ title: name, cover: lead?.cover }) : undefined);
   return (
@@ -727,13 +754,20 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
         <div><h1>{name}</h1>{tracks && <p className="album-by"><span className="num">{tracks.length.toLocaleString('zh-CN')} 首，{list.length} 张专辑</span>{tracks.length > 0 && <Play what={from} title={`${name}的歌`} devices={devices} label="播放这位歌手" />}</p>}</div>
       </header>
       {error && <Notice tone="error" title={error} />}
-      {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="rail">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
+      {list.length > 0 && (
+        <Fold id={`artist-albums\u0000${name}`} title="专辑" count={list.length}
+          aside={<AlbumSortChips order={shownAlbumOrder} choose={chooseAlbumOrder} albums={list} label="专辑" />}>
+          <div className="album-grid">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div>
+        </Fold>
+      )}
       {tracks && tracks.length > 0 && (
-        <section className="shelf"><h2>歌曲</h2>{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
+        <Fold id={`artist-songs\u0000${name}`} title="歌曲" count={tracks.length}
+          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} random defaultChip={false} label="歌曲" />}>
+          {tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
           <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}
           {shown < hit.length && <More onMore={grow} />}
-        </section>
+        </Fold>
       )}
       {tracks && tracks.length === 0 && <p className="muted">曲库里没有这位歌手的歌。</p>}
     </article>
