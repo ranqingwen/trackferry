@@ -18,6 +18,8 @@ type Nav = (p: Place, from?: Element | null) => void;
 /** Pages of the search asked for at once: enough for a first screen, the rest on request. */
 const FIRST = 2;
 const low = (s: string) => s.trim().toLowerCase();
+/** A source as it is written here: 网易云, 我的服务器 — whatever the layer is called. */
+const nameOf = (s: string) => (stopLabel as Record<string, string>)[s] ?? s;
 
 /** A song a search turned up, or an album read named: one shape for both. */
 type Row = { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted?: boolean; dead?: string; note?: string };
@@ -55,6 +57,8 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [shelf, setShelf] = useState<OnlineShelf | null>(null);
   /** The album read whole: its own track list, and nothing else. */
   const [exactRows, setExactRows] = useState<Row[] | null>(null);
+  /** Which source that whole list came from: an album read from 网易云 cannot answer for 洛雪. */
+  const [exactSrc, setExactSrc] = useState('');
   /** 专辑的发行年：歌手页的专辑墙是从歌里归堆的，歌上没有年份，另问一次平台的专辑列表补上。 */
   const [years, setYears] = useState<Record<string, number>>({});
 
@@ -74,6 +78,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   useEffect(() => {
     setShelf(null);
     setExactRows(null);
+    setExactSrc('');
     if (!album) return;
     let on = true;
     void (async () => {
@@ -92,6 +97,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         const r = await api.onlineAlbum(source, id);
         if (!on || !r.songs?.length) return;
         setShelf(r.album);
+        setExactSrc(source);
         setExactRows(r.songs.map(ofSaved));
       } catch { /* not listed whole: fall back to the search */ }
     })();
@@ -152,16 +158,24 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   }, [query, src, exactRows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scoped = useMemo(() => (only ? rows.filter((r) => r.source === only) : rows), [rows, only]);
-  const sources = useMemo(() => [...new Set(rows.map((r) => r.source))], [rows]);
+  /** The sources this page can speak for: all that answered, plus the one the album came from. */
+  const sources = useMemo(() => {
+    const set = new Set(rows.map((r) => r.source));
+    if (exactSrc) set.add(exactSrc as OnlineSource);
+    return [...set];
+  }, [rows, exactSrc]);
+
+  /** The album's own list, as long as the source chosen is the one it was read from. */
+  const exact = !!exactRows && (!only || only === exactSrc);
 
   /** What this page shows: an album's own list when it has one, else the songs that name it. */
   const songs = useMemo(() => {
-    if (exactRows) return exactRows;
+    if (exact && exactRows) return exactRows;
     if (!album) return scoped;
     // Only songs that name this album: a search also brings the singer's other albums, and
     // other people's albums of the same name (洛雪 has a DJ version of everything).
     return scoped.filter((r) => r.album && holds(r.album, name) && (!by || !r.artist || holds(r.artist, by)));
-  }, [exactRows, album, scoped, name, by]);
+  }, [exact, exactRows, album, scoped, name, by]);
 
   const albums = useMemo(() => {
     const m = new Map<string, { id: string; name: string; artist: string; cover: string; tracks: number; added_ms: number; year?: number }>();
@@ -176,7 +190,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   }, [scoped, albumOrder, years]);
 
   const ordered = sortSongs(songs, album && order === 'default' ? 'track' : order, 1);
-  const lead = exactRows ? shelf?.cover : albums.find((a) => a.cover)?.cover;
+  /** The source this page is speaking for: the one picked, else the one the album came from. */
+  const speaking = only || (album ? exactSrc : '');
+  const lead = album ? (shelf?.cover ?? songs.find((x) => x.cover)?.cover) : albums.find((a) => a.cover)?.cover;
   const playable = ordered.filter((x) => !x.restricted && !x.dead);
   useBackdrop(songPicture({ title: name, artist: album ? by : undefined, cover: lead }));
 
@@ -189,22 +205,104 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
   const back = () => (history.length > 1 ? history.back() : navigate({ page: 'search' }));
 
-  return (
-    <article className="artist">
-      <button className="back" onClick={back}><svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true"><path d="M17 7H2M8 1L2 7l6 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>搜索</button>
-      <header className="artist-head">
-        <Cover className="hero" cover={lead} title={name} artist={by} size={600} eager />
-        <div>
-          <h1>{album ? (shelf?.name ?? name) : name}</h1>
+  const backBtn = (
+    <button className="back" onClick={back}><svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true"><path d="M17 7H2M8 1L2 7l6 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>搜索</button>
+  );
+
+  /** Which source to show: offered when more than one answered — 洛雪 and 网易云 both list 林俊杰. */
+  const srcChips = sources.length > 1 && (
+    <div className="kind-chips" role="group" aria-label="音源">
+      <button type="button" aria-pressed={!only} onClick={() => setOnly('')}>全部音源</button>
+      {sources.map((s) => <button key={s} type="button" aria-pressed={only === s} onClick={() => setOnly(s)}>{nameOf(s)}</button>)}
+    </div>
+  );
+
+  const loadMore = !exact && more ? (
+    <p className="center">
+      <button type="button" className="btn" disabled={paging} onClick={() => void fill(page.current + 1)}>
+        {paging ? <span className="spinner spinner-tiny" /> : '加载更多'}
+      </button>
+    </p>
+  ) : null;
+
+  const meta = (r: Row) => [people(r.artist).join(' / ') || '没有歌手信息', album ? length(r.duration_ms) : r.album,
+    sources.length > 1 && !only ? nameOf(r.source) : '', r.dead ? '放不了' : r.restricted ? '要会员' : r.note].filter(Boolean).join('　');
+
+  const songList = (list: Row[]) => (
+    <ol className="hits">
+      {list.map((r) => {
+        const locked = !!r.restricted || !!r.dead;
+        return (
+          <li key={r.key} className={locked ? 'locked' : undefined}>
+            <button type="button" className="hit" disabled={locked} onClick={() => void play(r)} aria-label={`播放${r.title}`}>
+              <i>{r.cover ? <Cover cover={r.cover} title={r.title} artist={r.artist} /> : <SourceIcon name={r.source} />}</i>
+              <span><b>{r.title}</b><small>{meta(r)}</small></span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  const sortSongsChips = (
+    <SortChips order={order} choose={chooseOrder} songs={ordered} album={album} noYear={album} random={!album} defaultChip={!album} defaultLabel="热度" label="歌曲" />
+  );
+
+  if (album) {
+    const count = songs.length;
+    return (
+      <article className="album">
+        <div className="album-side">
+          {backBtn}
+          <Cover className="hero" cover={lead} title={name} artist={by} size={1024} eager />
+        </div>
+        <div className="album-main">
+          <h1>{shelf?.name ?? name}</h1>
           <p className="album-by">
             <span className="num">
               {[
-                album ? by || shelf?.artist : undefined,
-                sources.length ? sources.map((s) => (stopLabel as Record<string, string>)[s] ?? s).join(' / ') : undefined,
-                !busy && songs.length ? `${songs.length} 首${exactRows ? '（专辑完整曲目）' : ''}` : undefined,
+                by || shelf?.artist || '没有歌手信息',
+                speaking ? nameOf(speaking) : '在线源',
+                !busy && count ? `${count} 首${exact ? '（专辑完整曲目）' : ''}` : undefined,
               ].filter(Boolean).join('　')}
             </span>
-            {playable.length > 0 && <Play what={{ rows: { list: listTitle, songs: playable.map(listed) }, start: 0 }} title={listTitle} devices={devices} label={album ? '播放专辑' : '播放全部'} />}
+            {playable.length > 0 && <Play what={{ rows: { list: listTitle, songs: playable.map(listed) }, start: 0 }} title={listTitle} devices={devices} label="播放专辑" />}
+          </p>
+
+          {error && <Notice tone="error" title={error} />}
+          {busy && !count && <div className="boot"><span className="spinner" /></div>}
+          {srcChips}
+
+          {count > 0 && (
+            <div className="shelf-head sort-head">
+              <h2>歌曲</h2>
+              {sortSongsChips}
+            </div>
+          )}
+          {count > 0 && songList(ordered)}
+          {count > 0 && loadMore}
+          {!busy && !count && !error && <p className="muted">在线没有这张专辑的完整曲目。</p>}
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article className="artist">
+      {backBtn}
+      <header className="artist-head">
+        <Cover className="hero" cover={lead} title={name} artist={by} size={600} eager />
+        <div>
+          <h1>{name}</h1>
+          <p className="album-by">
+            <span className="num">
+              {[
+                speaking ? nameOf(speaking) : sources.length > 1 ? '在线源' : sources.length ? nameOf(sources[0]) : undefined,
+                !busy && songs.length ? `${songs.length} 首` : undefined,
+                albums.length ? `${albums.length} 张专辑` : undefined,
+              ].filter(Boolean).join('　')}
+            </span>
+            {playable.length > 0 && <Play what={{ rows: { list: listTitle, songs: playable.map(listed) }, start: 0 }} title={listTitle} devices={devices} label="播放全部" />}
           </p>
         </div>
       </header>
@@ -212,14 +310,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       {error && <Notice tone="error" title={error} />}
       {busy && !songs.length && <div className="boot"><span className="spinner" /></div>}
 
-      {!album && sources.length > 1 && (
-        <div className="kind-chips" role="group" aria-label="音源">
-          <button type="button" aria-pressed={!only} onClick={() => setOnly('')}>全部音源</button>
-          {sources.map((s) => <button key={s} type="button" aria-pressed={only === s} onClick={() => setOnly(s)}>{(stopLabel as Record<string, string>)[s] ?? s}</button>)}
-        </div>
-      )}
+      {srcChips}
 
-      {!album && albums.length > 0 && (
+      {albums.length > 0 && (
         <Fold id={`online-albums\u0000${albumKey(name, by)}`} title="专辑" count={albums.length}
           aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} label="专辑" />}>
           <div className="album-grid">
@@ -231,39 +324,19 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
               </a>
             ))}
           </div>
+          {/* 专辑是从搜到的歌里归堆的：再往下翻才有的专辑也在这里 */}
+          {loadMore}
         </Fold>
       )}
 
       {songs.length > 0 && (
-        <Fold id={`online-songs\u0000${albumKey(name, by)}`} title="歌曲" count={songs.length}
-          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} album={album} noYear={album} random={!album} defaultChip={!album} defaultLabel="热度" label="歌曲" />}>
-          <ol className="tracks hits">
-            {ordered.map((r) => {
-              const locked = !!r.restricted || !!r.dead;
-              return (
-                <li key={r.key} className={locked ? 'locked' : undefined}>
-                  <button type="button" className="hit" disabled={locked} onClick={() => void play(r)} aria-label={`播放${r.title}`}>
-                    <i>{r.cover ? <Cover cover={r.cover} title={r.title} artist={r.artist} /> : <SourceIcon name={r.source} />}</i>
-                    <span>
-                      <b>{r.title}</b>
-                      <small>{[people(r.artist).join(' / ') || '没有歌手信息', album ? length(r.duration_ms) : r.album, r.dead ? '放不了' : r.restricted ? '要会员' : r.note].filter(Boolean).join('　')}</small>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          {!exactRows && more && (
-            <p className="center">
-              <button type="button" className="btn" disabled={paging} onClick={() => void fill(page.current + 1)}>
-                {paging ? <span className="spinner spinner-tiny" /> : '加载更多'}
-              </button>
-            </p>
-          )}
+        <Fold id={`online-songs\u0000${albumKey(name, by)}`} title="歌曲" count={songs.length} aside={sortSongsChips}>
+          {songList(ordered)}
+          {loadMore}
         </Fold>
       )}
 
-      {!busy && !songs.length && !error && <p className="muted">{album ? '在线没有这张专辑的完整曲目。' : '在线没有找到这位歌手。'}</p>}
+      {!busy && !songs.length && !error && <p className="muted">在线没有找到这位歌手。</p>}
     </article>
   );
 }

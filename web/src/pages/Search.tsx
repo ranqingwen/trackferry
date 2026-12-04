@@ -86,6 +86,8 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [sent, setSent] = useState(() => read<Song>(SENT));
   const [artists, setArtists] = useState<Artist[]>([]);
   const [busy, setBusy] = useState('');
+  /** 只看一个在线音源：'' 是全部。洛雪和网易云都答了时，才让人挑。 */
+  const [onlySrc, setOnlySrc] = useState<OnlineSong['source'] | ''>('');
   const [more, setMore] = useState<Song | null>(null);
   const [adding, setAdding] = useState<Song | null>(null);
   const [toast, say] = useToast();
@@ -95,6 +97,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const albumsOnline = useShelves('album', key, askedHere);
 
   useEffect(() => { api.shelf().then((s) => setArtists(s.artists ?? [])).catch(() => {}); }, []);
+  useEffect(() => { setOnlySrc(''); }, [asked.q]);
   useEffect(() => { if (!keptQ && matchMedia('(hover: hover)').matches) input.current?.focus(); }, []);
   useEffect(() => {
     keptQ = q;
@@ -171,18 +174,43 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   }
   const songsOnline = online.res?.songs ?? [];
   const here = side === 'here';
+  // 答了的音源，按答的先后排；只有一个时不必让人挑。
+  const answering = [...new Set(songsOnline.map((s) => s.source))];
+  const only = onlySrc && answering.includes(onlySrc) ? onlySrc : '';
+  const pool = only ? songsOnline.filter((s) => s.source === only) : songsOnline;
   // 在线歌手从搜到的歌里归堆，和旧版一样：平台的歌手接口会把一串变体一起交上来
   // （林俊杰u、66、FM…），名字对不上号，点进去还是同一个人的歌。
+  // 名字也得和搜的词对得上：搜「周杰伦」时，结果里的翻唱、合唱、DJ 版的人不算歌手。
+  const terms = key.split(/\s+/).map(low).filter(Boolean);
   const onlineSingers = (() => {
-    const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
-    for (const s of songsOnline) {
-      for (const a of people(s.artist)) {
-        const k = low(a);
-        if (!k) continue;
-        const had = m.get(k);
-        if (had) had.songs++;
-        else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
+    const group = (keep: (a: string) => boolean) => {
+      const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
+      for (const s of pool) {
+        for (const a of people(s.artist)) {
+          const k = low(a);
+          if (!k || !keep(a)) continue;
+          const had = m.get(k);
+          if (had) had.songs++;
+          else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
+        }
       }
+      return [...m.values()];
+    };
+    // 先要每个词都在名字里；对不上再放宽到有一个词在；搜的是歌名（歌手名完全对不上）时，
+    // 退回这些歌的主唱 —— 搜「稻香」也该给出周杰伦。
+    const strict = group((a) => { const t = low(a); return !!t && terms.every((w) => t.includes(w)); });
+    if (strict.length) return strict;
+    const loose = group((a) => { const t = low(a); return !!t && terms.some((w) => t.includes(w)); });
+    if (loose.length) return loose;
+    const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
+    for (const s of pool) {
+      if (!terms.some((w) => low(s.title).includes(w))) continue;
+      const a = people(s.artist)[0];
+      const k = low(a ?? '');
+      if (!k) continue;
+      const had = m.get(k);
+      if (had) had.songs++;
+      else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
     }
     return [...m.values()];
   })();
@@ -190,9 +218,9 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const groupsOf = { artist: here ? singers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: a.tracks ? `歌手　${a.tracks} 首` : '歌手', cover: a.cover, to: { page: 'library', kind: 'artist', id: a.name }, play: { source: 'artist', name: a.name }, playName: `${a.name}的歌` }))
       : onlineSingers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: ['歌手', stopLabel[a.src as OnlineSong['source']], a.songs ? `${a.songs} 首` : ''].filter(Boolean).join('　'), cover: a.cover, to: { page: 'online', kind: 'artist', id: a.name, src: a.src }, playName: `${a.name}的歌` })),
     album: here ? albums.map((a): Group => ({ key: a.id, kind: 'album', name: a.name, sub: `专辑　${a.artist}`, cover: a.cover, artist: a.artist, to: { page: 'library', kind: 'album', id: a.id }, play: { source: 'album', id: a.id }, playName: `专辑“${a.name}”` }))
-      : (albumsOnline.res?.items ?? []).map(shelfGroup) };
+      : ((albumsOnline.res?.items ?? []).filter((x) => !only || x.source === only)).map(shelfGroup) };
   const totalOf = { artist: here ? singers.length : onlineSingers.length, album: here ? albums.length : albumsOnline.res?.total ?? 0 };
-  const songs: Song[] = here ? tracks.map(ofTrack) : songsOnline.map(ofOnline);
+  const songs: Song[] = here ? tracks.map(ofTrack) : pool.map(ofOnline);
   const songsMore = here ? tracks.length === 200 : !!online.res?.more;
   const ready = here ? found?.q === key : !!online.res;
   const count = { all: undefined, song: songs.length, artist: totalOf.artist, album: totalOf.album };
@@ -259,6 +287,13 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
               return <button key={k} type="button" aria-pressed={kind === k} disabled={kind !== k && known && n === 0} onClick={() => setKind(k)}>{label}{n !== undefined && known && <small className="num">{n}{k === 'song' ? plus(songsMore) : ''}</small>}</button>;
             })}
           </div>
+          {/* 谁答的：洛雪和网易云都答了时，能只看一家 —— 否则不知道哪首歌是哪来的 */}
+          {!here && online.res && answering.length > 1 && (
+            <div className="kind-chips" role="group" aria-label="音源">
+              <button type="button" aria-pressed={!only} onClick={() => setOnlySrc('')}>全部音源</button>
+              {answering.map((s) => <button key={s} type="button" aria-pressed={only === s} onClick={() => setOnlySrc(s)}>{stopLabel[s]}</button>)}
+            </div>
+          )}
           {!here && !online.res && !online.busy && <button type="button" className="btn ask-online" onClick={() => { ask(); input.current?.blur(); }}>{online.error ? '再搜一次' : `在线搜“${key}”`}</button>}
           {!here && online.error && <p className="field-error" role="alert">{online.error}</p>}
           {(showSingers.length > 0 || showAlbums.length > 0) && <ul className="groups">{showSingers.map(group)}{showAlbums.map(group)}</ul>}

@@ -39,6 +39,8 @@ small { font-size: 13px; }
 .content { min-height: 100svh; }
 .boot { min-height: 100svh; display: grid; place-items: center; }
 .at-library .content, .at-speakers .content, .at-account .content, .at-welcome .content { padding: 112px var(--gut) 120px; }
+/* 在线歌手/专辑页：上下留白和曲库一样，否则页脚那行 -60px 会压在「加载更多」上 */
+.at-online .content { padding: 112px 0 120px; }
 .spinner { display: inline-block; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--stone); animation: spin .8s linear infinite; }
 .spinner-tiny { width: 14px; height: 14px; border-width: 2px; vertical-align: -2px; margin-right: 7px; }
 @keyframes spin { to { transform: rotate(1turn); } }
@@ -223,6 +225,7 @@ small { font-size: 13px; }
 @media (max-width: 760px) {
   .topbar { min-height: 66px; } .tabs { top: auto; left: 16px; right: 16px; bottom: max(14px, env(safe-area-inset-bottom)); justify-content: space-between; } .tabs a { flex: 1; text-align: center; padding: 11px 0; }
   .at-library .content, .at-speakers .content, .at-account .content, .at-welcome .content { padding-top: 92px; }
+  .at-online .content { padding-top: 92px; }
   .scene { --raft: min(64vw, 36svh); --shore: 47svh; min-height: 600px; } .raft { left: calc(50% - var(--raft) / 2); }
   .scene::after { height: 54%; background: linear-gradient(transparent, rgb(5 9 11 / .62) 34%, rgb(5 9 11 / .86)); }
   .crossing { left: var(--gut); right: var(--gut); } .stop { padding-top: 12px; } .stop b { font-size: 14px; } .stop-arrived b { font-size: 15px; } .stop small { font-size: 12px; }
@@ -515,7 +518,7 @@ h1 { font-weight: 480; } h2 { font-weight: 520; } b { font-weight: 540; }
 @media (max-width: 760px) {
   .tabs { display: none; } .topbar, .topbar.solid { min-height: 0; padding: calc(env(safe-area-inset-top) + 8px) 16px 0; background: none; } .topbar .brand { display: none; } .at-welcome .topbar .brand, .at-home .topbar .brand { display: flex; }
   .crumb { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px 0 15px; border: 0; border-radius: 22px; font-weight: 520; } .crumb:active { transform: scale(.96); }
-  .at-library .content { padding-top: calc(env(safe-area-inset-top) + 24px); } .at-search .content, .at-more .content { padding: calc(env(safe-area-inset-top) + 22px) var(--gut) 40px; } .at-speakers .content, .at-account .content, .at-welcome .content { padding-top: calc(env(safe-area-inset-top) + 76px); }
+  .at-library .content { padding-top: calc(env(safe-area-inset-top) + 24px); } .at-online .content { padding-top: calc(env(safe-area-inset-top) + 24px); } .at-search .content, .at-more .content { padding: calc(env(safe-area-inset-top) + 22px) var(--gut) 40px; } .at-speakers .content, .at-account .content, .at-welcome .content { padding-top: calc(env(safe-area-inset-top) + 76px); }
   .flow-scene { padding-top: calc(env(safe-area-inset-top) + 72px); }
   .shell { --dock-bottom: max(env(safe-area-inset-bottom) - 8px, 12px); --dock: calc(var(--dock-bottom) + 62px); } .at-search.shell, .at-more.shell { padding-bottom: calc(var(--dock) + 70px); } .shell .colophon { padding-bottom: calc(var(--dock) + 84px); } .shell.at-home .colophon { padding-bottom: calc(var(--dock) + 20px); } .shell .say-tabs { bottom: 14px; } .shell ~ .play-state, .play-state { bottom: calc(max(env(safe-area-inset-bottom), 12px) + 148px); border-radius: 22px; text-align: center; }
 
