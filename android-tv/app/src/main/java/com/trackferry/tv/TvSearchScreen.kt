@@ -67,11 +67,62 @@ internal class TvSearchState {
     var results by mutableStateOf(SearchResults(emptyList()))
     var recent by mutableStateOf(emptyList<TvSearchRequest>())
     var focused by mutableStateOf(0)
+    /** 在线结果里点开的一位歌手或一张专辑。 */
+    var group by mutableStateOf<OnlineGroup?>(null)
+
+    /** 从别处（榜单上放不了的歌）带着歌名过来，直接到在线源里找。 */
+    fun lookOnline(text: String) {
+        val term = text.trim().take(100)
+        if (term.isEmpty()) return
+        query = term; source = TvSearchSource.Online; focused = 0; group = null; loaded = null
+        request = TvSearchRequest(term, TvSearchSource.Online)
+    }
+}
+
+/** 在线搜到的一位歌手或一张专辑：同名的歌只留一份（能放的优先），按平台给的先后。 */
+internal data class OnlineGroup(val id: String, val artist: Boolean, val name: String, val lead: String, val cover: String, val songs: List<NasTrack>) {
+    val free: List<NasTrack> get() = songs.filter { !it.restricted }
+    /** 放给自己听时的说法，和网页一样。 */
+    val title: String get() = if (artist) "${name}的歌" else "专辑「$name」"
+}
+
+private fun String.squeezed() = lowercase().filterNot(Char::isWhitespace)
+private fun holds(text: String, key: String): Boolean {
+    val t = text.squeezed()
+    return t.isNotEmpty() && key.trim().split(Regex("\\s+")).all { t.contains(it.squeezed()) }
+}
+
+/**
+ * 和网页搜索页的 gather 一样：按署名里的每一位歌手（或专辑 + 主唱）分组，
+ * 去掉一首都放不了的组，能放的多的排前面，一样多的按出现先后。
+ */
+internal fun gatherOnline(songs: List<NasTrack>, key: String, byArtist: Boolean): List<OnlineGroup> {
+    class Pile(val id: String, val name: String, val lead: String) {
+        var cover = ""; val songs = mutableListOf<NasTrack>(); val seen = HashMap<String, Int>()
+    }
+    val piles = LinkedHashMap<String, Pile>()
+    for (x in songs) {
+        val lead = singers(x.artist).firstOrNull().orEmpty()
+        val under = if (byArtist) singers(x.artist).filter { holds(it, key) }
+            else if (x.album.isNotBlank() && holds(x.album, key)) listOf(x.album) else emptyList()
+        for (name in under) {
+            val id = if (byArtist) name.squeezed() else "${name.squeezed()}\u0000${lead.squeezed()}"
+            val g = piles.getOrPut(id) { Pile(id, name, if (byArtist) "" else lead) }
+            val at = g.seen[x.title.squeezed()]
+            if (at == null) { g.seen[x.title.squeezed()] = g.songs.size; g.songs += x }
+            else if (g.songs[at].restricted && !x.restricted) g.songs[at] = x
+            if (g.cover.isEmpty()) g.cover = x.cover
+        }
+    }
+    return piles.values.map { OnlineGroup(it.id, byArtist, it.name, it.lead, it.cover, it.songs.toList()) }
+        .filter { it.free.isNotEmpty() }
+        .sortedByDescending { it.free.size }
 }
 
 @Composable
 internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp, short: Boolean,
-                            revoked: () -> Unit, open: (Collection) -> Unit, playOne: (NasTrack) -> Unit) {
+                            revoked: () -> Unit, open: (Collection) -> Unit, playOne: (NasTrack) -> Unit,
+                            playInOrder: (List<NasTrack>, Int) -> Unit) {
     var retry by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(state.request != null && state.loaded != state.request) }
     var error by remember { mutableStateOf("") }
@@ -89,6 +140,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
         state.query = term
         state.source = source
         state.focused = 0
+        state.group = null
         state.loaded = null
         state.request = TvSearchRequest(term, source)
         retry++
@@ -98,6 +150,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
         state.request = null
         state.loaded = null
         state.focused = 0
+        state.group = null
         error = ""
         busy = false
         runCatching { inputFocus.requestFocus() }
@@ -126,11 +179,19 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
     }
     val artists = collections.filter { it.source == "artist" }
     val albums = collections.filter { it.source == "album" }
+    // 在线结果也像曲库那样，先列搜到的歌手和专辑
+    val singersOnline = remember(request, results) {
+        if (request?.source != TvSearchSource.Online) emptyList() else gatherOnline(results, request.text, byArtist = true)
+    }
+    val albumsOnline = remember(request, results) {
+        if (request?.source != TvSearchSource.Online) emptyList() else gatherOnline(results, request.text, byArtist = false)
+    }
+    val group = state.group
     // Songs come after the full-width rows (a heading and a row for each kind, and the songs heading).
-    val lead = (if (artists.isNotEmpty()) 2 else 0) + (if (albums.isNotEmpty()) 2 else 0) + 1
+    val lead = (if (artists.isNotEmpty() || singersOnline.isNotEmpty()) 2 else 0) + (if (albums.isNotEmpty() || albumsOnline.isNotEmpty()) 2 else 0) + 1
     val landing = remember(request, retry, results) { state.focused.coerceIn(0, (results.size - 1).coerceAtLeast(0)) }
-    LaunchedEffect(request, retry, results) {
-        if (results.getOrNull(landing) == null) return@LaunchedEffect
+    LaunchedEffect(request, retry, results, group) {
+        if (group != null || results.getOrNull(landing) == null) return@LaunchedEffect
         grid.scrollToItem(if (landing == 0) 0 else lead + landing)
         withFrameNanos {}
         runCatching { resultFocus.requestFocus() }
@@ -170,9 +231,26 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                 Text(if (request.source == TvSearchSource.Library) "曲库里没有找到「${request.text}」" else "在线源也没有找到「${request.text}」", color = Ink, fontSize = 20.sp)
                 if (request.source == TvSearchSource.Library) TvButton("去在线源找", primary = true) { submit(request.text, TvSearchSource.Online) }
             }
+            group != null -> OnlineGroupView(nas, group, short, back = { state.group = null }) { songs, i -> playInOrder(songs, i) }
             else -> LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().focusRestorer(), state = grid,
                 contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (singersOnline.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { SearchHeading("歌手", "按顺序放这位歌手搜到的歌") }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                            items(singersOnline, key = { "oa/${it.id}" }) { OnlineGroupCard(nas, it, short) { state.group = it } }
+                        }
+                    }
+                }
+                if (albumsOnline.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { SearchHeading("专辑") }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                            items(albumsOnline, key = { "ob/${it.id}" }) { OnlineGroupCard(nas, it, short) { state.group = it } }
+                        }
+                    }
+                }
                 if (artists.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) { SearchHeading("歌手") }
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -251,8 +329,8 @@ private fun SearchCollection(nas: NasConnection, item: Collection, round: Boolea
 private fun searchCollections(query: String, tracks: List<NasTrack>): List<Collection> {
     fun String.normalized() = lowercase().filterNot(Char::isWhitespace)
     val term = query.normalized()
-    val artists = tracks.flatMap { t -> t.artist.split(Regex("[、/;,&]")).map { it.trim() }
-        .filter { it.isNotBlank() && it.normalized().contains(term) }.map { Collection(it, "artist", name = it, cover = t.cover) } }
+    val artists = tracks.flatMap { t -> singers(t.artist)
+        .filter { it.normalized().contains(term) }.map { Collection(it, "artist", name = it, cover = t.cover) } }
         .distinctBy { it.title.normalized() }.take(3)
     val albums = tracks.filter { it.albumId.isNotBlank() && it.album.normalized().contains(term) }
         .distinctBy { it.albumId }.take(4).map { Collection(it.album, "album", it.albumId, artist = it.artist, cover = it.cover) }
@@ -265,8 +343,11 @@ internal fun tvSourceName(source: String) = when (source) {
     "migu" -> "咪咕"
     "netease" -> "网易云"
     "" -> "曲库"
-    else -> source
+    else -> tvLabels[source] ?: "音乐服务器"
 }
+
+/** 自己加的音乐服务器的名字，最近一次从 NAS 读到的。 */
+@Volatile internal var tvLabels: Map<String, String> = emptyMap()
 
 @Composable
 private fun ResultArtwork(nas: NasConnection, track: NasTrack, modifier: Modifier) {
@@ -278,7 +359,7 @@ private fun ResultArtwork(nas: NasConnection, track: NasTrack, modifier: Modifie
         else -> null
     }
     if (provider != null) Image(painterResource(provider), null, modifier.clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-    else FerryCover(track.title, rememberArtwork(nas, track.cover), modifier, radius = 8)
+    else FerryCover(track.title, rememberSongArt(nas, track.cover, track.title, track.artist, track.album), modifier, radius = 8)
 }
 
 @Composable
@@ -297,5 +378,66 @@ private fun SearchHit(nas: NasConnection, track: NasTrack, modifier: Modifier, o
             }
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(1.dp).background(Color.White.copy(alpha = .08f)))
+    }
+}
+
+/** 在线搜到的歌手、专辑卡片：样子和曲库的歌手卡一样，下面写「歌手 N 首」或「专辑 歌手 N 首」。 */
+@Composable
+private fun OnlineGroupCard(nas: NasConnection, group: OnlineGroup, short: Boolean, open: () -> Unit) {
+    val bitmap = rememberArtwork(nas, group.cover)
+    var focused by remember { mutableStateOf(false) }
+    val side = if (short) 84.dp else 112.dp
+    Surface(onClick = open, modifier = Modifier.width(side + 12.dp).onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .08f)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f, pressedScale = .99f)) {
+        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val shape = if (group.artist) CircleShape else RoundedCornerShape(10.dp)
+            Box(Modifier.size(side).clip(shape).border(if (focused) 2.dp else 1.dp, if (focused) StageGlass else SolidColor(Color(0x22FFFFFF)), shape)) {
+                FerryCover(group.name, bitmap, Modifier.fillMaxSize(), radius = 0)
+            }
+            Text(group.name, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (group.artist) "歌手  ${group.free.size} 首" else listOf("专辑", group.lead, "${group.free.size} 首").filter { it.isNotBlank() }.joinToString("  "),
+                color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * 点开的一位歌手或一张专辑：能放的在前、要会员的在后。放哪首都从那首起按这里的顺序往下放，
+ * 不当随手点的一首去接随机。
+ */
+@Composable
+private fun OnlineGroupView(nas: NasConnection, group: OnlineGroup, short: Boolean, back: () -> Unit, play: (List<NasTrack>, Int) -> Unit) {
+    val free = group.free
+    val shown = remember(group) { free + group.songs.filter { it.restricted } }
+    val first = remember { FocusRequester() }
+    val bitmap = rememberArtwork(nas, group.cover)
+    LaunchedEffect(group) {
+        withFrameNanos {}
+        runCatching { first.requestFocus() }
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val shape = if (group.artist) CircleShape else RoundedCornerShape(10.dp)
+            Box(Modifier.size(if (short) 56.dp else 76.dp).clip(shape)) { FerryCover(group.name, bitmap, Modifier.fillMaxSize(), radius = 0) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(group.name, color = Ink, fontSize = if (short) 22.sp else 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val locked = group.songs.size - free.size
+                Text(listOf(if (group.artist) "歌手" else "专辑", group.lead, "能放 ${free.size} 首", if (locked > 0) "要会员 $locked 首" else "")
+                    .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TvButton("返回搜索", onClick = back)
+            TvButton("按顺序播放", primary = true) { play(free, 0) }
+        }
+        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().focusRestorer(),
+            contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            itemsIndexed(shown, key = { index, track -> "${track.online}/$index" }) { index, track ->
+                SearchHit(nas, track, if (index == 0) Modifier.focusRequester(first) else Modifier) {
+                    if (!track.restricted) play(free, free.indexOf(track).coerceAtLeast(0))
+                }
+            }
+        }
     }
 }

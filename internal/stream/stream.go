@@ -180,14 +180,15 @@ type Server struct {
 	base     string // public base URL the speakers can reach, e.g. http://10.0.0.2:18561
 	musicDir string
 	Log      *slog.Logger // optional: one line per speaker request (never the token)
-	// Remote opens songs that are not files: those whose name starts with RemotePrefix. It
-	// returns the URL extension (".flac") too; a nil Opener means it has no such song.
-	Remote       func(rel string) (Opener, string)
-	RemotePrefix string
+	// Remote opens songs that are not files: those whose name starts with one of RemotePrefixes
+	// (a music server's). It returns the URL extension (".flac") too; a nil Opener means it
+	// has no such song.
+	Remote         func(rel string) (Opener, string)
+	RemotePrefixes []string
 	// MP3 converts lossless songs for speakers that ask for it, and keeps what it converted.
-	// Without ffmpeg (MP3.FFmpeg ""), only 飞牛音乐's songs convert, by Transcode.
+	// Without ffmpeg (MP3.FFmpeg ""), only the music servers' songs convert, by Transcode.
 	MP3 *MP3
-	// Transcode has 飞牛音乐 convert one of its songs (a RemotePrefix name) to MP3 at kbps,
+	// Transcode has a music server convert one of its songs (a Remote name) to MP3 at kbps,
 	// written to w.
 	Transcode func(ctx context.Context, rel string, kbps int, w io.Writer) error
 
@@ -322,6 +323,19 @@ func proxied(open Opener, label string, d time.Duration) *item {
 	return &item{h: &Handle{Label: label, Duration: d}, open: open, ctype: "audio/mpeg"}
 }
 
+// remote reports whether a song is a music server's rather than a file.
+func (s *Server) remote(rel string) bool {
+	if s.Remote == nil {
+		return false
+	}
+	for _, p := range s.RemotePrefixes {
+		if p != "" && strings.HasPrefix(rel, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // Song registers a library file whose play length is known (0 = unknown).
 func (s *Server) Song(rel, label string, d time.Duration) (*Handle, error) {
 	it, ext, err := s.song(rel, label, d)
@@ -332,7 +346,7 @@ func (s *Server) Song(rel, label string, d time.Duration) (*Handle, error) {
 }
 
 func (s *Server) song(rel, label string, d time.Duration) (*item, string, error) {
-	if s.Remote != nil && strings.HasPrefix(rel, s.RemotePrefix) {
+	if s.remote(rel) {
 		open, ext := s.Remote(rel)
 		if open == nil {
 			return nil, "", errors.New("song is no longer in the library")
@@ -362,7 +376,7 @@ func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item) {
 
 // Openable reports whether a song can be opened right now.
 func (s *Server) Openable(rel string) bool {
-	if s.Remote != nil && strings.HasPrefix(rel, s.RemotePrefix) {
+	if s.remote(rel) {
 		open, _ := s.Remote(rel)
 		if open == nil {
 			return false

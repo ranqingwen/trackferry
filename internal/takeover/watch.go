@@ -83,6 +83,9 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		sought      bool // base is where the listener put it
 		rescued     bool // a stop early on, with nothing heard, was taken for Xiao AI cutting in
 		lastOK      = e.now()
+		lastPos     = int64(-1) // where the speaker said it was, last time
+		moved       bool        // its position was seen moving: it reports one worth believing
+		still       int         // readings in a row at the same position
 	)
 	pause := func(when time.Time) {
 		if !sounding {
@@ -418,6 +421,18 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		lost := track.Lost != nil && track.Lost()
 		// Xiao AI's voice can read as "playing" too; a speaker that hung up is not playing ours.
 		ours := p.Playing() && !r.foreign(p) && !(lost && (talking || !sounding))
+		// Paused with the speaker's own button, some speakers still say they play: a position
+		// that stood still twice in a row, where it moved before, is a pause.
+		if p.Position >= 0 && lastPos >= 0 && p.Position != lastPos {
+			moved, still = true, 0
+		} else if p.Position >= 0 && p.Position == lastPos {
+			still++
+		}
+		lastPos = p.Position
+		frozen := ours && moved && still >= 2
+		if frozen {
+			ours = false
+		}
 		if deaf {
 			ours = false
 			if !p.Playing() {
@@ -448,7 +463,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 				return
 			}
 		default:
-			if p.Playing() && (!deaf || r.foreign(p)) {
+			if p.Playing() && (!deaf && !frozen || r.foreign(p)) {
 				foreign++
 			} else {
 				foreign = 0

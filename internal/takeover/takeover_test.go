@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -39,6 +40,7 @@ type fakeSpeaker struct {
 	inOrder  bool // a status read asked for before a volume is answered first, as on the wire
 	playHook func()
 	volHook  func(v int) error // an answer that got lost: the volume is set all the same
+	pos      func() int64      // the position it reports; 1000 when nil
 }
 
 func newSpeaker() *fakeSpeaker {
@@ -60,6 +62,9 @@ func (f *fakeSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, er
 		return xiaomi.PlayStatus{}, errors.New("status unavailable")
 	}
 	p := xiaomi.PlayStatus{Volume: f.volume, AudioID: f.playing, Position: 1000}
+	if f.pos != nil {
+		p.Position = f.pos()
+	}
 	if f.playing != "" {
 		p.Status = xiaomi.PlayPlaying
 	}
@@ -410,7 +415,7 @@ func TestDispatcherOnlyActsOnEnabledTakeoverSpeakers(t *testing.T) {
 	fs := &fakeStarter{}
 	allowed := true
 	d := &Dispatcher{Engine: fs, Store: st, Log: e.log, Router: fd, Streams: streams, Allowed: func(string) bool { return allowed },
-		Open: func(*routing.Route) stream.Opener { return nil }}
+		Open: func(*routing.Route, online.Player) stream.Opener { return nil }}
 	routeOf := func(id int64) string {
 		cmds, _ := st.Commands(ctx, "", 0, 50)
 		for _, c := range cmds {
@@ -816,4 +821,50 @@ func TestHandoffStopsOnceWithoutMute(t *testing.T) {
 	if len(sp.volumes) != 0 {
 		t.Fatalf("a handoff touched the volume: %v", sp.volumes)
 	}
+}
+
+// Paused with the speaker's own button, it still says it plays, but its position stands still:
+// the song is paused (no clock running on to the next song), and goes on when it moves again.
+func TestButtonPauseTheSpeakerMisreports(t *testing.T) {
+	e, sp, st := setup(t)
+	e.timing.Look, e.timing.LookClose = 10*time.Millisecond, 10*time.Millisecond
+	var mu sync.Mutex
+	moving, at := true, int64(0)
+	sp.pos = func() int64 {
+		mu.Lock()
+		defer mu.Unlock()
+		if moving {
+			at += 10
+		}
+		return at
+	}
+	set := func(m bool) { mu.Lock(); moving = m; mu.Unlock() }
+	r := req(sp)
+	r.Track.Length = time.Hour
+	run, err := e.Start(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		e.CancelRun("d1", run.ID)
+		for x, _ := st.Run(context.Background(), run.ID); x.Outcome == store.OutcomeRunning; x, _ = st.Run(context.Background(), run.ID) {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	wait := func(step string) {
+		t.Helper()
+		for range 300 {
+			if x, _ := st.Run(context.Background(), run.ID); strings.HasSuffix(steps(x), step) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		x, _ := st.Run(context.Background(), run.ID)
+		t.Fatalf("no %s: %s", step, steps(x))
+	}
+	time.Sleep(700 * time.Millisecond) // past the guard
+	set(false)
+	wait(StepPaused)
+	set(true)
+	wait(StepContinued)
 }

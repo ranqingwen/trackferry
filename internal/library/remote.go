@@ -3,45 +3,143 @@ package library
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"trackferry/internal/feiniu"
 	"trackferry/internal/store"
 )
-
-// Remote is a library that lists its own songs (feiniu.Manager).
-type Remote interface {
-	Linked() bool
-	Songs(ctx context.Context, page, size int) ([]feiniu.Song, int, error)
-}
 
 // RemotePrefix marks the Path of a song that 飞牛音乐 holds.
 const RemotePrefix = "fn:"
 
 const pageSize = 200
 
-// sync mirrors 飞牛音乐's index. Nothing is removed unless every page was read.
-func (l *Library) sync(ctx context.Context, id int64, rep *Report, known map[string]store.TrackRow) error {
+// FeiniuAPI is what 飞牛音乐's account (feiniu.Manager) offers.
+type FeiniuAPI interface {
+	Linked() bool
+	Ready() bool
+	Songs(ctx context.Context, page, size int) ([]feiniu.Song, int, error)
+	Open(ctx context.Context, guid, rng string) (*http.Response, error)
+	MP3(ctx context.Context, guid string, kbps, rate int, w io.Writer) (time.Duration, error)
+	Cover(ctx context.Context, id, size string) (*http.Response, error)
+	Lyrics(ctx context.Context, guid string) (string, error)
+	Favorite(ctx context.Context, guid string, on bool) error
+	Favorites(ctx context.Context) ([]feiniu.Song, error)
+	Playlists(ctx context.Context) ([]feiniu.Playlist, error)
+	PlaylistSongs(ctx context.Context, guid string) ([]feiniu.Song, error)
+	PutInPlaylist(ctx context.Context, playlist, guid string, on bool) (bool, error)
+}
+
+// Feiniu is 飞牛音乐 as a library server.
+type Feiniu struct{ FeiniuAPI }
+
+func (Feiniu) Kind() string   { return KindFeiniu }
+func (Feiniu) Name() string   { return "飞牛音乐" }
+func (Feiniu) Prefix() string { return RemotePrefix }
+
+func (f Feiniu) Rows(ctx context.Context, page, size int) ([]Row, int, error) {
+	songs, total, err := f.Songs(ctx, page, size)
+	out := make([]Row, 0, len(songs))
+	for _, s := range songs {
+		t, why := remoteRow(s)
+		out = append(out, Row{Track: t, Skip: why, Name: skippedName(s)})
+	}
+	return out, total, err
+}
+
+func (f Feiniu) Favorites(ctx context.Context) ([]RemoteSong, error) {
+	songs, err := f.FeiniuAPI.Favorites(ctx)
+	return feiniuSongs(songs), err
+}
+
+func (f Feiniu) PlaylistSongs(ctx context.Context, id string) ([]RemoteSong, error) {
+	songs, err := f.FeiniuAPI.PlaylistSongs(ctx, id)
+	return feiniuSongs(songs), err
+}
+
+func (f Feiniu) Playlists(ctx context.Context) ([]RemoteList, error) {
+	all, err := f.FeiniuAPI.Playlists(ctx)
+	out := make([]RemoteList, 0, len(all))
+	for _, p := range all {
+		out = append(out, RemoteList{GUID: p.GUID, Name: p.Name, Cover: p.Cover, Tracks: p.Tracks})
+	}
+	return out, err
+}
+
+func feiniuSongs(songs []feiniu.Song) []RemoteSong {
+	out := make([]RemoteSong, 0, len(songs))
+	for _, f := range songs {
+		var as []string
+		for _, a := range f.Artists {
+			if a.Name != "" {
+				as = append(as, a.Name)
+			}
+		}
+		s := RemoteSong{GUID: f.GUID, Title: f.Title, Artist: strings.Join(as, "/"), DurationMS: int64(f.Duration)}
+		if f.Album != nil {
+			s.Album = f.Album.Name
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// sync mirrors a server's index. Nothing is removed unless every page was read. Songs of the
+// other servers stay in the database, hidden, so switching back needs no full read.
+func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server) error {
 	l.mu.Lock()
-	rep.Source = "feiniu"
+	rep.Source = srv.Kind()
 	l.mu.Unlock()
+	rows, err := l.st.Tracks(ctx)
+	if err != nil {
+		return err
+	}
+	known := map[string]store.TrackRow{}
+	for _, t := range rows {
+		if t.GUID != "" && strings.HasPrefix(t.Path, srv.Prefix()) {
+			known[t.Path] = t
+		}
+	}
 	roots := map[string]int{}
-	got, total := 0, 0
+	got, total, unknown := 0, 0, false
 	seen := make(map[string]bool, len(known))
+	prev := ""
 	for page := 1; ; page++ {
-		songs, n, err := l.Remote.Songs(ctx, page, pageSize)
+		songs, n, err := srv.Rows(ctx, page, pageSize)
 		if err != nil {
 			return err
 		}
+		if n < 0 && len(songs) > 0 {
+			// Paged to the end only when a server says nothing of its size: one that ignores the
+			// offset gives the same page again, and then nothing may be taken for gone.
+			first, last := songs[0], songs[len(songs)-1]
+			sig := first.Track.Path + "\x00" + first.Name + "\x00" + last.Track.Path + "\x00" + last.Name
+			if sig == prev {
+				return fmt.Errorf("%s翻页时给的总是同一页，这次没有删任何歌", srv.Name())
+			}
+			prev = sig
+		}
 		var changed []store.TrackRow
 		l.mu.Lock()
+		if n < 0 {
+			unknown = true
+		}
+		if unknown { // the server does not say: as many as read so far, and a page more while pages are full
+			n = got + len(songs)
+			if len(songs) >= pageSize {
+				n++
+			}
+		}
 		total, rep.Total = n, n
 		for _, s := range songs {
 			got++
 			l.seen++
-			t, why := remoteRow(s)
+			t, why := s.Track, s.Skip
 			if why != "" {
 				rep.Skipped++
 				if rep.SkippedBy == nil {
@@ -49,7 +147,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, known map[str
 				}
 				rep.SkippedBy[why]++
 				if len(rep.SkippedSome[why]) < 3 {
-					rep.SkippedSome[why] = append(rep.SkippedSome[why], skippedName(s))
+					rep.SkippedSome[why] = append(rep.SkippedSome[why], s.Name)
 				}
 				continue
 			}
@@ -63,7 +161,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, known map[str
 			old := known[t.Path]
 			t.ID = old.ID
 			if t.Cover == "" && strings.HasPrefix(old.Cover, NetCover) {
-				t.Cover = old.Cover // found online; 飞牛 has none
+				t.Cover = old.Cover // found online; the server has none
 			}
 			seen[t.Path] = true
 			if old.ID == 0 || old != t {
@@ -77,16 +175,26 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, known map[str
 				return err
 			}
 		}
-		if len(songs) < pageSize || got >= total {
+		// A server that says nothing of its size may give fewer than asked on any page (some
+		// bound a page below pageSize): only an empty page is its end.
+		if len(songs) == 0 || !unknown && (len(songs) < pageSize || got >= total) {
 			break
 		}
 	}
-	if got < total {
-		return fmt.Errorf("飞牛音乐说有 %d 首，只读到 %d 首", total, got)
+	if unknown && got == 0 && len(known) > 0 {
+		return fmt.Errorf("%s这次一首歌都没给，曲库里原有的 %d 首先不删", srv.Name(), len(known))
+	}
+	if got < total && !unknown {
+		return fmt.Errorf("%s说有 %d 首，只读到 %d 首", srv.Name(), total, got)
+	}
+	if unknown {
+		l.mu.Lock()
+		rep.Total = got
+		l.mu.Unlock()
 	}
 	l.mu.Lock()
 	for why, n := range rep.SkippedBy {
-		l.log.Info("曲库　飞牛里这些歌没收进来", "原因", skipReasons[why], "首数", n, "例如", strings.Join(rep.SkippedSome[why], "；"))
+		l.log.Info("曲库　"+srv.Name()+"里这些歌没收进来", "原因", skipReasons[why], "首数", n, "例如", strings.Join(rep.SkippedSome[why], "；"))
 	}
 	l.mu.Unlock()
 	var n int64
@@ -112,8 +220,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, known map[str
 	return l.Load(ctx)
 }
 
-// skipReasons says why a song of 飞牛音乐 was left out, for the log; the page has its own words.
-var skipReasons = map[string]string{"cue": "CUE 分轨", "format": "格式不支持", "dts": "DTS 编码", "broken": "飞牛没给出歌的信息"}
+// skipReasons says why a song of a server was left out, for the log; the page has its own words.
+var skipReasons = map[string]string{"cue": "CUE 分轨", "format": "格式不支持", "dts": "DTS 编码", "broken": "服务器没给出歌的信息"}
 
 // skippedName is how a left-out song is shown: its file, else its title, with what 飞牛 says it is.
 func skippedName(s feiniu.Song) string {

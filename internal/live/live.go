@@ -81,6 +81,9 @@ type Hub struct {
 	pulses map[string]Pulse
 	subs   map[chan []byte]struct{}
 	wakes  map[chan struct{}]struct{}
+
+	// OnDone hears of every flow that ends, on its own goroutine; set it before use.
+	OnDone func(Flow)
 }
 
 // New returns an empty Hub.
@@ -269,12 +272,17 @@ func (t *Trace) Player(p Player) {
 
 // Done ends the flow.
 func (t *Trace) Done(note string) {
+	var ended Flow
 	t.edit(func(f *Flow) {
 		f.Done = true
 		if note != "" {
 			f.Note = note
 		}
+		ended = *f
 	})
+	if t != nil && t.h.OnDone != nil {
+		go t.h.OnDone(ended)
+	}
 }
 
 // Watching reports whether anyone is looking.

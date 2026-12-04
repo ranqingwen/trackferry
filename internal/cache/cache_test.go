@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"trackferry/internal/online"
+	"trackferry/internal/space"
 )
 
 func song(id string) *online.Found {
@@ -31,7 +32,7 @@ func dead(context.Context, string) (*http.Response, error) { return nil, errors.
 
 func TestKeepServeAndEvict(t *testing.T) {
 	ctx, dir, log := context.Background(), t.TempDir(), slog.New(slog.DiscardHandler)
-	c, err := Open(dir, "", 1, log)
+	c, err := Open(dir, "", true, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,15 +49,27 @@ func TestKeepServeAndEvict(t *testing.T) {
 	if f := c.Find("ask1"); f == nil || f.Candidate.ID != "1" || c.Find("ask") != nil {
 		t.Fatal(f)
 	}
-	c.songs[keyOf(online.Save(song("1")))].UsedMS = 2 // 2 is the one not used for longest
+	// No limit of its own: the shared one drops what it reports, the one not heard for longest first.
+	c.songs[keyOf(online.Save(song("1")))].UsedMS = 2
 	c.songs[keyOf(online.Save(song("2")))].UsedMS = 1
 	put("3")
+	b2 := space.New(space.MinMB, c)
+	if kept := b2.Trim(); kept != int64(3*len(b)) || c.Status().Songs != 3 {
+		t.Fatal("dropped under the limit", kept)
+	}
+	its := c.Items()
+	oldest := its[0]
+	for _, it := range its {
+		if it.Used.Before(oldest.Used) {
+			oldest = it
+		}
+	}
+	oldest.Drop()
 	if c.Find("ask2") != nil || c.Find("ask1") == nil || c.Find("ask3") == nil {
 		t.Fatal("the wrong song went")
 	}
 	// Only complete audio is kept.
 	if c.Keep(ctx, song("4"), "x", from(b[:len(b)-1], int64(len(b)))) == nil ||
-		c.Keep(ctx, song("4"), "x", from(b, -1)) == nil ||
 		c.Keep(ctx, song("4"), "x", from(bytes.Repeat([]byte("<"), 400<<10), 400<<10)) == nil {
 		t.Fatal("kept something broken")
 	}
@@ -83,7 +96,7 @@ func TestKeepServeAndEvict(t *testing.T) {
 	}
 	// It is all there after a restart, and leftovers are not.
 	os.WriteFile(dir+"/x.part", b, 0o600)
-	if c, err = Open(dir, "", 1, log); err != nil || c.Find("ask1") == nil || c.Status().Songs != 2 {
+	if c, err = Open(dir, "", true, log); err != nil || c.Find("ask1") == nil || c.Status().Songs != 2 {
 		t.Fatal(err, c.Status())
 	}
 	if _, err := os.Stat(dir + "/x.part"); err == nil {
@@ -95,22 +108,21 @@ func TestKeepServeAndEvict(t *testing.T) {
 	if _, err := open(ctx, ""); err == nil || err.Error() != "remote" || c.Find("ask1") != nil {
 		t.Fatal(err)
 	}
-	c.SetLimit(NoLimit) // keeps everything, as long as the disk has room
-	had := c.Status().Songs
+	had := c.Status().Songs // it keeps everything, as long as the disk has room
 	for i := range 5 {
 		put("more" + string(rune('a'+i)))
 	}
-	if s := c.Status(); s.Songs != had+5 || s.LimitMB != NoLimit {
+	if s := c.Status(); s.Songs != had+5 || !s.On {
 		t.Fatal(s)
 	}
 	c.free = func(string) (int64, error) { return keepFree, nil }
 	if c.Keep(ctx, song("full"), "x", from(b, int64(len(b)))) == nil {
 		t.Fatal("kept a song on a full disk")
 	}
-	if again, err := Open(dir, "", NoLimit, log); err != nil || again.Status().Songs != had+5 {
+	if again, err := Open(dir, "", true, log); err != nil || again.Status().Songs != had+5 {
 		t.Fatal(err)
 	}
-	c.SetLimit(0)
+	c.SetOn(false)
 	if c.Status().Songs != 0 || c.Keep(ctx, song("1"), "", dead) != nil {
 		t.Fatal(c.Status())
 	}
@@ -145,7 +157,7 @@ func TestFilesAreNamedAfterTheSong(t *testing.T) {
 	os.WriteFile(dir+"/晴天-周杰伦.mp3", []byte("mine"), 0o600)
 	open := func() *Cache {
 		t.Helper()
-		c, err := Open(dir, "", 10, log)
+		c, err := Open(dir, "", true, log)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +201,7 @@ func TestFilesAreNamedAfterTheSong(t *testing.T) {
 }
 
 func TestClearStopsWhatIsDownloading(t *testing.T) {
-	c, err := Open(t.TempDir(), "", 10, slog.New(slog.DiscardHandler))
+	c, err := Open(t.TempDir(), "", true, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +222,7 @@ func TestMountKeepsItsIndexApart(t *testing.T) {
 	b := audio(200 << 10)
 	keep := func(m, id string) *Cache {
 		t.Helper()
-		c, err := Open(dir, m, 10, log)
+		c, err := Open(dir, m, true, log)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +274,7 @@ func TestUnusableMount(t *testing.T) {
 	os.WriteFile(f, nil, 0o600)
 	dir := t.TempDir()
 	os.WriteFile(dir+"/index.json", []byte("{}"), 0o600)
-	if _, err := Open(dir, f, 1, slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := Open(dir, f, true, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("opened")
 	}
 	if _, err := os.Stat(dir + "/index.json"); err != nil {
@@ -271,7 +283,7 @@ func TestUnusableMount(t *testing.T) {
 }
 
 func TestMemberSongsAreKeptLikeAnyOther(t *testing.T) {
-	c, err := Open(t.TempDir(), "", 10, slog.New(slog.DiscardHandler))
+	c, err := Open(t.TempDir(), "", true, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,5 +292,24 @@ func TestMemberSongsAreKeptLikeAnyOther(t *testing.T) {
 	b := audio(200 << 10)
 	if err := c.Keep(context.Background(), f, "ask", from(b, int64(len(b)))); err != nil || c.Find("ask") == nil {
 		t.Fatal(err, "not kept")
+	}
+}
+
+// A platform that streams without saying the length is kept once the body ends cleanly.
+func TestKeepUnsaidLength(t *testing.T) {
+	ctx, log := context.Background(), slog.New(slog.DiscardHandler)
+	c, err := Open(t.TempDir(), "", true, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.free = func(string) (int64, error) { return 1 << 40, nil }
+	if err := c.Keep(ctx, song("1"), "a", from(audio(400<<10), -1)); err != nil || c.Find("a") == nil {
+		t.Fatal("not kept:", err)
+	}
+	if err := c.Keep(ctx, song("2"), "b", from(audio(50<<10), -1)); !errors.Is(err, ErrTooSmall) {
+		t.Fatal("kept a scrap:", err)
+	}
+	if err := c.Keep(ctx, song("3"), "c", from(bytes.Repeat([]byte("<"), 400<<10), -1)); !errors.Is(err, ErrNotMP3) {
+		t.Fatal("kept a page:", err)
 	}
 }

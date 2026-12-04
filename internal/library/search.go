@@ -19,10 +19,11 @@ type index struct {
 	byArtist map[string][]int
 	byPath   map[string]int
 	byID     map[int64]int
-	hay      []string        // normalised title, artist and album, for Find
-	albums   []Album         // newest first
-	artists  []Artist        // most songs first
-	covers   map[string]bool // local cover IDs some song uses
+	hay      []string                   // normalised title, artist and album, for Find
+	albums   []Album                    // newest first
+	artists  []Artist                   // most songs first
+	covers   map[string]bool            // local cover IDs some song uses
+	twins    map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
 }
 
 func newIndex(rows []store.TrackRow) *index {

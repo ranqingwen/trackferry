@@ -97,7 +97,7 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 				return nil, "", err
 			}
 			rt := routing.FromOnline(f)
-			return s.Dispatcher.Open(rt), rt.Label(), nil
+			return s.Dispatcher.Open(rt, online.Player{Browser: true}), rt.Label(), nil
 		})
 		switch {
 		case errors.Is(x.err, online.ErrGone):

@@ -189,11 +189,12 @@ func (l *Library) Shelf() Shelf {
 	return s
 }
 
-// ErrNotRemote is a song 飞牛音乐 does not hold.
-var ErrNotRemote = errors.New("这首歌不在飞牛音乐里")
+// ErrNotRemote is a song no music server holds.
+var ErrNotRemote = errors.New("这首歌不在音乐服务器里")
 
-// SetFavorite adds a song to the favourites, or takes it out: in 飞牛音乐 for its songs, here
-// for the music folder's (a rescan keeps them).
+// SetFavorite adds a song to the favourites, or takes it out: in its server for a server's songs, here
+// for the music folder's (a rescan keeps them). A song several servers hold is marked on each
+// of them; one that cannot be reached does not stop the others.
 func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.TrackRow, error) {
 	t, ok := l.Track(id)
 	if !ok {
@@ -202,16 +203,28 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 	if t.Favorite == on {
 		return t, nil
 	}
-	if t.GUID != "" {
-		f, can := l.Remote.(interface {
-			Favorite(ctx context.Context, guid string, on bool) error
-		})
-		if !can {
-			return t, ErrNotRemote
+	var written []int64
+	var failed error
+	for _, c := range l.Copies(t.ID) {
+		if c.GUID != "" {
+			f := l.ServerOf(c.Path)
+			if f == nil {
+				f = l.ServerKind(KindFeiniu) // songs kept before paths carried their server
+			}
+			if f == nil {
+				failed = ErrNotRemote
+				continue
+			}
+			if err := f.Favorite(ctx, c.GUID, on); err != nil {
+				l.log.Warn("曲库　收藏没写到"+f.Name(), "歌", c.Title, "原因", err)
+				failed = err
+				continue
+			}
 		}
-		if err := f.Favorite(ctx, t.GUID, on); err != nil {
-			return t, err
-		}
+		written = append(written, c.ID)
+	}
+	if len(written) == 0 {
+		return t, failed
 	}
 	t.Favorite = on
 	l.mu.Lock()
@@ -224,10 +237,25 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 			o.Favorite = on
 			x.stored[i] = o
 		}
+		if ts := x.twins[x.rows[i].ID]; len(ts) > 0 {
+			x.twins = maps.Clone(x.twins)
+			ts = slices.Clone(ts)
+			for k := range ts {
+				if slices.Contains(written, ts[k].ID) {
+					ts[k].Favorite = on
+				}
+			}
+			x.twins[x.rows[i].ID] = ts
+		}
 		l.idx = &x
 	}
 	l.mu.Unlock()
-	return t, l.st.SetFavorite(context.WithoutCancel(ctx), id, on)
+	for _, w := range written {
+		if err := l.st.SetFavorite(context.WithoutCancel(ctx), w, on); err != nil {
+			return t, err
+		}
+	}
+	return t, nil
 }
 
 // TVBrowse samples the catalog. The same day and batch reproduce the same shelf.
@@ -448,9 +476,9 @@ func (l *Library) Coverless() [][]store.TrackRow {
 }
 
 // trackKey orders an album: by file name, which usually starts with the track's number; a
-// song of 飞牛音乐 has none, so by its title (#43).
+// song of a music server has none, so by its title (#43).
 func trackKey(t store.TrackRow) string {
-	if t.GUID != "" || strings.HasPrefix(t.Path, "fn:") {
+	if t.GUID != "" || strings.HasPrefix(t.Path, RemotePrefix) {
 		return t.Title
 	}
 	return path.Base(t.Path)

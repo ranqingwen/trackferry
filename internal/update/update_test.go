@@ -54,3 +54,13 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+func TestNotesLeaveTheDownloadGuideOut(t *testing.T) {
+	body := "<p align=\"center\"><img src=\"x\"></p>\n<table><tr><td>Docker</td></tr></table>\n\n---\n\n## 这一版改了什么\n\n### 修复\n- 一条\n"
+	if got := changes(body); got != "### 修复\n- 一条" {
+		t.Fatalf("%q", got)
+	}
+	if got := changes("### 新增\n- 旧版说明\n"); got != "### 新增\n- 旧版说明" {
+		t.Fatalf("%q", got)
+	}
+}

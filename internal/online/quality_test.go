@@ -49,3 +49,20 @@ func TestHighQualityFallsBackToStandard(t *testing.T) {
 		t.Fatalf("standard asks once: %v %v", err, src.asked)
 	}
 }
+
+type ownServer struct{ qualitySource }
+
+func (o *ownServer) Name() string  { return "subsonic-" + o.Label() }
+func (o *ownServer) Label() string { return "mine" }
+func (o *ownServer) Kind() string  { return "subsonic" }
+func (o *ownServer) Brand() string { return "navidrome" }
+
+// A server people added is asked right after the library, before the built-in platforms.
+func TestOwnServersComeFirst(t *testing.T) {
+	s := New(slog.New(slog.DiscardHandler), http.DefaultClient, &qualitySource{})
+	s.Put(&ownServer{})
+	hs := s.Health()
+	if len(hs) != 2 || hs[0].Source != "subsonic-mine" || hs[0].Brand != "navidrome" || hs[1].Source != "q" {
+		t.Fatalf("order = %+v", hs)
+	}
+}

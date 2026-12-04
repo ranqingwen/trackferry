@@ -55,7 +55,8 @@ func FindFFmpeg(configured string) string {
 type MP3 struct {
 	FFmpeg string // path of the ffmpeg binary
 	Dir    string
-	Cap    int64         // bytes the directory may hold; the least recently used go first
+	Cap    int64         // bytes the directory may hold when no Grew is set; the least recently used go first
+	Grew   func()        // set: the shared limit of every cache holds the directory, not Cap
 	Limit  time.Duration // longest a conversion may take
 
 	mu      sync.Mutex
@@ -203,7 +204,11 @@ func (m *MP3) make(key string, fill func(ctx context.Context, tmp string) error)
 		os.Remove(tmp)
 		return "", err
 	}
-	m.trim(out)
+	if m.Grew != nil {
+		m.Grew()
+	} else {
+		m.trim(out)
+	}
 	return out, nil
 }
 
@@ -334,7 +339,7 @@ func (s *Server) HasAt(rel string, kbps int) bool {
 	if s.MP3 == nil || !Rate(kbps) {
 		return false
 	}
-	if s.Remote != nil && strings.HasPrefix(rel, s.RemotePrefix) {
+	if s.remote(rel) {
 		_, ok := s.MP3.Cached(variant(rel, kbps))
 		return ok
 	}
@@ -365,7 +370,7 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any bool) (str
 	if s.MP3 == nil {
 		return "", errors.New("没有 ffmpeg")
 	}
-	if s.Remote != nil && strings.HasPrefix(rel, s.RemotePrefix) {
+	if s.remote(rel) {
 		open, ext := s.Remote(rel)
 		if open == nil {
 			return "", errors.New("song is no longer in the library")

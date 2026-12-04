@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	_ "image/gif" // decoders for covers
 	_ "image/png"
@@ -23,7 +24,7 @@ import (
 // made small once, kept on disk, and at most two are decoded at a time so a large library
 // cannot tie up the NAS.
 const (
-	thumbKeep = 512 << 20 // bytes of small covers kept
+	ThumbKeep = 512 << 20 // bytes of small covers kept
 	thumbTrim = 384 << 20 // what a trim leaves
 )
 
@@ -32,8 +33,9 @@ var (
 	thumbMu  sync.Mutex // one trim at a time
 )
 
-// SetThumbs sets where small covers are kept; empty keeps none.
-func (l *Library) SetThumbs(dir string) { l.thumbs = dir }
+// SetThumbs sets where small covers are kept; empty keeps none. grew, when set, hears of every
+// one kept: the shared limit of every cache holds the folder instead of ThumbKeep.
+func (l *Library) SetThumbs(dir string, grew func()) { l.thumbs, l.thumbsGrew = dir, grew }
 
 // CoverTag names a cover's current contents, for the browser's If-None-Match.
 func (l *Library) CoverTag(id string, size int) (string, error) {
@@ -59,6 +61,10 @@ func (l *Library) SizedCover(id string, size int) (mime string, data []byte, err
 	if l.thumbs != "" && size > 0 {
 		keep = filepath.Join(l.thumbs, tag[:2], tag+".jpg")
 		if b, err := os.ReadFile(keep); err == nil {
+			if l.thumbsGrew != nil { // the shared limit drops the ones used longest ago
+				now := time.Now()
+				os.Chtimes(keep, now, now)
+			}
 			return "image/jpeg", b, nil
 		}
 	}
@@ -76,7 +82,9 @@ func (l *Library) SizedCover(id string, size int) (mime string, data []byte, err
 		if os.MkdirAll(filepath.Dir(keep), 0o755) == nil {
 			tmp := keep + ".part"
 			if os.WriteFile(tmp, small, 0o644) == nil && os.Rename(tmp, keep) == nil {
-				if l.thumbWrites.Add(1)%200 == 0 {
+				if l.thumbsGrew != nil {
+					l.thumbsGrew()
+				} else if l.thumbWrites.Add(1)%200 == 0 {
 					go trimThumbs(l.thumbs)
 				}
 			} else {
@@ -144,7 +152,7 @@ func shrink(b []byte, size int) ([]byte, bool) {
 	return out.Bytes(), true
 }
 
-// trimThumbs drops the oldest small covers once they take more than thumbKeep.
+// trimThumbs drops the oldest small covers once they take more than ThumbKeep.
 func trimThumbs(dir string) {
 	if !thumbMu.TryLock() {
 		return
@@ -167,7 +175,7 @@ func trimThumbs(dir string) {
 		}
 		return nil
 	})
-	if total <= thumbKeep {
+	if total <= ThumbKeep {
 		return
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].at < all[j].at })

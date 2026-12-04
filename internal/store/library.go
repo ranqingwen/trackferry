@@ -22,7 +22,7 @@ type TrackRow struct {
 	SampleRate int    `json:"sample_rate"`
 	Bits       int    `json:"bits"`
 	Tagged     bool   `json:"tagged"`
-	// Set for tracks of 飞牛音乐, whose Path is "fn:" + GUID.
+	// Set for tracks of a music server, whose Path is its prefix ("fn:", "nd:"…) + GUID.
 	GUID     string `json:"guid,omitempty"`
 	Cover    string `json:"cover,omitempty"`
 	AlbumID  string `json:"album_id,omitempty"`
@@ -158,9 +158,12 @@ func (s *Store) DropTracks(ctx context.Context, ids []int64) error {
 	return tx.Commit()
 }
 
-// DropRemote removes the tracks of 飞牛音乐.
-func (s *Store) DropRemote(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM tracks WHERE guid <> ''`)
+// DropServer removes the tracks of a music server: those whose path starts with its prefix.
+func (s *Store) DropServer(ctx context.Context, prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM tracks WHERE guid <> '' AND substr(path, 1, length(?)) = ?`, prefix, prefix)
 	return err
 }
 

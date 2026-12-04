@@ -180,6 +180,7 @@ func (c *Checker) latest(ctx context.Context) (*release, error) {
 	if _, ok := parse(r.Tag); !ok || !strings.HasPrefix(r.URL, "https://github.com/") {
 		return nil, errors.New("GitHub 的回答看不懂")
 	}
+	r.Body = changes(r.Body)
 	if n := []rune(r.Body); len(n) > 4000 {
 		r.Body = string(n[:4000])
 	}
@@ -215,4 +216,17 @@ func parse(s string) (v [3]int, ok bool) {
 		v[i] = n
 	}
 	return v, true
+}
+
+// changesHeading starts what changed in a release's text (scripts/release-body.sh); above it
+// is a download guide in HTML, which is no news to whoever updates.
+const changesHeading = "## 这一版改了什么"
+
+// changes is the part of a release's text that says what changed: all of it when there is no
+// guide above, as in older releases.
+func changes(body string) string {
+	if _, after, ok := strings.Cut(body, changesHeading); ok {
+		return strings.TrimSpace(after)
+	}
+	return strings.TrimSpace(body)
 }

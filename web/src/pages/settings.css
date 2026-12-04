@@ -150,3 +150,28 @@
   .st-aside { padding: 0 18px 18px; }
   .st-actions-row .btn { flex: 1 1 0; }
 }
+
+/* 缓存与空间 */
+.store-where dd { display: grid; justify-items: end; gap: 2px; } .store-where code { font-size: 13px; overflow-wrap: anywhere; } .store-where small { color: var(--ink3); font-size: 13px; } .store-where .bad { color: var(--bad, #e5675a); }
+.store-part { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.store-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .store-head b { font-weight: 450; } .store-head span { color: var(--ink2); font-size: 14px; }
+.store-what { margin: 0; color: var(--ink3); font-size: 13px; line-height: 1.6; } .store-what code { font-size: 12px; overflow-wrap: anywhere; }
+.store-last { margin: 0; font-size: 13px; color: var(--ink2); } .store-last.warn { color: var(--warn, #d99a3a); }
+.store-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.store-meter { display: flex; align-items: center; gap: 10px; } .store-meter > span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; } .store-meter i { display: block; height: 100%; background: var(--ink2); }
+.store-meter small { color: var(--ink3); font-size: 12px; }
+
+/* 事件推送 */
+.hook { display: grid; gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); } .hook:first-child { border-top: 0; padding-top: 0; } .hook.is-off .hook-url, .hook.is-off .hook-events { opacity: .55; }
+.hook-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .hook-url { min-width: 0; overflow-wrap: anywhere; font-size: 14px; color: var(--ink); }
+.hook-events { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; } .hook-events legend { padding: 0; margin-bottom: 8px; color: var(--ink3); font-size: 14px; }
+.hook-events label { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--well); cursor: pointer; } .hook-events label:has(input:checked) { box-shadow: inset 0 0 0 1px var(--stone); } .hook-events input { accent-color: var(--stone); margin: 0; } .hook-events small { margin-left: 6px; color: var(--ink3); font-size: 12px; font-family: ui-monospace, monospace; }
+.hook-secret { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .hook-secret > span { color: var(--ink3); font-size: 14px; } .hook-secret code { min-width: 0; padding: 6px 10px; border-radius: 6px; background: var(--well); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.hook-sig { color: var(--ink3); font-size: 13px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.hook-form { padding-top: 6px; }
+.hook-log > summary, .hook-help > summary { cursor: pointer; color: var(--ink2); padding: 6px 0; }
+.hook-log ol { display: grid; margin-top: 8px; } .hook-log li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .hook-log li > span:first-child { color: var(--ink3); } .hook-log li.ok > span:last-child { color: var(--ok); } .hook-log li.bad > span:last-child { color: var(--bad); overflow-wrap: anywhere; }
+.hook-help p { margin-top: 8px; color: var(--ink2); font-size: 14px; } .hook-help code { padding: 1px 6px; border-radius: 4px; background: var(--well); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .hook-log li { grid-template-columns: 1fr; } }
+/* 卡片里的下拉开着时：不裁、压在后面的卡片上面（手机上卡片本来 overflow: clip）。 */
+.settings .st.picking { position: relative; z-index: 6; overflow: visible; }

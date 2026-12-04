@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"trackferry/internal/online"
+	"trackferry/internal/subsonic"
 
 	"trackferry/internal/feiniu"
 	"trackferry/internal/library"
@@ -92,7 +93,7 @@ func (s *Server) feiniuLogin(w http.ResponseWriter, r *http.Request) {
 	s.fnLimiter.Reset(key)
 	s.Log.Info("飞牛音乐　已连接")
 	// 连上就由飞牛音乐提供曲库，音乐文件夹让位（开关记在库里，刷新、重启都不丢）。
-	if err := s.Library.Linked(r.Context()); err != nil {
+	if err := s.Library.Linked(r.Context(), library.KindFeiniu); err != nil {
 		s.Log.Warn("曲库　来源开关没有存上", "原因", err)
 		s.Library.Restart()
 	}
@@ -121,15 +122,18 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		s.netCover(w, r, id)
 		return
 	}
-	if s.Feiniu == nil {
-		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
-		return
-	}
 	size := r.URL.Query().Get("size")
 	if size != "160" && size != "600" && size != "1024" {
 		size = "600"
 	}
-	resp, err := s.Feiniu.Cover(r.Context(), r.PathValue("id"), size)
+	var resp *http.Response
+	var err error
+	if id := r.PathValue("id"); strings.HasPrefix(id, subsonic.CoverPrefix) && s.Subsonic != nil {
+		px, _ := strconv.Atoi(size)
+		resp, err = s.Subsonic.Cover(r.Context(), id, px)
+	} else {
+		resp, err = s.Library.ServerCover(r.Context(), id, size)
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
 		return
@@ -222,8 +226,8 @@ func (s *Server) lyrics(w http.ResponseWriter, r *http.Request, includeTrack boo
 }
 
 func (s *Server) trackLyrics(ctx context.Context, t store.TrackRow) (string, error) {
-	if t.GUID != "" && s.Feiniu != nil {
-		return s.Feiniu.Lyrics(ctx, t.GUID)
+	if text, ok, err := s.Library.RemoteLyrics(ctx, t); ok {
+		return text, err
 	}
 	return s.Library.Lyrics(t.Path)
 }

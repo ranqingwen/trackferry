@@ -1,5 +1,6 @@
 // Thin client for the TrackFerry management API. Every mutating request carries the
 // CSRF header the server requires for cookie sessions.
+import { learnSources } from './route';
 
 export interface UpdateStatus { enabled: boolean; current: string; latest?: string; newer: boolean; url?: string; notes?: string; published?: string; checked_ms?: number; error?: string;
   proxy?: string; installable?: boolean; packaged?: boolean; image?: string; failed?: string; install?: { phase: 'download' | 'check' | 'restart'; done?: number; total?: number; error?: string } }
@@ -29,15 +30,32 @@ export interface SongComment { id: number; user: string; text: string; likes: nu
 /** A page of a song's comments; matched is empty when the song was not found. */
 export interface CommentsPage { on: boolean; matched?: 'id' | 'original' | 'cover'; by?: string; song?: string; total: number; items: SongComment[]; more: boolean; next?: number }
 export interface CommentsPrefs { on: boolean; covers: boolean }
-export interface OnlineSong { key: string; source: 'kuwo' | 'kugou' | 'migu' | 'netease'; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string }
+/** A music server people added, as one of the online platforms. */
+export type ServerSource = `subsonic-${string}`;
+export type OnlineSource = 'kuwo' | 'kugou' | 'migu' | 'netease' | ServerSource;
+
+export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string }
 /** Covers found online for the library: how far it is. */
 export interface FillStatus { on: boolean; running: boolean; left: number; asked: number; found: number; last_ms?: number; missing: number }
 export interface OnlineOutcome { source: string; state: string; detail?: string }
-export interface Playlist { guid: string; name: string }
+export interface Playlist { guid: string; name: string; /** 开着不止一个服务器时，歌单在哪一个上。 */ from?: string }
+/** 网易云的歌单同步过来的（mirror）和榜单（chart）只能看。 */
+export interface ListInfo extends Playlist { coverId?: string; trackCount: number; local?: boolean; kind?: 'mirror' | 'chart'; read_only?: boolean; source?: string; liked?: boolean; synced_ms?: number; sync_error?: string; library?: number }
+export type EntryState = 'library' | 'online' | 'missing';
+export interface ListEntry { ref: string; title: string; artist: string; album?: string; duration_ms?: number; state: EntryState; track?: Track; cover?: string; key?: string; source?: string; by_name?: boolean }
+export interface ListSummary { total: number; library: number; online: number; missing: number; by_name: number }
+export interface ChartView extends ListInfo { key: string; title: string; summary: ListSummary; error?: string }
+export interface ChartPlatform { key: string; name: string; charts: { platform: string; key: string; title: string }[]; plays: boolean }
+export interface NeteaseMineList { id: string; name: string; cover?: string; count: number; liked?: boolean; owner?: string; mine?: boolean; followed?: string }
+export type HookEvent = 'song.played' | 'song.missing' | 'command' | 'list.synced';
+export interface Hook { id: string; url: string; secret: string; events: HookEvent[]; on: boolean }
+export interface HookResult { at_ms: number; hook: string; url: string; event: string; ok: boolean; status?: number; error?: string; tries: number }
 /** What can be sent to a speaker to play. */
 export type Collection = { source: 'favorites' } | { source: 'playlist' | 'album'; id: string } | { source: 'artist'; name: string };
 export type Single = { source: 'track'; track_id: number } | { source: 'online'; id: string; title?: string; artist?: string };
-export type Sendable = ((Collection | { source: 'picks'; track_ids: number[] }) & { track_id?: number }) | Single;
+/** Online songs in the order shown, played from one of them: what a search typed as an artist or an album found. */
+export type SongList = { source: 'songs'; list: string; songs: { key: string; title: string; artist: string }[]; start: number };
+export type Sendable = ((Collection | { source: 'picks'; track_ids: number[] }) & { track_id?: number }) | Single | SongList;
 export type Press = 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'mode' | 'volume' | 'wake' | 'seek';
 export type PlayMode = 'loop' | 'shuffle' | 'one';
 export interface Controls { state: 'playing' | 'paused' | 'idle'; volume: number | null; mode: PlayMode | ''; queue: { list: string; at: number; total: number; next: string[]; by?: string } | null }
@@ -154,7 +172,7 @@ export interface Command {
 /** Online audio: about 128 kbps, or 320 kbps where the platform has it. */
 export type Quality = 'standard' | 'high';
 
-export type LayerName = 'library' | 'kuwo' | 'kugou' | 'migu' | 'netease' | 'xiaomi';
+export type LayerName = 'library' | 'kuwo' | 'kugou' | 'migu' | 'netease' | 'xiaomi' | ServerSource;
 export type LayerState = 'hit' | 'miss' | 'ambiguous' | 'restricted' | 'error' | 'timeout' | 'disabled' | 'open' | 'skipped' | 'asking';
 
 export interface Candidate {
@@ -185,7 +203,7 @@ export interface Route {
   preview: boolean;
   decision: 'local' | 'online' | 'native';
   reason?: string;
-  source?: 'library' | 'kuwo' | 'kugou' | 'migu' | 'netease';
+  source?: 'library' | OnlineSource;
   title?: string;
   artist?: string;
   path?: string;
@@ -243,7 +261,20 @@ export interface Feiniu {
   error?: string;
 }
 /** 曲库的两个来源各自的开关，存在服务器上。 */
-export interface LibrarySources { feiniu: boolean; folder: boolean; linked: boolean; folder_allowed: boolean; folder_why?: 'packaged' | 'not_docker' | 'missing' }
+export interface LibrarySources {
+  /** 开着的服务器里排在最前的那个（飞牛音乐、Navidrome、Jellyfin、Emby 之一），没有就是空。 */
+  server?: LibraryKind;
+  /** 开着的来源，排在前面的优先：同一首歌几处都有时显示、先放它的那份。'files' 是音乐文件夹。 */
+  order: (LibraryKind | 'files')[];
+  servers: { kind: LibraryKind; name: string; linked: boolean; on: boolean }[];
+  feiniu: boolean; folder: boolean; linked: boolean; folder_allowed: boolean; folder_why?: 'packaged' | 'not_docker' | 'missing';
+}
+export type LibraryKind = 'feiniu' | 'navidrome' | 'jellyfin' | 'emby';
+/** 除飞牛音乐外能当曲库的服务器。 */
+export type MediaKind = Exclude<LibraryKind, 'feiniu'>;
+export interface MediaView { kind: MediaKind; name: string; linked: boolean; ready: boolean; url?: string; user?: string; key?: boolean; server_name?: string; server_version?: string; linked_ms?: number; error?: string }
+export type MediaStep = 'address' | 'connect' | 'signin' | 'library';
+export interface MediaReport { ok: boolean; steps: { name: MediaStep; ok: boolean; detail?: string; ms: number }[]; error?: string; server?: MediaView }
 export interface FeiniuInfo { feiniu: Feiniu; suggested: string; use?: LibrarySources }
 export interface PublicURL { url: string; ok: boolean; from: '' | 'page' | 'config'; config: string }
 export interface PublicURLCheck { url: string; ok: boolean; why?: 'unreachable' | 'other' | 'status'; status?: number; detail?: string; ms: number }
@@ -264,13 +295,26 @@ export interface ScanReport {
   error?: string;
   added: number;
   removed: number;
-  source?: 'feiniu' | 'files';
+  /** many：开着不止一个来源，各服务器的报告在 parts 里，文件夹的在 roots 里。 */
+  source?: LibraryKind | 'files' | 'off' | 'many';
   total?: number;
   skipped?: number;
   skipped_by?: Record<string, number>;
   skipped_some?: Record<string, string[]>;
   roots: RootReport[];
+  parts?: ScanReport[];
 }
+
+/** 一次同步里某个来源自己的那份报告；没读它就是 null。 */
+export function reportOf(r: ScanReport | null | undefined, source: LibraryKind | 'files'): ScanReport | null {
+  if (!r) return null;
+  if (r.source === source) return r;
+  if (source === 'files') return r.source === 'many' ? { ...r, parts: undefined, total: undefined, skipped: undefined, skipped_by: undefined, skipped_some: undefined } : null;
+  return r.parts?.find((p) => p.source === source) ?? null;
+}
+
+/** 一份报告读进曲库的歌数（合并重复之前）。 */
+export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).reduce((a, x) => a + x.tracks, 0);
 
 /** The mounted music folder, checked at most once a minute. */
 export interface MusicFolder {
@@ -297,14 +341,32 @@ export interface LibraryStatus {
 }
 
 /** A song played from a platform. */
-export interface Missing { title: string; artist: string; plays: number; last_ms: number; owned: boolean }
-export interface CacheStatus { mounted: boolean; limit_mb: number; bytes: number; songs: number }
+export interface Missing { title: string; artist: string; plays: number; last_ms: number; owned: boolean; /** 在哪些网易云歌单里。 */ lists?: string[] }
+export interface CacheStatus {
+  mounted: boolean; fallback?: string; folder: string; index: string;
+  on: boolean; bytes: number; songs: number; free_bytes?: number; disk_bytes?: number;
+  last?: { at_ms: number; ok: boolean; title: string; reason?: string };
+}
+export type SpaceKind = 'mp3' | 'covers' | 'thumbs' | 'db';
+export interface StorageStatus {
+  data: { dir: string; free_bytes?: number; disk_bytes?: number };
+  songs: CacheStatus | null;
+  parts: { kind: SpaceKind; path: string; bytes: number; files: number; clearable: boolean }[];
+  /** One for every cache, songs included; -1: none. */
+  limit_mb: number;
+  used_bytes: number;
+}
 
 export interface NeteaseAccount { linked: boolean; name?: string; vip: boolean; linked_ms?: number; expired: boolean }
 export interface NeteaseQR { state: 'waiting' | 'scanned' | 'expired' | 'done'; account: NeteaseAccount }
 
 export interface SourceHealth {
-  source: 'kuwo' | 'kugou' | 'migu' | 'netease';
+  source: OnlineSource;
+  /** What people named it: a music server they added. */
+  label?: string;
+  kind?: 'subsonic';
+  /** The software of a music server: navidrome, gonic… */
+  brand?: string;
   enabled: boolean;
   ok: number;
   failed: number;
@@ -381,6 +443,35 @@ export interface Session {
   build: { version: string; commit: string };
 }
 
+/** A music server as the settings page sees it: never its password. */
+export interface MusicServer {
+  id: string;
+  source: ServerSource;
+  name: string;
+  url: string;
+  user: string;
+  type?: string;
+  server_version?: string;
+  added_ms: number;
+  /** 服务器不收令牌，只能把密码本身存下来。 */
+  password?: boolean;
+  /** 听过的歌像平台的歌一样存到本机。 */
+  keep: boolean;
+  health: SourceHealth;
+}
+export interface ServerDraft { name: string; url: string; user: string; password: string }
+export type ServerStep = 'address' | 'connect' | 'signin' | 'library' | 'search';
+export interface ServerReport {
+  ok: boolean;
+  base?: string;
+  name?: string;
+  info?: { type?: string; server_version?: string; api: string; open_subsonic: boolean; songs?: number; scanning?: boolean; token: boolean };
+  steps: { name: ServerStep; ok: boolean; detail?: string; ms: number }[];
+  samples: { title: string; artist: string; album?: string; note?: string }[];
+  error?: string;
+}
+export interface MusicServers { servers: MusicServer[]; max: number }
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -426,6 +517,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? `请求失败（HTTP ${res.status}）`, data?.detail);
   }
+  if (Array.isArray(data?.sources)) learnSources(data.sources);
+  if (Array.isArray(data?.servers)) learnSources(data.servers.map((x: { source?: string; name?: string; type?: string }) => ({ source: x.source ?? '', label: x.name, brand: x.type })));
   return data as T;
 }
 
@@ -482,6 +575,12 @@ export const api = {
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
   library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),
+  setLibraryOrder: (order: (LibraryKind | 'files')[]) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { order }),
+  setLibraryServer: (kind: LibraryKind, on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { server: { kind, on } }),
+  libraryServers: () => request<{ libraries: MediaView[]; sources: LibrarySources }>('GET', '/api/library/servers'),
+  /** 用户名加密码登录；Jellyfin、Emby 也可以给 key（控制台里建的 API 密钥），不给密码。 */
+  linkLibraryServer: (kind: MediaKind, d: { url: string; user: string; password?: string; key?: string }) => request<{ report: MediaReport; libraries?: MediaView[]; sources?: LibrarySources }>('POST', `/api/library/servers/${kind}`, d),
+  unlinkLibraryServer: (kind: MediaKind) => request<{ libraries: MediaView[]; sources: LibrarySources }>('DELETE', `/api/library/servers/${kind}`),
   shelf: () => request<Shelf>('GET', '/api/library/shelf'),
   album: (id: string) => request<{ album: Album; tracks: Track[] }>('GET', `/api/library/albums/${encodeURIComponent(id)}`),
   artist: (name: string) => request<{ artist?: Artist; tracks: Track[] | null }>('GET', `/api/library/artist?name=${encodeURIComponent(name)}`),
@@ -507,14 +606,22 @@ export const api = {
   dismissMissing: (title: string, artist: string, back = false) => request<{ songs: Missing[] }>('POST', '/api/library/missing/dismiss', { title, artist, back }),
   addToPlaylist: (guid: string, track_id: number) => request<{ changed: boolean }>('POST', `/api/library/playlists/${encodeURIComponent(guid)}/tracks`, { track_id }),
   cache: () => request<CacheStatus>('GET', '/api/cache'),
-  setCache: (limit_mb: number) => request<CacheStatus>('PUT', '/api/cache', { limit_mb }),
+  setCacheLimit: (limit_mb: number) => request<CacheStatus>('PUT', '/api/cache', { limit_mb }),
+  setCacheSongs: (on: boolean) => request<CacheStatus>('PUT', '/api/cache', { on }),
   clearCache: () => request<CacheStatus>('DELETE', '/api/cache'),
+  storage: () => request<StorageStatus>('GET', '/api/storage'),
+  clearStorage: (kind: SpaceKind | 'songs') => request<StorageStatus>('DELETE', `/api/storage/${kind}`),
   setEvery: (minutes: number) => request<unknown>('PUT', '/api/library/every', { minutes }),
   scanLibrary: () => request<{ started: boolean }>('POST', '/api/library/scan'),
   forgetEmpty: () => request<{ started: boolean }>('POST', '/api/library/forget-empty'),
   guide: () => request<Guide>('GET', '/api/intent'),
   explain: (text: string) => request<Reading>('POST', '/api/intent', { text }),
   tryRoute: (text: string) => request<{ intent: Intent; route: Route }>('POST', '/api/route/try', { text }),
+  servers: () => request<MusicServers>('GET', '/api/sources/subsonic'),
+  tryServer: (d: ServerDraft, id?: string, signal?: AbortSignal) => request<ServerReport>('POST', '/api/sources/subsonic/try', { ...d, id: id || undefined }, signal),
+  saveServer: (d: ServerDraft, id?: string) => request<MusicServers & { server: MusicServer; report: ServerReport }>(id ? 'PUT' : 'POST', id ? `/api/sources/subsonic/${encodeURIComponent(id)}` : '/api/sources/subsonic', d),
+  keepServer: (id: string, keep: boolean) => request<MusicServers>('PUT', `/api/sources/subsonic/${encodeURIComponent(id)}/keep`, { keep }),
+  deleteServer: (id: string) => request<MusicServers>('DELETE', `/api/sources/subsonic/${encodeURIComponent(id)}`),
   netease: () => request<NeteaseAccount>('GET', '/api/sources/netease/account'),
   neteaseLogout: () => request<NeteaseAccount>('DELETE', '/api/sources/netease/account'),
   neteaseSignIn: (cookie: string) => request<NeteaseAccount>('POST', '/api/sources/netease/account', { cookie }),
@@ -548,6 +655,21 @@ export const api = {
   favorites: (from = 0) => request<{ tracks: Track[] | null; total: number }>('GET', `/api/library/favorites?from=${from}`),
   playlists: () => request<{ playlists: Playlist[]; linked?: boolean }>('GET', '/api/library/playlists'),
   playlist: (guid: string) => request<{ name: string; tracks: Track[]; total: number }>('GET', `/api/library/playlists/${encodeURIComponent(guid)}`),
+  listDetail: (id: string) => request<{ list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary }>('GET', `/api/lists/${encodeURIComponent(id)}`),
+  deleteList: (id: string) => request<void>('DELETE', `/api/lists/${encodeURIComponent(id)}`),
+  importList: (name: string, items: { title: string; artist: string }[]) => request<{ list: ListInfo; added: number; cut: number; summary: ListSummary }>('POST', '/api/lists/import', { name, items }),
+  neteaseLists: () => request<{ lists: ListInfo[]; linked: boolean }>('GET', '/api/lists/netease'),
+  neteaseMine: () => request<{ lists: NeteaseMineList[] }>('GET', '/api/lists/netease/mine'),
+  neteaseFollow: (what: { link: string } | { liked: true }) => request<ListInfo>('POST', '/api/lists/netease', what),
+  listSync: (id: string) => request<ListInfo>('POST', `/api/lists/${encodeURIComponent(id)}/sync`),
+  charts: () => request<{ platforms: ChartPlatform[] }>('GET', '/api/charts'),
+  chartsOf: (platform: string) => request<{ charts: ChartView[] }>('GET', `/api/charts/${encodeURIComponent(platform)}`),
+  chartSave: (platform: string, key: string, name = '') => request<{ list: ListInfo; added: number }>('POST', `/api/charts/${encodeURIComponent(platform)}/${encodeURIComponent(key)}/save`, { name }),
+  hooks: () => request<{ hooks: Hook[]; events: HookEvent[]; results: HookResult[]; header: string }>('GET', '/api/hooks'),
+  saveHook: (h: Omit<Hook, 'id' | 'secret'>, id?: string) => request<Hook>(id ? 'PUT' : 'POST', id ? `/api/hooks/${encodeURIComponent(id)}` : '/api/hooks', h),
+  deleteHook: (id: string) => request<void>('DELETE', `/api/hooks/${encodeURIComponent(id)}`),
+  hookSecret: (id: string) => request<Hook>('POST', `/api/hooks/${encodeURIComponent(id)}/secret`),
+  tryHook: (id: string) => request<HookResult>('POST', `/api/hooks/${encodeURIComponent(id)}/try`),
   searchOnline: (q: string, page = 1) => request<{ songs: OnlineSong[]; sources: OnlineOutcome[]; page?: number; more?: boolean }>('GET', `/api/library/online?q=${encodeURIComponent(q)}&page=${page}`),
   setMode: (id: string, mode: Mode) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mode }),
 };

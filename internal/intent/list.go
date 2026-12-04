@@ -10,12 +10,21 @@ const (
 	ListFavorites = "favorites"
 	ListPlaylist  = "playlist" // Title is its name; "" when none was said
 	ListAlbum     = "album"    // Title is its name, Artist whose; no Title: the one the song is from
+	// A chart: Title is its name ("热歌榜"), Artist the platform (netease | kuwo | kugou | qq; ""
+	// when none was said). ListChartMine plays only the songs of it the library has.
+	ListChart     = "chart"
+	ListChartMine = "chart_mine"
+	// A 网易云 playlist copied here: Title is its name. ListNeteaseLiked: 我喜欢的音乐.
+	ListNetease      = "netease"
+	ListNeteaseLiked = "netease_liked"
 )
 
 // What a favourite request means, in Control, when it is about a playlist: Title names it.
 const (
 	ListAdd    = "list_add"
 	ListRemove = "list_remove"
+	ListNew    = "list_new"     // make an empty playlist
+	ListNewAdd = "list_new_add" // make one and put the song on in it
 )
 
 // Verbs that only make a request of a list: "听我的收藏" is one, "听海" is not.
@@ -33,7 +42,45 @@ var (
 	albumRe     = regexp.MustCompile(`^(?:一下)?(?:整张|一张|整个|全部)?(.+?)(?:的)?(?:这张|那张|整张|这个)?专辑` + listSongs + `$`)
 	albumsRe    = regexp.MustCompile(`^(?:一下)?(?:(.+?)的)?(?:这张|那张|整张)?专辑(?:名字叫|名叫|名为|叫做|叫|里的|里)?(.+)$`)
 	afterRe     = regexp.MustCompile(listOwner + `歌单(?:名字叫|名叫|名为|叫做|叫)?(.+)$`)
+
+	platformWord = `(网易云音乐|网易云|网易|酷我音乐|酷我|酷狗音乐|酷狗|QQ音乐|qq音乐|QQ|qq|扣扣音乐|扣扣)`
+	chartRe      = regexp.MustCompile(`^(?:一下)?` + platformWord + `?(?:上|里)?的?(热歌|新歌|飙升|原创|畅销|TOP500|top500|TOP五百|top五百|网络红歌|网络热歌|红歌|流行指数|流行|巅峰)?榜(?:单)?(?:里面|里|中|上)?的?(我有的|我曲库有的|我曲库里有的|曲库里?有的|我的曲库里?有的)?(?:所有|全部)?(?:歌曲|歌|音乐)?$`)
+	neteaseOwn   = `^(?:一下)?(?:我的?)?(?:网易云音乐|网易云|网易)(?:上|里面|里)?的?(?:我的?)?`
+	likedRe      = regexp.MustCompile(neteaseOwn + `(?:(?:我)?喜欢的?(?:音乐|歌曲|歌)|红心(?:歌曲|歌)?)$`)
+	neteaseRe    = regexp.MustCompile(neteaseOwn + `(?:名字叫|名叫|名为|叫做|叫)?(.*?)(?:的|这个|那个)?歌单` + listSongs + `$`)
 )
+
+// platforms are what people call the chart platforms.
+var platforms = map[string]string{"网易云音乐": "netease", "网易云": "netease", "网易": "netease", "酷我音乐": "kuwo", "酷我": "kuwo",
+	"酷狗音乐": "kugou", "酷狗": "kugou", "QQ音乐": "qq", "qq音乐": "qq", "QQ": "qq", "qq": "qq", "扣扣音乐": "qq", "扣扣": "qq"}
+
+// chart recognises "热歌榜", "酷狗飙升榜", "QQ新歌榜", "热歌榜里我有的", and 网易云 playlists:
+// "网易云的跑步歌单", "我网易云喜欢的歌".
+func chart(body string) (Intent, bool) {
+	tight := strings.ReplaceAll(body, " ", "")
+	for _, t := range []string{"TOP500", "top500", "TOP五百", "top五百"} {
+		if i := strings.Index(tight, t); i >= 0 && !strings.HasPrefix(tight[i+len(t):], "榜") {
+			tight = tight[:i+len(t)] + "榜" + tight[i+len(t):] // "酷狗TOP500" is a chart without saying 榜
+		}
+	}
+	if m := chartRe.FindStringSubmatch(tight); m != nil && (m[2] != "" || m[3] != "" || m[1] != "") {
+		in := Intent{Kind: KindList, Control: ListChart, Title: m[2] + "榜", Artist: platforms[m[1]]}
+		if m[2] == "" || m[2] == "巅峰" {
+			in.Title = "热歌榜" // "榜单里我有的", "酷狗榜": the chart everyone has
+		}
+		if m[3] != "" {
+			in.Control = ListChartMine
+		}
+		return in, true
+	}
+	if likedRe.MatchString(tight) {
+		return Intent{Kind: KindList, Control: ListNeteaseLiked}, true
+	}
+	if m := neteaseRe.FindStringSubmatch(tight); m != nil {
+		return Intent{Kind: KindList, Control: ListNetease, Title: m[1]}, true
+	}
+	return Intent{}, false
+}
 
 // list recognises "播放我的收藏", "播放测试歌单", "随机播放歌单测试".
 func list(q string) (Intent, bool) {
@@ -53,6 +100,9 @@ func list(q string) (Intent, bool) {
 		body = strings.TrimPrefix(body, p)
 	}
 	tight := strings.ReplaceAll(body, " ", "")
+	if in, ok := chart(body); ok {
+		return in, true
+	}
 	if favoritesRe.MatchString(tight) {
 		return Intent{Kind: KindList, Control: ListFavorites}, true
 	}
@@ -113,8 +163,36 @@ var (
 	outOfRe    = regexp.MustCompile(`^` + theSong + `?(?:移出|移除出)(.*?)歌单$`)
 )
 
+var (
+	newVerb  = `(?:新建|创建|新增|建立|建(?:一个|一张|个))`
+	newRe    = regexp.MustCompile(`^` + newVerb + `(?:一个|一张|个)?(?:新的?)?(?:歌单(?:叫做|叫|名叫|名为)?(.+?)|(?:叫做|叫|名叫|名为)(.+?)的?歌单|(.+?)歌单)$`)
+	newAddRe = regexp.MustCompile(`^(.+?)[，,、。 ]*(?:然后|再)?(?:把|将)?` + theSong + `?(?:加进去|加进来|放进去|放进来|加到里面|放到里面|加入进去|加上)$`)
+)
+
+// create recognises "新建歌单跑步" and "新建歌单跑步，把这首加进去". Nothing else makes one.
+func create(q string) (Intent, bool) {
+	in := Intent{Kind: KindFavorite, Control: ListNew}
+	if m := newAddRe.FindStringSubmatch(q); m != nil {
+		q, in.Control, in.Follow = m[1], ListNewAdd, true
+	}
+	m := newRe.FindStringSubmatch(strings.TrimRight(q, "，,、。 "))
+	if m == nil {
+		return Intent{}, false
+	}
+	name := strings.TrimSpace(m[1] + m[2] + m[3])
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "“"), "”")
+	if name == "" || name == "的" {
+		return Intent{}, false
+	}
+	in.Title = name
+	return in, true
+}
+
 // put recognises "把这首歌加入测试歌单" and its opposite. q is as favorite trims it.
 func put(q string) (Intent, bool) {
+	if in, ok := create(q); ok {
+		return in, true
+	}
 	for i, re := range []*regexp.Regexp{addRe, addAfterRe, addHereRe, outRe, outOfRe} {
 		m := re.FindStringSubmatch(q)
 		if m == nil {

@@ -1,6 +1,9 @@
 package online
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Saved is a found song in a form that can be stored.
 type Saved struct {
@@ -16,6 +19,7 @@ type Saved struct {
 	Album      string `json:"album,omitempty"`
 	Cover      string `json:"cover,omitempty"`
 	Lyric      string `json:"lyric,omitempty"`
+	Format     string `json:"format,omitempty"`
 }
 
 // Save returns what identifies f. Its address is left out: addresses expire.
@@ -23,13 +27,13 @@ func Save(f *Found) Saved {
 	c := f.Candidate
 	return Saved{Source: c.Source, ID: c.ID, Ref: c.ref, Title: c.Title, Artist: c.Artist,
 		DurationMS: f.Stream.Duration.Milliseconds(), ListedMS: c.Duration.Milliseconds(), Kbps: f.Stream.Kbps, SampleRate: f.Stream.SampleRate,
-		Album: c.Album, Cover: c.Cover, Lyric: c.lyric}
+		Album: c.Album, Cover: c.Cover, Lyric: c.lyric, Format: c.Format}
 }
 
 // Found is the saved song; its Opener asks the platform for an address first.
 func (s Saved) Found() *Found {
 	return &Found{Candidate: Candidate{Source: s.Source, ID: s.ID, ref: s.Ref, Title: s.Title, Artist: s.Artist,
-		Duration: time.Duration(s.ListedMS) * time.Millisecond, DurationMS: s.ListedMS, Album: s.Album, Cover: s.Cover, lyric: s.Lyric},
+		Duration: time.Duration(s.ListedMS) * time.Millisecond, DurationMS: s.ListedMS, Album: s.Album, Cover: s.Cover, Format: s.Format, lyric: s.Lyric},
 		Stream: Stream{Duration: time.Duration(s.DurationMS) * time.Millisecond, Type: "audio/mpeg", Kbps: s.Kbps, SampleRate: s.SampleRate}}
 }
 
@@ -43,4 +47,35 @@ func (s *Service) Enabled(name string) bool {
 		}
 	}
 	return false
+}
+
+// Order names the platforms switched on, in the order songs are looked for.
+func (s *Service) Order() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, e := range s.srcs {
+		if e.enabled {
+			out = append(out, e.src.Name())
+		}
+	}
+	return out
+}
+
+// namePrefix marks a key that names a song by its title and artist, not by a platform's ID: a
+// song of a chart or a playlist whose own platform cannot play it. It is looked for when its
+// turn comes, the way a song asked for aloud is.
+const namePrefix = "name:"
+
+// NameKey is the key of a song to be looked for by name.
+func NameKey(title, artist string) string { return namePrefix + title + "\t" + artist }
+
+// ByName reports a key made by NameKey, and what it names.
+func ByName(key string) (title, artist string, ok bool) {
+	rest, ok := strings.CutPrefix(key, namePrefix)
+	if !ok {
+		return "", "", false
+	}
+	title, artist, _ = strings.Cut(rest, "\t")
+	return title, artist, title != ""
 }

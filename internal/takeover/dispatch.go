@@ -5,13 +5,16 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
+	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -48,17 +51,24 @@ type Dispatcher struct {
 	Store   *store.Store
 	Router  Decider
 	Streams Streams
-	// Favorite adds a song of the library to the favourites, or takes it out; optional.
-	Favorite func(ctx context.Context, track int64, on bool) error
+	// Favorite adds a song to the favourites, or takes it out; changed is false when it was
+	// that way already. Optional.
+	Favorite func(ctx context.Context, s lists.Song, on bool) (changed bool, err error)
 	// Next is the route of a later song of a list; optional.
 	Next func(track int64, list string) (*routing.Route, bool)
-	// Put adds a song of the library to a playlist, or takes it out; optional.
-	Put  func(ctx context.Context, track int64, name string, on bool) (list string, changed bool, err error)
-	Open func(*routing.Route) stream.Opener // online audio
+	// Put adds a song to a playlist named aloud, or takes it out; optional.
+	Put func(ctx context.Context, s lists.Song, name string, on bool) (list string, changed bool, err error)
+	// Create makes an empty playlist and gives its own name; optional.
+	Create func(ctx context.Context, name string) (string, error)
+	Open   func(*routing.Route, online.Player) stream.Opener // online audio, in a form the player takes
 	// Online gets an online song ready by its key; optional.
 	Online func(ctx context.Context, key string) (*routing.Route, error)
+	// Started hears of every song that starts on a speaker, with the list it plays from; optional.
+	Started func(deviceID string, rt *routing.Route, list string)
 	// Keep stores an online song that is being heard; optional.
-	Keep    func(*routing.Route)
+	Keep func(*routing.Route)
+	// Skipped hears why a song that was sent was not kept; optional.
+	Skipped func(rt *routing.Route, why string)
 	Allowed func(deviceID string) bool // the speaker is released for takeover
 	Log     *slog.Logger
 	Live    *live.Hub // optional
@@ -72,8 +82,9 @@ type Dispatcher struct {
 	last map[string]lastSong
 
 	queues     map[string]*queue
-	wished     int64    // names wishes
-	startLocks sync.Map // device ID to mutex, for starting or advancing manual playback
+	sent       map[string]*stream.Handle // the song each speaker was given last, for keep
+	wished     int64                     // names wishes
+	startLocks sync.Map                  // device ID to mutex, for starting or advancing manual playback
 
 	// Random draws songs of the library to go on with; optional.
 	Random func(n int) []int64
@@ -81,15 +92,17 @@ type Dispatcher struct {
 
 type lastSong struct {
 	routing.Previous
-	track int64 // in the library; 0 = not there
+	track int64  // in the library; 0 = not there
+	key   string // an online song; "" = not one
 	at    time.Time
 }
 
 // How long "another version" still points at a song.
 const followFor = 15 * time.Minute
 
-// Remember notes the song a speaker was asked for.
-func (d *Dispatcher) Remember(dev, title, artist string, track int64) {
+// Remember notes the song a speaker was asked for: of the library (track), online (key), or
+// neither.
+func (d *Dispatcher) Remember(dev, title, artist string, track int64, key string) {
 	if title == "" {
 		return
 	}
@@ -105,7 +118,7 @@ func (d *Dispatcher) Remember(dev, title, artist string, track int64) {
 	if artist != "" {
 		p.Tried = append(slices.Clone(p.Tried), artist)
 	}
-	d.last[dev] = lastSong{p, track, time.Now()}
+	d.last[dev] = lastSong{p, track, key, time.Now()}
 }
 
 func (d *Dispatcher) previous(dev string) (routing.Previous, bool) {
@@ -122,6 +135,12 @@ func (d *Dispatcher) Forget(dev string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.last, dev)
+	delete(d.sent, dev) // what it was given is not what it plays: nothing to keep
+}
+
+// song is what a speaker's last song is to the lists.
+func (l lastSong) song() lists.Song {
+	return lists.Song{Track: l.track, Key: l.key, Title: l.Title, Artist: l.Artist}
 }
 
 // favorite does what was said about the song on the speaker, and says how it went.
@@ -134,31 +153,59 @@ func (d *Dispatcher) favorite(ctx context.Context, dev string, on bool) (string,
 	switch {
 	case !ok:
 		return "不知道说的是哪首歌", "没听出是哪首歌，没有收藏"
-	case l.track == 0:
-		return name + "不在曲库里，收藏不了", l.Title + "不在曲库里，没法收藏"
+	case l.track == 0 && l.key == "":
+		return name + "不是我们放的歌，收藏不了", l.Title + "不是我们放的，没法收藏"
 	case d.Favorite == nil:
-		return "没有连接飞牛音乐", "还没连接飞牛音乐，没法收藏"
+		return "收藏用不了", "现在没法收藏"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := d.Favorite(ctx, l.track, on); err != nil {
+	changed, err := d.Favorite(ctx, l.song(), on)
+	switch {
+	case errors.Is(err, lists.ErrOnline) || errors.Is(err, lists.ErrNotLinked):
+		return name + "：" + err.Error(), err.Error()
+	case err != nil:
 		d.Log.Warn("收藏　没有成功", "原因", err)
 		if on {
 			return name + "没能收藏：" + err.Error(), l.Title + "收藏失败了"
 		}
 		return name + "没能移出收藏：" + err.Error(), l.Title + "取消收藏失败了"
+	case on && changed:
+		return name + "已收藏", "已收藏" + l.Title
+	case on:
+		return name + "已经在收藏里了", "已经在收藏里了"
+	case changed:
+		return name + "已取消收藏", "已取消收藏" + l.Title
 	}
-	if on {
-		return name + "已加入飞牛音乐的收藏", "已收藏" + l.Title
+	return name + "本来就不在收藏里", "本来就不在收藏里"
+}
+
+// create makes a playlist as said, and puts the song on in it when asked to.
+func (d *Dispatcher) create(ctx context.Context, dev, name string, add bool) (string, string) {
+	if d.Create == nil {
+		return "歌单用不了", "现在没法建歌单"
 	}
-	return name + "已移出飞牛音乐的收藏", "已取消收藏" + l.Title
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	list, err := d.Create(ctx, name)
+	if err != nil {
+		return "没能新建歌单“" + name + "”：" + err.Error(), sayable(err)
+	}
+	if !add {
+		return "已新建歌单“" + list + "”", "已新建" + list + "歌单"
+	}
+	why, said := d.put(ctx, dev, list, true)
+	if strings.HasPrefix(said, "已加入") {
+		return "已新建歌单“" + list + "”，" + why, "已新建" + list + "歌单，并把这首加进去了"
+	}
+	return "已新建歌单“" + list + "”，" + why, "已新建" + list + "歌单，" + said
 }
 
 func (d *Dispatcher) inLibrary(dev string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	l, ok := d.last[dev]
-	return ok && l.track != 0
+	return ok && (l.track != 0 || l.key != "")
 }
 
 // Follows reports that a speaker was asked for a song recently.
@@ -233,8 +280,10 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 			}
 		}
 	case rt.Found() != nil:
-		if h, err = d.Streams.Proxy(d.Open(rt), rt.Label(), length); err == nil && d.Keep != nil {
-			go d.keep(h, rt)
+		// A speaker takes lossless files as they are unless it is to get them as MP3, as with the library's.
+		p := online.Player{Lossless: d.MP3 == nil || !d.MP3(dev)}
+		if h, err = d.Streams.Proxy(d.Open(rt, p), rt.Label(), length); err == nil && d.Keep != nil {
+			defer func() { go d.keep(dev, h, rt) }() // after it is noted as sent, below
 		}
 	default:
 		return Track{}, false, nil
@@ -242,6 +291,12 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 	if err != nil {
 		return Track{}, false, err
 	}
+	d.mu.Lock()
+	if d.sent == nil {
+		d.sent = map[string]*stream.Handle{}
+	}
+	d.sent[dev] = h
+	d.mu.Unlock()
 	Follow(h, tr)
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
@@ -280,16 +335,31 @@ var (
 	keepAfter = 20 * time.Second
 )
 
-// keep stores an online song once the speaker has been at it for a while.
-func (d *Dispatcher) keep(h *stream.Handle, rt *routing.Route) {
+// keep stores an online song once the speaker has been at it for a while: it fetched it, and
+// no other online song was sent to it within keepAfter. Whether the speaker still holds a
+// connection says nothing: many read a song in ranges, idle in between.
+func (d *Dispatcher) keep(dev string, h *stream.Handle, rt *routing.Route) {
 	select {
 	case <-h.Fetched():
 	case <-time.After(keepFetch):
+		d.notKept(rt, "音箱一分钟都没来取这首")
 		return
 	}
 	time.Sleep(keepAfter)
-	if !h.Lost() { // hung up early: not this song after all
-		d.Keep(rt)
+	d.mu.Lock()
+	still := d.sent[dev] == h
+	d.mu.Unlock()
+	if !still {
+		d.notKept(rt, "没放满 20 秒就换了歌")
+		return
+	}
+	d.Keep(rt)
+}
+
+func (d *Dispatcher) notKept(rt *routing.Route, why string) {
+	d.Log.Info("缓存　不存："+why, "音频", rt.Label())
+	if d.Skipped != nil {
+		d.Skipped(rt, why)
 	}
 }
 
@@ -319,6 +389,7 @@ func (d *Dispatcher) Halt(dev string) {
 	d.Drop(dev)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	delete(d.sent, dev) // stopped before keepAfter: not heard enough to keep
 	if g := d.gens[dev]; g != nil {
 		g.n++
 		if g.cancel != nil {
@@ -375,6 +446,8 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 				switch in.Control {
 				case intent.ListAdd, intent.ListRemove:
 					rt.Reason, said = d.put(bg, c.DeviceID, in.Title, in.Control == intent.ListAdd)
+				case intent.ListNew, intent.ListNewAdd:
+					rt.Reason, said = d.create(bg, c.DeviceID, in.Title, in.Control == intent.ListNewAdd)
 				default:
 					rt.Reason, said = d.favorite(bg, c.DeviceID, in.Control == "add")
 				}
@@ -421,7 +494,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			rt.Because("听成", "%s", routing.Heard(c.Query, in))
 			rt.Because("选它", "%s", skipped(q))
 			rt.Because("出声", "%s", act())
-			d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID)
+			d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 			d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
 			tr.Route(*rt)
 			req.Ended = d.turn(q)
@@ -439,6 +512,11 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		if in.Control == "next" || in.Control == "previous" {
 			d.Forget(c.DeviceID)
 			d.Drop(c.DeviceID)
+		}
+		if in.Control == "stop" {
+			d.mu.Lock()
+			delete(d.sent, c.DeviceID)
+			d.mu.Unlock()
 		}
 		if take {
 			d.Engine.Release(c.DeviceID)
@@ -481,9 +559,9 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		return
 	}
 	if rt.Decision != routing.Native {
-		d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID)
+		d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 	} else if in.Kind == intent.KindSong {
-		d.Remember(c.DeviceID, in.Title, in.Artist, 0)
+		d.Remember(c.DeviceID, in.Title, in.Artist, 0, "")
 	} else if in.Kind == intent.KindArtist || in.Kind == intent.KindRandom {
 		d.Forget(c.DeviceID)
 	}
@@ -533,6 +611,12 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	req := Request{DeviceID: c.DeviceID, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, Trace: tr, Answer: utf8.RuneCountInString(c.Answer)}
 	if ids := rt.Queue(); len(ids) > 0 && d.Next != nil {
 		q := &queue{dev: c.DeviceID, hardware: hardware, list: rt.List, ids: ids, order: rt.Order()}
+		for id, o := range rt.Outside() {
+			if q.outside == nil {
+				q.outside = map[int64]Item{}
+			}
+			q.outside[id] = Item{Online: o.Key, Title: o.Title, Artist: o.Artist}
+		}
 		if at := slices.Index(q.order, rt.TrackID); at >= 0 && d.PlayMode(bg, c.DeviceID) == ModeLoop {
 			q.ids, q.pos = slices.Clone(q.order), at
 		}
@@ -551,10 +635,18 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	}
 	unquiet(false) // the run has it now
 	stage(store.StageTakenOver, rt.Source)
+	d.started(c.DeviceID, rt, rt.List)
 }
 
 // once lets only the first call through.
 func once(f func(bool)) func(bool) {
 	var o sync.Once
 	return func(b bool) { o.Do(func() { f(b) }) }
+}
+
+// started tells Started, without waiting for it.
+func (d *Dispatcher) started(dev string, rt *routing.Route, list string) {
+	if d.Started != nil && rt != nil {
+		go d.Started(dev, rt, list)
+	}
 }

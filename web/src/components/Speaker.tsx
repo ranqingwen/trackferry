@@ -94,7 +94,7 @@ function MP3Switch({ device, noFLAC, onChange }: { device: Device; noFLAC: boole
       <span>无损转 MP3</span>
       <label className="switch"><input type="checkbox" role="switch" checked={device.mp3} disabled={busy} onChange={(e) => void set(e.target.checked)} aria-label={`${deviceTitle(device)}无损转 MP3`} /><span /></label>
       <small>{device.mp3
-        ? `无损歌先转成 320k MP3 再放（飞牛音乐的歌由飞牛转${device.can_mp3 ? '' : '；没装 ffmpeg，音乐文件夹的歌不转'}），第一次要等几秒；转不成就放原文件`
+        ? `无损歌先转成 320k MP3 再放（曲库服务器的歌由服务器自己转${device.can_mp3 ? '' : '；没装 ffmpeg，音乐文件夹的歌不转'}），第一次要等几秒；转不成就放原文件`
         : noFLAC ? '关着：无损歌照原文件放。这个型号据说放不了无损，不出声就打开' : '音箱放无损不出声时打开'}</small>
       {error && <p className="field-error" role="alert">{error}</p>}
     </div>

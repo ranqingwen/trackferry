@@ -31,7 +31,8 @@ type Config struct {
 	Cast bool `yaml:"cast"`
 	// FFmpeg is the ffmpeg for the lossless-to-MP3 switch; empty: the one on PATH, if any.
 	FFmpeg string `yaml:"ffmpeg"`
-	// MP3CacheMB bounds the converted songs kept under data_dir/mp3.
+	// MP3CacheMB is no longer used: converted songs count toward the one cache limit set on the
+	// settings page. Read still, so that old files and environments keep working.
 	MP3CacheMB int `yaml:"mp3_cache_mb"`
 }
 

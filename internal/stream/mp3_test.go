@@ -135,7 +135,7 @@ func TestFeiniuConvertsItsOwnSongs(t *testing.T) {
 	setup := func(ffmpeg string, fails bool) (*Server, *int) {
 		s := New("http://nas:1", music)
 		s.MP3 = NewMP3(ffmpeg, t.TempDir(), 1<<20)
-		s.RemotePrefix = "fn:"
+		s.RemotePrefixes = []string{"fn:"}
 		s.Remote = func(rel string) (Opener, string) {
 			return func(context.Context, string) (*http.Response, error) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("flac"))}, nil

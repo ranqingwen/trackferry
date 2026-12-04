@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -707,12 +708,14 @@ func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.R
 		return store.TakeoverRun{}, err
 	}
 	d.Halt(dev.DeviceID) // prepared successfully; it wins over the prior queue
-	d.Remember(dev.DeviceID, rt.Title, rt.Artist, rt.TrackID)
+	d.Remember(dev.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: rt.List, Online: onlineKey(rt), MP3: t.MP3}
 	run, err := d.Engine.Start(ctx, Request{DeviceID: dev.DeviceID, Hardware: dev.Hardware, Kind: "push", Track: t, StartAt: actual, Song: song, Trace: tr, Ended: ended(), Handoff: handoff})
 	if err != nil {
 		d.Drop(dev.DeviceID)
 		tr.Done("没能开始")
+	} else if at == 0 {
+		d.started(dev.DeviceID, rt, rt.List)
 	}
 	return run, err
 }
@@ -873,9 +876,13 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over
 		list = ""
 	}
 	d.mu.Unlock()
-	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID)
+	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), MP3: t.MP3}
-	if _, err := d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended}); err != nil {
+	_, err = d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended})
+	if err == nil {
+		d.started(q.dev, rt, list)
+	}
+	if err != nil {
 		d.mu.Lock()
 		if d.queues[q.dev] == q {
 			delete(d.queues, q.dev)
@@ -925,14 +932,14 @@ func (d *Dispatcher) put(ctx context.Context, dev, name string, on bool) (string
 	switch {
 	case !ok:
 		return "不知道说的是哪首歌", "没听出是哪首歌"
-	case l.track == 0:
-		return song + "不在曲库里，加不进歌单", l.Title + "不在曲库里，没法加进歌单"
+	case l.track == 0 && l.key == "":
+		return song + "不是我们放的歌，加不进歌单", l.Title + "不是我们放的，没法加进歌单"
 	case d.Put == nil:
-		return "没有连接飞牛音乐", "还没连接飞牛音乐"
+		return "歌单用不了", "现在没法加进歌单"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	list, changed, err := d.Put(ctx, l.track, name, on)
+	list, changed, err := d.Put(ctx, l.song(), name, on)
 	switch {
 	case err != nil:
 		d.Log.Warn("歌单　没有成功", "原因", err)
@@ -940,8 +947,8 @@ func (d *Dispatcher) put(ctx context.Context, dev, name string, on bool) (string
 		if !on {
 			said = l.Title + "没能移出歌单"
 		}
-		if list == "" { // which playlist: worth hearing, and it holds no addresses
-			said = strings.TrimSpace(sayable(err))
+		if list == "" || errors.Is(err, lists.ErrOnline) || errors.Is(err, lists.ErrNotLinked) {
+			said = strings.TrimSpace(sayable(err)) // which playlist, or why: worth hearing
 		}
 		return song + "：" + err.Error(), said
 	case on && changed:
@@ -1054,7 +1061,44 @@ func (d *Dispatcher) outsider(q *queue, id int64) (*routing.Route, bool) {
 		d.Log.Warn("接力　在线歌曲取不到", "歌名", it.Title, "原因", err)
 		return nil, false
 	}
+	if rt.List == "" {
+		rt.List = q.list
+	}
 	return rt, true
+}
+
+// PlayOnline plays online songs in the order given, from one of them, until something else is
+// asked for: an artist's or an album's songs found online go on with each other, not at random.
+func (d *Dispatcher) PlayOnline(ctx context.Context, dev store.Device, list string, items []Item, index int) (store.TakeoverRun, error) {
+	if index < 0 || index >= len(items) {
+		return store.TakeoverRun{}, ErrMoved
+	}
+	if d.Online == nil {
+		return store.TakeoverRun{}, ErrNoSong
+	}
+	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), outside: make(map[int64]Item, len(items)), web: true, solo: len(items) == 1}
+	for i, it := range items {
+		q.ids[i] = -int64(i + 1)
+		q.outside[q.ids[i]] = it
+	}
+	q.order = slices.Clone(q.ids)
+	q.pos = index
+	if d.PlayMode(ctx, dev.DeviceID) == ModeShuffle {
+		q.ids[0], q.ids[index] = q.ids[index], q.ids[0]
+		rest := q.ids[1:]
+		rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+		q.pos = 0
+	}
+	rt, err := d.Online(ctx, items[index].Online)
+	if err != nil {
+		return store.TakeoverRun{}, err
+	}
+	rt.List = list
+	run, err := d.push(ctx, dev, rt, func() func(End) { return d.follow(q) })
+	if err == nil {
+		d.warm(q)
+	}
+	return run, err
 }
 
 // Receive keeps the incoming order and starts the selected occurrence at a measured offset.

@@ -32,3 +32,23 @@ func TestLists(t *testing.T) {
 		}
 	}
 }
+
+func TestCharts(t *testing.T) {
+	chart := func(c, name, platform string) Intent {
+		return Intent{Kind: KindList, Control: c, Title: name, Artist: platform}
+	}
+	for q, want := range map[string]Intent{
+		"放热歌榜": chart(ListChart, "热歌榜", ""), "播放酷狗飙升榜": chart(ListChart, "飙升榜", "kugou"), "放QQ新歌榜": chart(ListChart, "新歌榜", "qq"),
+		"播放QQ音乐的流行指数榜": chart(ListChart, "流行指数榜", "qq"), "放网易云飙升榜": chart(ListChart, "飙升榜", "netease"),
+		"放酷狗TOP500": chart(ListChart, "TOP500榜", "kugou"), "播放酷我热歌榜里的歌": chart(ListChart, "热歌榜", "kuwo"),
+		"放热歌榜里我有的": chart(ListChartMine, "热歌榜", ""), "播放榜单里我有的歌": chart(ListChartMine, "热歌榜", ""),
+		"播放酷狗飙升榜里曲库有的歌": chart(ListChartMine, "飙升榜", "kugou"),
+		"播放网易云的跑步歌单":    {Kind: KindList, Control: ListNetease, Title: "跑步"}, "放我网易云喜欢的歌": {Kind: KindList, Control: ListNeteaseLiked},
+		"播放网易云里我喜欢的音乐": {Kind: KindList, Control: ListNeteaseLiked},
+		"播放热歌":         {Kind: KindSong, Title: "热歌"}, "放榜单": {Kind: KindSong, Title: "榜单"},
+	} {
+		if got := Parse(q); got != want {
+			t.Errorf("%s = %+v, want %+v", q, got, want)
+		}
+	}
+}

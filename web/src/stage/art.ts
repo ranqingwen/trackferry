@@ -42,5 +42,21 @@ export function art(title: string, artist = '') {
 
 /** Cover files come from 飞牛音乐 through our own server. */
 export function coverURL(id: string | undefined, size: 160 | 600 | 1024 = 600) {
-  return id && /^[\w-]+$/.test(id) ? `/api/cover/${id}?size=${size}` : '';
+  // Server covers carry their server's prefix (nd:, jf:, em:), so a colon is a good ID too.
+  return id && /^[\w:.-]{1,700}$/.test(id) ? `/api/cover/${encodeURIComponent(id)}?size=${size}` : '';
+}
+
+/**
+ * A song with no cover of its own: the server's one answer for it, the same everywhere — the
+ * library's copy of the song, else a cover found for it before, else (unless quick) a platform's
+ * picture of the same song, looked for now. 404 when there is none: the drawn picture stands in.
+ * Lists ask quick, so a page of songs never sends the server to the platforms.
+ */
+export function findCoverURL(s: { title?: string; artist?: string; album?: string; duration_ms?: number }, size: 160 | 600 | 1024 = 600, quick = false) {
+  if (!s.title || !s.artist) return '';
+  const q = new URLSearchParams({ title: s.title, artist: s.artist, size: String(size) });
+  if (s.album) q.set('album', s.album);
+  if (s.duration_ms) q.set('duration_ms', String(Math.round(s.duration_ms)));
+  if (quick) q.set('quick', '1');
+  return `/api/cover/find?${q}`;
 }

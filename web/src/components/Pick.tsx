@@ -13,9 +13,12 @@ export function Pick<T extends string | number>({ value, choices, label, onPick 
   const now = Math.max(0, choices.findIndex((c) => c.value === value));
   useEffect(() => {
     if (!open) return;
+    // 设置卡片在手机上裁掉超出的部分（圆角、展开动画要用），开着的时候让它露出来、压在下一张卡片上面。
+    const card = box.current?.closest('.st');
+    card?.classList.add('picking');
     const off = (e: Event) => { if (!box.current?.contains(e.target as Node)) setAt(null); };
     addEventListener('pointerdown', off);
-    return () => removeEventListener('pointerdown', off);
+    return () => { removeEventListener('pointerdown', off); card?.classList.remove('picking'); };
   }, [open]);
   const show = () => {
     setDown((box.current?.getBoundingClientRect().top ?? 0) < innerHeight / 2);

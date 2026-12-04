@@ -1,7 +1,27 @@
 import type { Candidate, Layer, LayerName, LayerState, Route, RunOutcome, TakeoverRun } from './api';
 
 export const stops: LayerName[] = ['library', 'kuwo', 'kugou', 'migu', 'netease', 'xiaomi'];
-export const stopLabel: Record<LayerName, string> = { library: '曲库', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云', xiaomi: '小爱' };
+const builtIn: Record<string, string> = { library: '曲库', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云', xiaomi: '小爱' };
+/** Names of the music servers people added, learnt from whatever lists the platforms. */
+const named: Record<string, string> = {};
+/** The software each of those servers runs, for its logo: navidrome, gonic… */
+const brands: Record<string, string> = {};
+export const SERVERS_NAMED = 'tf-servers-named';
+export function learnSources(list: { source: string; label?: string; brand?: string }[]) {
+  let changed = false;
+  for (const s of list) {
+    if (s.label && named[s.source] !== s.label) { named[s.source] = s.label; changed = true; }
+    const b = s.brand?.toLowerCase();
+    if (b && brands[s.source] !== b) { brands[s.source] = b; changed = true; }
+  }
+  if (changed) dispatchEvent(new Event(SERVERS_NAMED));
+}
+export const brandOf = (source: string): string | undefined => brands[source];
+export const isServer = (name: string) => name.startsWith('subsonic-');
+/** What a platform is called: built in, or the name given to a server. */
+export const stopLabel = new Proxy(builtIn, {
+  get: (t, k) => typeof k !== 'string' ? undefined : t[k] ?? named[k] ?? (isServer(k) ? '我的服务器' : k),
+}) as Record<LayerName, string>;
 
 const stateLabel: Record<LayerState, string> = {
   hit: '有', miss: '没有', ambiguous: '同名', restricted: '会员', error: '出错', timeout: '超时', disabled: '已关', open: '暂停', skipped: '', asking: '在问',
@@ -23,8 +43,13 @@ export interface Stop {
 export function line(route: Route | null): Stop[] {
   const by = new Map<LayerName, Layer>(route?.layers.map((l) => [l.name, l]));
   const end: LayerName | null = !route ? null : route.decision === 'native' ? 'xiaomi' : (route.source ?? 'library');
-  const endAt = end ? stops.indexOf(end) : -1;
-  return stops.map((name, i) => {
+  // The music servers people added hold their own music: they stand right after the library,
+  // in the order asked, when this route asked them.
+  const servers = (route?.layers ?? []).map((l) => l.name).filter(isServer);
+  if (end && isServer(end) && !servers.includes(end)) servers.push(end);
+  const all: LayerName[] = [stops[0], ...servers, ...stops.slice(1)];
+  const endAt = end ? all.indexOf(end) : -1;
+  return all.map((name, i) => {
     const l = by.get(name);
     let look: StopLook = 'idle';
     if (name === end) look = 'arrived';

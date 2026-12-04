@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ type Candidate struct {
 	Why        string        `json:"why,omitempty"` // not the song asked for
 	Album      string        `json:"album,omitempty"`
 	Cover      string        `json:"cover,omitempty"` // NetCover ID of the platform's picture
+	Format     string        `json:"-"`               // the file as kept, when a Shaper says: flac, mp3, alac…
 	lyric      string        // where the platform keeps the lyrics, when the search says
 }
 
@@ -66,6 +68,13 @@ type Source interface {
 	Search(ctx context.Context, query string) ([]Candidate, error)
 	// Resolve returns the audio address of a candidate (not probed yet).
 	Resolve(ctx context.Context, c Candidate) (string, error)
+}
+
+// Labeled is a platform people added and named themselves.
+type Labeled interface {
+	Label() string
+	Kind() string
+	Brand() string // the software it runs, lower case: navidrome, gonic… "" when unknown
 }
 
 // Kinds of failure.
@@ -110,6 +119,9 @@ type Found struct {
 // Health is a platform's recent record.
 type Health struct {
 	Source    string `json:"source"`
+	Label     string `json:"label,omitempty"` // what people call it, for a platform not built in
+	Kind      string `json:"kind,omitempty"`
+	Brand     string `json:"brand,omitempty"`
 	Enabled   bool   `json:"enabled"`
 	OK        int    `json:"ok"`
 	Failed    int    `json:"failed"`
@@ -172,6 +184,57 @@ func New(log *slog.Logger, client *http.Client, sources ...Source) *Service {
 	return s
 }
 
+// all is the platforms as they stand: they can be added and removed while it runs.
+func (s *Service) all() []*entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.srcs)
+}
+
+// Put adds a platform after the others (a server people added: before the built-in ones), or
+// puts it in place of the one of the same name, which keeps its switch and record. A new one
+// starts switched on.
+func (s *Service) Put(src Source) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, e := range s.srcs {
+		if e.src.Name() == src.Name() {
+			n := *e
+			n.src = src
+			s.srcs[i] = &n
+			return
+		}
+	}
+	e := &entry{src: src, enabled: true, h: Health{Source: src.Name()}}
+	if _, own := src.(Labeled); !own {
+		s.srcs = append(s.srcs, e)
+		return
+	}
+	// A server people added holds their own music: it comes before the platforms, after the
+	// servers added before it.
+	at := 0
+	for at < len(s.srcs) {
+		if _, own := s.srcs[at].src.(Labeled); !own {
+			break
+		}
+		at++
+	}
+	s.srcs = append(s.srcs[:at], append([]*entry{e}, s.srcs[at:]...)...)
+}
+
+// Drop removes a platform; false when there is none of that name.
+func (s *Service) Drop(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, e := range s.srcs {
+		if e.src.Name() == name {
+			s.srcs = slices.Delete(s.srcs, i, i+1)
+			return true
+		}
+	}
+	return false
+}
+
 // SetEnabled switches a platform; false for an unknown name.
 func (s *Service) SetEnabled(name string, on bool) bool {
 	s.mu.Lock()
@@ -193,6 +256,9 @@ func (s *Service) Health() []Health {
 	for _, e := range s.srcs {
 		h := e.h
 		h.Enabled = e.enabled
+		if l, ok := e.src.(Labeled); ok {
+			h.Label, h.Kind, h.Brand = l.Label(), l.Kind(), l.Brand()
+		}
 		if time.Now().Before(e.open) {
 			h.OpenUntil = e.open.UnixMilli()
 		}
@@ -283,14 +349,15 @@ func (s *Service) Find(ctx context.Context, readings []Reading, request string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, totalBudget)
 	defer cancel()
-	outs := make([]Outcome, len(s.srcs))
-	hits := make([][]hit, len(s.srcs))
+	srcs := s.all()
+	outs := make([]Outcome, len(srcs))
+	hits := make([][]hit, len(srcs))
 	query := strings.TrimSpace(readings[0].Title + " " + readings[0].Artist)
 	if len(readings) > 1 {
 		query = readings[len(readings)-1].Title // the whole phrase
 	}
 	var wg sync.WaitGroup
-	for i, e := range s.srcs {
+	for i, e := range srcs {
 		outs[i] = Outcome{Source: e.src.Name(), Candidates: []Candidate{}}
 		s.mu.Lock()
 		on, open := e.enabled, time.Now().Before(e.open)
@@ -380,11 +447,11 @@ func (s *Service) Find(ctx context.Context, readings []Reading, request string) 
 	}
 	rctx, stop := context.WithCancel(ctx)
 	defer stop()
-	ch := make(chan result, len(s.srcs))
+	ch := make(chan result, len(srcs))
 	turn := make(chan struct{}) // closed when the next platform may go, if they take turns
 	close(turn)
 	n := 0
-	for i, e := range s.srcs {
+	for i, e := range srcs {
 		if len(hits[i]) == 0 {
 			continue
 		}
@@ -753,7 +820,7 @@ func (s *Service) fetch(ctx context.Context, u string, from int64) (b []byte, to
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", from, from+32<<10-1))
 	resp, err := s.probe.Do(req)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, 0, "", unaddressed(err)
 	}
 	defer resp.Body.Close()
 	ctype = resp.Header.Get("Content-Type")
@@ -781,37 +848,70 @@ func (s *Service) fetch(ctx context.Context, u string, from int64) (b []byte, to
 	return b, total, ctype, err
 }
 
+// Player is what a song is opened for. The zero Player takes MP3 only, which every player does.
+type Player struct {
+	Browser  bool // a browser: takes FLAC, WAV and AAC as they are
+	Lossless bool // a speaker that takes lossless files as they are
+}
+
+// Shaper is a platform that has a song in more than one form, like a music server that sends
+// the original file or converts it. Addresses gives the addresses to try for p, best first,
+// starting from the one Resolve gave; the last one is always one every player takes.
+type Shaper interface {
+	Addresses(u string, c Candidate, p Player) []string
+}
+
+// Shapes reports whether the platform has its songs in more than one form. Keeping a copy of
+// such a song would keep one form for every player.
+func (s *Service) Shapes(name string) bool {
+	for _, e := range s.all() {
+		if e.src.Name() == name {
+			_, ok := e.src.(Shaper)
+			return ok
+		}
+	}
+	return false
+}
+
 // Opener returns a function that opens the song's bytes, asking the platform for a fresh
-// address when the current one has expired.
+// address when the current one has expired. It opens the form every player takes.
 func (s *Service) Opener(f *Found) func(ctx context.Context, rng string) (*http.Response, error) {
+	return s.OpenerFor(f, Player{})
+}
+
+// OpenerFor is Opener for player p: from a platform that has the song in more than one form,
+// the best one p takes, and the next when that one is refused.
+func (s *Service) OpenerFor(f *Found, p Player) func(ctx context.Context, rng string) (*http.Response, error) {
 	var mu sync.Mutex
 	u := f.Stream.URL
 	var src Source
-	for _, e := range s.srcs {
+	for _, e := range s.all() {
 		if e.src.Name() == f.Candidate.Source {
 			src = e.src
 		}
+	}
+	forms := func(u string) []string {
+		if sh, ok := src.(Shaper); ok {
+			if all := sh.Addresses(u, f.Candidate, p); len(all) > 0 {
+				return all
+			}
+		}
+		return []string{u}
 	}
 	return func(ctx context.Context, rng string) (*http.Response, error) {
 		for try := 0; ; try++ {
 			mu.Lock()
 			cur := u
 			mu.Unlock()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, cur, nil)
-			if err != nil {
-				return nil, err
-			}
-			req.Header.Set("User-Agent", userAgent)
-			if rng != "" {
-				req.Header.Set("Range", rng)
-			}
-			resp, err := s.probe.Do(req)
-			if err == nil && (resp.StatusCode < 400 || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
-				return resp, nil
-			}
-			if err == nil {
-				resp.Body.Close()
-				err = httpError(resp.StatusCode)
+			var err error
+			for _, addr := range forms(cur) {
+				var resp *http.Response
+				if resp, err = s.open(ctx, addr, rng); err == nil {
+					return resp, nil
+				}
+				if ctx.Err() != nil {
+					return nil, err
+				}
 			}
 			if try > 0 || ctx.Err() != nil || src == nil {
 				return nil, err
@@ -829,6 +929,50 @@ func (s *Service) Opener(f *Found) func(ctx context.Context, rng string) (*http.
 	}
 }
 
+// open asks for the bytes at addr. A refusal comes back as an error.
+func (s *Service) open(ctx context.Context, addr, rng string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	if rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	resp, err := s.probe.Do(req)
+	if err != nil {
+		return nil, unaddressed(err)
+	}
+	if (resp.StatusCode < 400 && !answer(resp.Header.Get("Content-Type"))) || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		return resp, nil
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 400 {
+		return nil, errNotAudio
+	}
+	return nil, httpError(resp.StatusCode)
+}
+
+// errNotAudio is a platform answering with words where audio was asked for: music servers say
+// "not allowed" that way, with 200 OK.
+var errNotAudio = errors.New("平台没有给音频")
+
+// answer reports whether a content type is a reply rather than audio.
+func answer(ctype string) bool {
+	t, _, _ := strings.Cut(strings.ToLower(ctype), ";")
+	t = strings.TrimSpace(t)
+	return t == "application/json" || t == "application/xml" || t == "text/xml" || t == "text/html"
+}
+
+// unaddressed is err without the address it was about: an address may carry a server's credentials.
+func unaddressed(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
 type httpError int
 
 func (e httpError) Error() string { return fmt.Sprintf("平台返回 HTTP %d", int(e)) }
@@ -836,7 +980,7 @@ func (e httpError) Error() string { return fmt.Sprintf("平台返回 HTTP %d", i
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 // hosts are the only domains TrackFerry talks to, directly or through redirects.
-var hosts = []string{"kuwo.cn", "kugou.com", "migu.cn", "music.163.com", "music.126.net"}
+var hosts = []string{"kuwo.cn", "kugou.com", "migu.cn", "music.163.com", "music.126.net", "y.qq.com", "y.gtimg.cn"}
 
 func allowedHost(h string) bool {
 	for _, d := range hosts {
@@ -848,9 +992,39 @@ func allowedHost(h string) bool {
 }
 
 // Client returns the HTTP client for the platforms: it only reaches their own domains and
-// never a private address, whatever an answer or redirect says.
+// never a private address, whatever an answer or redirect says. The music servers people
+// added (AllowServer) are the one exception: exactly their host and port, private or not.
 func Client() *http.Client {
-	d := &net.Dialer{Timeout: 3 * time.Second, Control: func(_, addr string, _ syscall.RawConn) error {
+	tr := &http.Transport{DialContext: dial(), TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
+		MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute, ForceAttemptHTTP2: true}
+	return &http.Client{Transport: guard{tr, allowed}, CheckRedirect: redirects}
+}
+
+// ServerClient reaches one music server and nothing else: hostport, private or not. For
+// trying a server before it is added.
+func ServerClient(hostport string) *http.Client {
+	only := func(hp string) bool { return strings.EqualFold(hp, hostport) }
+	d := &net.Dialer{Timeout: 3 * time.Second}
+	tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !only(addr) {
+			return nil, errors.New("host not allowed")
+		}
+		return d.DialContext(ctx, network, addr)
+	}, TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}
+	return &http.Client{Transport: guard{tr, func(u *url.URL) bool { return only(HostPort(u)) }}, CheckRedirect: redirects}
+}
+
+func redirects(_ *http.Request, via []*http.Request) error {
+	if len(via) > 4 {
+		return errors.New("too many redirects")
+	}
+	return nil
+}
+
+// dial refuses private addresses, except for the servers people added.
+func dial() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	open := &net.Dialer{Timeout: 3 * time.Second}
+	public := &net.Dialer{Timeout: 3 * time.Second, Control: func(_, addr string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(addr)
 		if err != nil {
 			return err
@@ -860,20 +1034,67 @@ func Client() *http.Client {
 		}
 		return nil
 	}}
-	tr := &http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
-		MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute, ForceAttemptHTTP2: true}
-	return &http.Client{Transport: guard{tr}, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-		if len(via) > 4 {
-			return errors.New("too many redirects")
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if servers.has(addr) {
+			return open.DialContext(ctx, network, addr)
 		}
-		return nil
-	}}
+		return public.DialContext(ctx, network, addr)
+	}
 }
 
-type guard struct{ next http.RoundTripper }
+// HostPort is a URL's host and port, the port spelled out.
+func HostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+}
+
+// servers are the host:ports of the music servers people added.
+var servers = &serverSet{m: map[string]int{}}
+
+type serverSet struct {
+	mu sync.RWMutex
+	m  map[string]int
+}
+
+func (s *serverSet) has(hostport string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.m[strings.ToLower(hostport)] > 0
+}
+
+// AllowServer lets the platforms' client reach a music server people added; ForgetServer
+// takes that back. Several servers may share one host and port.
+func AllowServer(hostport string) {
+	servers.mu.Lock()
+	servers.m[strings.ToLower(hostport)]++
+	servers.mu.Unlock()
+}
+
+// ForgetServer undoes one AllowServer.
+func ForgetServer(hostport string) {
+	servers.mu.Lock()
+	defer servers.mu.Unlock()
+	k := strings.ToLower(hostport)
+	if servers.m[k]--; servers.m[k] <= 0 {
+		delete(servers.m, k)
+	}
+}
+
+func allowed(u *url.URL) bool { return allowedHost(u.Hostname()) || servers.has(HostPort(u)) }
+
+type guard struct {
+	next http.RoundTripper
+	ok   func(*url.URL) bool
+}
 
 func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
-	if !allowedHost(r.URL.Hostname()) || r.URL.Scheme != "http" && r.URL.Scheme != "https" {
+	if r.URL.Scheme != "http" && r.URL.Scheme != "https" || !g.ok(r.URL) {
 		return nil, errors.New("host not allowed")
 	}
 	return g.next.RoundTrip(r)
@@ -885,10 +1106,11 @@ const maxOffered = 600
 // Search lists what the enabled platforms offer for a free text, interleaved, and the
 // platforms that did not answer.
 func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome) {
-	lists := make([][]Candidate, len(s.srcs))
-	outs := make([]Outcome, len(s.srcs))
+	srcs := s.all()
+	lists := make([][]Candidate, len(srcs))
+	outs := make([]Outcome, len(srcs))
 	var wg sync.WaitGroup
-	for i, e := range s.srcs {
+	for i, e := range srcs {
 		outs[i] = Outcome{Source: e.src.Name(), Candidates: []Candidate{}}
 		s.mu.Lock()
 		on, open := e.enabled, time.Now().Before(e.open)
@@ -964,6 +1186,9 @@ func savedOf(c Candidate) Saved {
 	return Saved{Source: c.Source, ID: c.ID, Ref: c.ref, Title: c.Title, Artist: c.Artist, ListedMS: c.Duration.Milliseconds(), Album: c.Album, Cover: c.Cover, Lyric: c.lyric}
 }
 
+// Song is a song a search or list showed, by its key: among the last shown, or remembered.
+func (s *Service) Song(key string) (Candidate, bool) { return s.candidate(key) }
+
 // candidate is a song a search showed: among the last shown, or remembered.
 func (s *Service) candidate(key string) (Candidate, bool) {
 	s.offMu.Lock()
@@ -995,11 +1220,18 @@ var ErrGone = errors.New("找不到这首在线歌了，请重新搜索")
 
 // Take gets a song ready that Search has shown. The error is for people.
 func (s *Service) Take(ctx context.Context, key string) (*Found, error) {
+	if title, artist, ok := ByName(key); ok {
+		f, _ := s.Find(ctx, []Reading{{Title: title, Artist: artist}}, strings.TrimSpace(title+" "+artist))
+		if f == nil {
+			return nil, errors.New("在线没找到《" + title + "》")
+		}
+		return f, nil
+	}
 	c, ok := s.candidate(key)
 	if !ok {
 		return nil, ErrGone
 	}
-	for _, e := range s.srcs {
+	for _, e := range s.all() {
 		if e.src.Name() != c.Source {
 			continue
 		}
@@ -1020,3 +1252,7 @@ func (s *Service) Take(ctx context.Context, key string) (*Found, error) {
 	}
 	return nil, ErrGone
 }
+
+// PageOf is the page of search results a Search is asked for, from 1: the first 15 when
+// nobody said.
+func PageOf(ctx context.Context) (n, size int) { return pageOf(ctx) }

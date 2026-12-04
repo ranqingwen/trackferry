@@ -79,7 +79,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-internal enum class TvSection { Home, Search, Mine }
+internal enum class TvSection { Home, Search, Charts, Mine }
 
 /** The three ways in on the home page. The tile plays at once; 更多 opens the page with 换一批. */
 internal enum class Discover(val title: String, val note: String, val source: String) {
@@ -95,6 +95,7 @@ internal class TvBrowseState {
     var collection by mutableStateOf<Collection?>(null)
     var tracks by mutableStateOf<List<NasTrack>?>(null)
     val search = TvSearchState()
+    val charts = TvChartsState()
     var batch by mutableLongStateOf(Random.nextLong(1, Long.MAX_VALUE))
     var shelfBatch = 0L
     var focus = CatalogFocus()
@@ -203,6 +204,7 @@ internal fun TvLibraryScreen(
     BackHandler(!atHome) {
         when {
             selected != null -> state.closeCollection()
+            section == TvSection.Search && state.search.group != null -> state.search.group = null
             discover != null -> state.discover = null
             else -> land(TvSection.Home)
         }
@@ -213,7 +215,7 @@ internal fun TvLibraryScreen(
         val art = rememberArtwork(nas, selected?.cover.orEmpty(), large = true)
         // The stage behind every page: the collection being looked at, else what plays, else a pick.
         val heard = rememberPlayback(player, withItems = false)
-        val playingArt = rememberArtwork(nas, heard.cover, large = true)
+        val playingArt = rememberSongArt(nas, heard.cover, heard.title, heard.artist, heard.album, large = true, quick = false)
         val pickArt = rememberArtwork(nas, if (heard.mediaId == null) state.shelf?.picks?.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty() else "", large = true)
         val stage = art ?: playingArt ?: pickArt
         val tone = remember(stage, selected, heard.album) { coverTone(stage, selected?.title ?: heard.album.ifBlank { "曲库" }) }
@@ -224,6 +226,7 @@ internal fun TvLibraryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(if (short) 8.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     StageNav("首页", TvGlyph.Home, Modifier.focusRequester(navFocus), selected = section == TvSection.Home) { land(TvSection.Home) }
                     StageNav("搜索", TvGlyph.Search, selected = section == TvSection.Search) { land(TvSection.Search) }
+                    StageNav("榜单", TvGlyph.Discover, selected = section == TvSection.Charts) { land(TvSection.Charts) }
                     StageNav("设置", TvGlyph.Settings, selected = section == TvSection.Mine) { land(TvSection.Mine) }
                 }
                 StageClock()
@@ -241,7 +244,11 @@ internal fun TvLibraryScreen(
                         play = { tracks, index -> play(tracks, index, drift = discover == Discover.Picks) }, playEntry = { playEntry(discover) }, open = ::open,
                         shuffle = { if (!busy) state.batch = Random.nextLong(1, Long.MAX_VALUE) }, back = { state.discover = null })
                     section == TvSection.Search -> TvSearchScreen(nas, state.search, gutter, short, revoked, ::open,
-                        playOne = { play(listOf(it), 0, drift = true) })
+                        playOne = { play(listOf(it), 0, drift = true) }, playInOrder = { list, i -> play(list, i) })
+                    section == TvSection.Charts -> TvChartsScreen(nas, state.charts, gutter, short, revoked,
+                        play = { list, i -> play(list, i) },
+                        look = { text -> state.search.lookOnline(text); land(TvSection.Search) },
+                        saved = { state.shelf = null; refresh++ })
                     section == TvSection.Mine -> TvMineScreen(nas, state.shelf, busy, gutter, short, ::open, reconnect)
                     else -> Catalog(nas, state, gutter, short, maxHeight, busy, starting, player, now, navFocus,
                         playEntry = ::playEntry, more = { state.discoverFocus = 0; state.discover = it }, open = ::open,
@@ -397,7 +404,7 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
     val playback = rememberPlayback(player, withItems = false)
     val position = rememberPosition(player, playback, 250)
     val active = playback.mediaId != null
-    val bitmap = rememberArtwork(nas, playback.cover, large = true)
+    val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, large = true, quick = false)
     val seed = playback.album.ifBlank { playback.title.ifBlank { "TrackFerry" } }
     val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
     val playing = playback.wantsPlay && playback.state != Player.STATE_ENDED
@@ -491,7 +498,7 @@ private fun PickMosaic(nas: NasConnection, picks: List<NasTrack>, modifier: Modi
         for (r in 0..1) Row(Modifier.weight(1f)) {
             for (c in 0..1) {
                 val track = picks.getOrNull(r * 2 + c)
-                val bitmap = rememberArtwork(nas, track?.cover.orEmpty())
+                val bitmap = rememberSongArt(nas, track?.cover.orEmpty(), track?.title.orEmpty(), track?.artist.orEmpty(), track?.album.orEmpty())
                 FerryCover(track?.title ?: "TrackFerry ${r * 2 + c}", bitmap, Modifier.weight(1f).fillMaxHeight(), radius = 0)
             }
         }
@@ -501,7 +508,7 @@ private fun PickMosaic(nas: NasConnection, picks: List<NasTrack>, modifier: Modi
 /** One of today's picks: its cover, and the song below it. */
 @Composable
 private fun PickCard(nas: NasConnection, track: NasTrack, side: Dp, modifier: Modifier, play: () -> Unit) {
-    val bitmap = rememberArtwork(nas, track.cover)
+    val bitmap = rememberSongArt(nas, track.cover, track.title, track.artist, track.album)
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.width(side), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(onClick = play, modifier = modifier.size(side).onFocusChanged { focused = it.isFocused },
@@ -755,7 +762,7 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
     val playback = rememberPlayback(player, withItems = false)
     if (playback.mediaId == null) return
     val position = rememberPosition(player, playback, 500)
-    val bitmap = rememberArtwork(nas, playback.cover)
+    val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, quick = false)
     val tone = remember(bitmap, playback.title) { coverTone(bitmap, playback.album.ifBlank { playback.title }) }
     val active = playback.wantsPlay && playback.state != Player.STATE_ENDED
     val shape = RoundedCornerShape(30.dp)
@@ -861,7 +868,8 @@ private fun TrackBrowser(
             itemsIndexed(tracks.orEmpty(), key = { i, track -> "${track.id}/$i" }) { i, track ->
                 TvTrackRow(nas, track, Modifier.then(if (i == restore) Modifier.focusRequester(prior) else Modifier).onFocusChanged {
                     if (it.isFocused) state.trackFocus = i
-                }, index = i + 1, current = i == currentIndex, playing = i == currentIndex && playing) { state.trackFocus = i; start(tracks.orEmpty(), i) }
+                }, index = i + 1, current = i == currentIndex, playing = i == currentIndex && playing,
+                    besides = when (selected.source) { "artist" -> selected.name.ifBlank { selected.title }; "album" -> selected.artist; else -> "" }) { state.trackFocus = i; start(tracks.orEmpty(), i) }
             }
         }
     }
@@ -869,15 +877,16 @@ private fun TrackBrowser(
 
 @Composable
 internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier = Modifier, index: Int? = null,
-                        current: Boolean = false, playing: Boolean = false, onClick: () -> Unit) {
-    val bitmap = rememberArtwork(nas, track.cover)
+                        current: Boolean = false, playing: Boolean = false, besides: String = "", onClick: () -> Unit) {
+    val bitmap = rememberSongArt(nas, track.cover, track.title, track.artist, track.album)
     FerryTile(modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (index != null) Text(index.toString(), Modifier.width(28.dp), color = Muted, fontSize = 14.sp)
             FerryCover(track.title, bitmap, Modifier.size(40.dp), radius = 7)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 TrackTitle(track.title, current, playing, 17.sp, FontWeight.Medium)
-                val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
+                // 歌手、专辑自己的页上不再重复这一页的主人，合唱的写「和 某某」
+                val subtitle = listOf(creditBesides(track.artist, besides), track.album).filter { it.isNotBlank() }.joinToString(" · ")
                 if (subtitle.isNotEmpty()) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (track.duration > 0) Text(clock(track.duration), color = Muted, fontSize = 13.sp)

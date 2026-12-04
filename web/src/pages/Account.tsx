@@ -3,7 +3,10 @@ import { api, ApiError, type Account as AccountT, type LinkResult, type UpdateSt
 import { Notice } from '../components/Notice';
 import { FeiniuCard } from '../components/Feiniu';
 import { FolderCard } from '../components/Folder';
+import { LibraryOrderCard } from '../components/LibraryOrder';
+import { LibraryServerCard } from '../components/LibraryServer';
 import { HomeAssistant } from '../components/HomeAssistant';
+import { HooksCard } from '../components/Hooks';
 import { LockIcon, openSetting, Setting, SettingGroup, type Light } from '../components/Setting';
 import { SourceIcon } from '../components/SourceIcon';
 import { useInstall } from '../pwa';
@@ -13,6 +16,8 @@ import { Listening } from '../components/Listening';
 import { AddressCard } from '../components/AddressCard';
 import { ThisDevice } from '../components/ThisDevice';
 import { Sources } from '../components/Sources';
+import { ServersCard } from '../components/Servers';
+import { StorageCard } from '../components/Storage';
 import { CommentsCard } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
@@ -27,10 +32,10 @@ import './settings.css';
 
 // 设置分成几组，侧栏和正文一一对应。卡片默认收起，只露一行要点。
 const groups = [
-  ['曲库', [['feiniu', '飞牛音乐'], ['folder', '音乐文件夹']]],
+  ['曲库', [['feiniu', '飞牛音乐'], ['navidrome', 'Navidrome'], ['jellyfin', 'Jellyfin'], ['emby', 'Emby'], ['folder', '音乐文件夹'], ['order', '来源顺序']]],
   ['小爱音箱', [['xiaomi', '小米账号'], ['address', '取歌地址'], ['listen', '听歌识别'], ['playing', '连续播放']]],
-  ['找歌', [['sources', '线上音源'], ['comments', '歌曲热评']]],
-  ['设备与安全', [['me', '这台设备'], ['home', 'Home Assistant'], ['password', '管理密码']]],
+  ['找歌', [['sources', '线上音源'], ['servers', 'Subsonic 服务器'], ['comments', '歌曲热评']]],
+  ['设备与安全', [['storage', '缓存与空间'], ['me', '这台设备'], ['home', 'Home Assistant'], ['hooks', '事件推送'], ['password', '管理密码']]],
   ['', [['about', '关于']]],
 ] as const;
 const parts = groups.flatMap(([, ps]) => [...ps] as (readonly [string, string])[]) as unknown as readonly (typeof groups[number][1][number])[];
@@ -73,10 +78,17 @@ export function Account({ account, build, startScanning, onChanged, onLogout }: 
 
   const [lights, setLights] = useState<Partial<Record<Part, Light>>>({});
   const feiniuLight = useCallback((l: Light) => setLights((x) => ({ ...x, feiniu: l })), []);
+  const navidromeLight = useCallback((l: Light) => setLights((x) => ({ ...x, navidrome: l === 'off' ? undefined : l })), []);
+  const jellyfinLight = useCallback((l: Light) => setLights((x) => ({ ...x, jellyfin: l === 'off' ? undefined : l })), []);
+  const embyLight = useCallback((l: Light) => setLights((x) => ({ ...x, emby: l === 'off' ? undefined : l })), []);
   const folderLight = useCallback((l: Light) => setLights((x) => ({ ...x, folder: l === 'off' ? undefined : l })), []);
+  const orderLight = useCallback((l: Light) => setLights((x) => ({ ...x, order: l === 'off' ? undefined : l })), []);
   const sourceLight = useCallback((l: Light) => setLights((x) => ({ ...x, sources: l })), []);
+  const serverLight = useCallback((l: Light) => setLights((x) => ({ ...x, servers: l })), []);
   const addressLight = useCallback((l: Light) => setLights((x) => ({ ...x, address: l === 'ok' ? undefined : l })), []);
+  const storageLight = useCallback((l: Light) => setLights((x) => ({ ...x, storage: l === 'ok' ? undefined : l })), []);
   const homeLight = useCallback((l: Light) => setLights((x) => ({ ...x, home: l })), []);
+  const hooksLight = useCallback((l: Light) => setLights((x) => ({ ...x, hooks: l === 'off' ? undefined : l })), []);
   const aboutLight = useCallback((l: Light | null) => setLights((x) => ({ ...x, about: l ?? undefined })), []);
   const mine: Light = !account.linked ? 'warn' : account.relink_required ? 'bad' : 'ok';
   const [at, setAt] = useState<Part>('feiniu');
@@ -111,7 +123,11 @@ export function Account({ account, build, startScanning, onChanged, onLogout }: 
 
       <SettingGroup title="曲库">
       <FeiniuCard onLight={feiniuLight} />
+      <LibraryServerCard kind="navidrome" onLight={navidromeLight} />
+      <LibraryServerCard kind="jellyfin" onLight={jellyfinLight} />
+      <LibraryServerCard kind="emby" onLight={embyLight} />
       <FolderCard onLight={folderLight} />
+      <LibraryOrderCard onLight={orderLight} />
       </SettingGroup>
 
       <SettingGroup title="小爱音箱">
@@ -150,12 +166,15 @@ export function Account({ account, build, startScanning, onChanged, onLogout }: 
 
       <SettingGroup title="找歌">
       <Sources onLight={sourceLight} />
+      <ServersCard onLight={serverLight} />
       <CommentsCard />
       </SettingGroup>
 
       <SettingGroup title="设备与安全">
+      <StorageCard onLight={storageLight} />
       <ThisDevice />
       <HomeAssistant onLight={homeLight} />
+      <HooksCard onLight={hooksLight} />
       <PasswordCard onLogout={onLogout} />
       </SettingGroup>
 

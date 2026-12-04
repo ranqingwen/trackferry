@@ -63,7 +63,7 @@ export function useWords(trackID?: number, online?: string): Words | null {
 }
 
 const SIZE = 'trackferry.lyrics.size';
-const fromName: Record<string, string> = { kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云' };
+const fromName: Record<string, string> = { library: '曲库', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云' };
 const sizes = [{ v: 'small', label: '小' }, { v: '', label: '中' }, { v: 'large', label: '大' }];
 
 /** All of the words. The line being sung stays in view unless the reader has scrolled away; a tap on a line goes there. */

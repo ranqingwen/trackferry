@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/lists"
 	"trackferry/internal/store"
 )
 
@@ -32,37 +33,38 @@ func TestFavoriteOfTheSongOnTheSpeaker(t *testing.T) {
 	sp := &heardStarter{}
 	var got []int64
 	d := &Dispatcher{Engine: sp, Store: st, Log: slog.New(slog.DiscardHandler), Allowed: func(string) bool { return true },
-		Favorite: func(_ context.Context, id int64, on bool) error {
+		Favorite: func(_ context.Context, sg lists.Song, on bool) (bool, error) {
+			id := sg.Track
 			if !on {
 				id = -id
 			}
 			got = append(got, id)
-			return nil
+			return true, nil
 		}}
 	say := func(control, mode string) {
 		c := store.Command{DeviceID: "d1", RequestKey: control + mode, Query: "收藏", Answer: "好的", IntentKind: intent.KindFavorite, IntentControl: control}
 		d.OnCommand(context.Background(), c, "X", mode)
 	}
 	say("add", store.ModeTakeover) // nothing was asked for
-	d.Remember("d1", "晴天", "周杰伦", 0)
-	say("add", store.ModeTakeover) // an online song
+	d.Remember("d1", "晴天", "周杰伦", 0, "")
+	say("add", store.ModeTakeover) // not one of ours
 	if len(got) != 0 {
 		t.Fatal(got)
 	}
-	d.Remember("d1", "晴天", "周杰伦", 7)
+	d.Remember("d1", "晴天", "周杰伦", 7, "")
 	say("add", store.ModeObserve) // only watching
 	say("add", store.ModeTakeover)
 	say("remove", store.ModeTakeover)
 	if len(got) != 2 || got[0] != 7 || got[1] != -7 {
 		t.Fatal(got)
 	}
-	want := []string{"没听出是哪首歌，没有收藏", "晴天不在曲库里，没法收藏", "已收藏晴天", "已取消收藏晴天"}
+	want := []string{"没听出是哪首歌，没有收藏", "晴天不是我们放的，没法收藏", "已收藏晴天", "已取消收藏晴天"}
 	if !slices.Equal(sp.spoken, want) || sp.released != 0 {
 		t.Fatalf("%q", sp.spoken)
 	}
 	// Over music that is not ours, Xiao AI answers for herself.
 	sp.idle = true
-	d.Remember("d1", "晴天", "周杰伦", 0)
+	d.Remember("d1", "晴天", "周杰伦", 0, "")
 	say("add", store.ModeTakeover)
 	if len(sp.spoken) != 4 {
 		t.Fatalf("%q", sp.spoken)

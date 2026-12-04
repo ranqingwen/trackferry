@@ -12,10 +12,12 @@ import (
 	"trackferry/internal/feiniu"
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/store"
 )
 
 type nas struct {
+	library.FeiniuAPI
 	off   bool
 	lists []feiniu.Playlist
 	put   []string
@@ -58,11 +60,15 @@ func TestLists(t *testing.T) {
 	defer st.Close()
 	n := &nas{lists: []feiniu.Playlist{{GUID: "p", Name: "测试"}, {GUID: "empty", Name: "空的"}, {GUID: "q", Name: "周末开车"}}}
 	lib := library.New("", st, log)
-	lib.Remote = n
+	lib.Servers = []library.Server{library.Feiniu{FeiniuAPI: n}}
 	if err := lib.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r := &Router{Library: lib, Lists: n, Log: log}
+	shelf := &lists.Service{St: st, Lib: lib, Log: log}
+	if err := shelf.Start(ctx); err != nil || shelf.Home() != lists.HomeServer {
+		t.Fatal(err, shelf.Home())
+	}
+	r := &Router{Library: lib, Lists: shelf, Log: log}
 	ask := func(q string) *Route { return r.Decide(ctx, intent.Parse(q), q) }
 	seen := map[string]bool{}
 	for range 60 {
@@ -92,10 +98,10 @@ func TestLists(t *testing.T) {
 	if rt, ok := r.Next(id, "x"); !ok || rt.Decision != Local || rt.Match() == nil || rt.List != "x" {
 		t.Error("next")
 	}
-	if list, ok, err := r.Put(ctx, id, "测试", true); err != nil || !ok || list != "测试" || len(n.put) != 1 {
+	if list, ok, err := shelf.PutNamed(ctx, lists.Song{Track: id}, "测试", true); err != nil || !ok || list != "测试" || len(n.put) != 1 {
 		t.Error(list, err, n.put)
 	}
-	if _, _, err := r.Put(ctx, id, "没有", true); err == nil || len(n.put) != 1 {
+	if _, _, err := shelf.PutNamed(ctx, lists.Song{Track: id}, "没有", true); err == nil || len(n.put) != 1 {
 		t.Error("put into nothing")
 	}
 	n.off = true // the last sync's favourites are used

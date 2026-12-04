@@ -199,25 +199,73 @@ func (f *Filler) Lyrics(ctx context.Context, t store.TrackRow) (text, from strin
 	if kept.Lyrics != "" || !kept.LyricsTried.IsZero() && time.Since(kept.LyricsTried) < lyricsAgain || !f.On(ctx) {
 		return kept.Lyrics, kept.LyricsFrom
 	}
-	// Platform by platform: one that has the song may still have no lyrics for it.
-	asked := map[string]bool{}
-	for range 4 {
-		c, ok := f.Online.Lookup(ctx, t.Title, t.Artist, t.DurationMS, func(s string) bool { return asked[s] }, func(online.Candidate) bool { return true })
-		if !ok {
-			break
-		}
-		asked[c.Source] = true
-		if text, _ = f.Online.LyricsOf(ctx, c); text != "" {
-			from = c.Source
-			break
-		}
-		if ctx.Err() != nil {
-			break
-		}
-	}
+	text, from = f.LookLyrics(ctx, t.Title, t.Artist, t.DurationMS, "")
 	if ctx.Err() != nil && text == "" {
 		return "", "" // ran out of time: asked again next play, not kept as a miss
 	}
 	_ = f.Store.LyricsTried(context.WithoutCancel(ctx), t.ID, text, from)
 	return text, from
+}
+
+// LookLyrics asks the platforms, one at a time, for the same song's lyrics: same title and
+// singer, about as long. not is a platform already asked. from is the platform that had them.
+func (f *Filler) LookLyrics(ctx context.Context, title, artist string, durationMS int64, not string) (text, from string) {
+	// Platform by platform: one that has the song may still have no lyrics for it.
+	asked := map[string]bool{not: not != ""}
+	for range 4 {
+		c, ok := f.Online.Lookup(ctx, title, artist, durationMS, func(s string) bool { return asked[s] }, func(online.Candidate) bool { return true })
+		if !ok {
+			return "", ""
+		}
+		asked[c.Source] = true
+		if text, _ = f.Online.LyricsOf(ctx, c); text != "" {
+			return text, c.Source
+		}
+		if ctx.Err() != nil {
+			return "", ""
+		}
+	}
+	return "", ""
+}
+
+// SongCover is the cover a song shows everywhere when where it came from has none: the
+// library's copy of the same song, else what was found for it before, else (unless quick, or
+// finding is off) a platform's picture of the same song, asked for now and kept, a miss too.
+// "" when there is none.
+func (f *Filler) SongCover(ctx context.Context, title, artist, album string, durationMS int64, quick bool) string {
+	if t, ok := f.Library.Locate(title, artist); ok && t.Cover != "" {
+		return t.Cover
+	}
+	key := songKey(title, artist)
+	if key == "" {
+		return ""
+	}
+	if cover, at, ok, err := f.Store.SongCover(ctx, key); err != nil || ok && (cover != "" || time.Since(at) < coverAgain) {
+		return cover
+	}
+	if quick || !f.On(ctx) {
+		return ""
+	}
+	want := names.Norm(album)
+	c, ok := f.Online.Lookup(ctx, title, artist, durationMS, nil, func(c online.Candidate) bool {
+		return c.Cover != "" && (want == "" || names.Norm(c.Album) == want)
+	})
+	if !ok && ctx.Err() != nil {
+		return "" // ran out of time: asked again, not kept as a miss
+	}
+	cover := ""
+	if ok {
+		cover = c.Cover
+	}
+	_ = f.Store.KeepSongCover(context.WithoutCancel(ctx), key, cover)
+	return cover
+}
+
+// songKey names a song by its title and singers, as written differently on different platforms.
+func songKey(title, artist string) string {
+	t, a := names.Norm(title), names.Norm(artist)
+	if t == "" || a == "" {
+		return ""
+	}
+	return t + "\x00" + a
 }

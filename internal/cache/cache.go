@@ -1,5 +1,6 @@
 // Package cache keeps the online songs that were played, so that asking for one again needs
-// no platform. Songs stay until the limit is reached; then those unused longest make room.
+// no platform. It has no limit of its own: the songs count toward the one every cache shares
+// (package space), and go when that is reached and they were not heard for longest.
 package cache
 
 import (
@@ -13,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,28 +26,16 @@ import (
 
 	mp3 "trackferry/internal/audio"
 	"trackferry/internal/online"
+	"trackferry/internal/space"
 )
 
-// Limits. The limit is in MB; 0 switches the cache off, NoLimit lets it grow.
+// Limits.
 const (
-	NoLimit   = -1
-	DefaultMB = 1024
-	MaxMB     = 100 << 10
-	maxSong   = 200 << 20
-	minSong   = 100 << 10
-	keepFree  = 1 << 30 // left on the disk for everything else
-	maxAsked  = 20
+	maxSong  = 200 << 20
+	minSong  = 100 << 10
+	keepFree = 1 << 30 // left on the disk for everything else
+	maxAsked = 20
 )
-
-// Valid reports whether mb can be a limit.
-func Valid(mb int) bool { return mb >= NoLimit && mb <= MaxMB }
-
-func toBytes(mb int) int64 {
-	if mb == NoLimit {
-		return math.MaxInt64
-	}
-	return int64(mb) << 20
-}
 
 // Opener opens a song's audio at its platform.
 type Opener = func(ctx context.Context, rng string) (*http.Response, error)
@@ -62,10 +50,35 @@ type entry struct {
 
 // Status is what the settings page shows.
 type Status struct {
-	Mounted bool  `json:"mounted"` // on a disk of its own
-	LimitMB int   `json:"limit_mb"`
-	Bytes   int64 `json:"bytes"`
-	Songs   int   `json:"songs"`
+	Mounted   bool     `json:"mounted"`            // on a disk of its own
+	Fallback  string   `json:"fallback,omitempty"` // a disk was mounted but could not be used: why
+	Folder    string   `json:"folder"`             // where the audio really is
+	Index     string   `json:"index"`              // where the list of songs is
+	On        bool     `json:"on"`
+	Bytes     int64    `json:"bytes"`
+	Songs     int      `json:"songs"`
+	FreeBytes int64    `json:"free_bytes,omitempty"` // left on the folder's disk
+	DiskBytes int64    `json:"disk_bytes,omitempty"` // the whole disk
+	Last      *Outcome `json:"last,omitempty"`       // how the last song went, since the start
+}
+
+// Outcome is how keeping one song went.
+type Outcome struct {
+	AtMS   int64  `json:"at_ms"`
+	OK     bool   `json:"ok"`
+	Title  string `json:"title"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Reason is err in words fit for a log or a page: only this package's own reasons are told,
+// other errors may carry the platform's address.
+func Reason(err error) string {
+	for _, e := range []error{ErrFetch, ErrNotAudio, ErrNotMP3, ErrTooSmall, ErrTooBig, ErrShort, ErrDiskFull, ErrWrite} {
+		if errors.Is(err, e) {
+			return err.Error()
+		}
+	}
+	return "原因不明"
 }
 
 // Cache is safe for concurrent use.
@@ -78,16 +91,21 @@ type Cache struct {
 
 	one sync.Mutex // one download at a time
 
-	mu    sync.Mutex
-	limit int64
-	songs map[string]*entry
-	gen   int // raised by Clear: what is being downloaded is no longer wanted
+	// Grew, when set, hears that a song was kept: the shared limit may be passed.
+	Grew func()
+
+	mu       sync.Mutex
+	on       bool
+	songs    map[string]*entry
+	gen      int // raised by Clear: what is being downloaded is no longer wanted
+	fallback string
+	last     *Outcome
 }
 
 // Open reads the cache in dir. The audio is in there too, or in mount if there is one; then
 // what dir still holds from before is removed.
-func Open(dir, mount string, limitMB int, log *slog.Logger) (*Cache, error) {
-	c := &Cache{dir: dir, audio: dir, log: log, free: free, limit: toBytes(limitMB), songs: map[string]*entry{}}
+func Open(dir, mount string, on bool, log *slog.Logger) (*Cache, error) {
+	c := &Cache{dir: dir, audio: dir, log: log, free: free, on: on, songs: map[string]*entry{}}
 	c.read = c.serve
 	if mount != "" {
 		c.audio = mount
@@ -125,12 +143,27 @@ func Open(dir, mount string, limitMB int, log *slog.Logger) (*Cache, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.rename()
-	c.trim(0)
 	c.save()
 	return c, nil
 }
 
 func (c *Cache) mounted() bool { return c.audio != c.dir }
+
+// Unmounted records why a mounted disk is not used.
+func (c *Cache) Unmounted(why string) {
+	c.mu.Lock()
+	c.fallback = why
+	c.mu.Unlock()
+}
+
+// Skipped records a song that was heard but not kept, and why.
+func (c *Cache) Skipped(title, why string) { c.note(title, false, why) }
+
+func (c *Cache) note(title string, ok bool, why string) {
+	c.mu.Lock()
+	c.last = &Outcome{AtMS: time.Now().UnixMilli(), OK: ok, Title: title, Reason: why}
+	c.mu.Unlock()
+}
 
 // file is where a song is. The caller holds the lock.
 func (c *Cache) file(key string) string {
@@ -215,7 +248,7 @@ func keyOf(s online.Saved) string {
 func (c *Cache) Find(asked string) *online.Found {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.limit <= 0 {
+	if !c.on {
 		return nil
 	}
 	var best *entry
@@ -235,7 +268,7 @@ func (c *Cache) Opener(f *online.Found, remote Opener) Opener {
 	key := keyOf(online.Save(f))
 	c.mu.Lock()
 	e := c.songs[key]
-	if e != nil && c.limit > 0 {
+	if e != nil && c.on {
 		e.UsedMS = time.Now().UnixMilli()
 		c.save()
 	} else {
@@ -385,27 +418,29 @@ func (c *Cache) Keep(ctx context.Context, f *online.Found, asked string, remote 
 	c.one.Lock()
 	defer c.one.Unlock()
 	c.mu.Lock()
-	limit, gen, e := c.limit, c.gen, c.songs[key]
+	on, gen, e := c.on, c.gen, c.songs[key]
 	if e != nil {
 		c.answer(e, asked)
 		c.save()
 	}
 	c.mu.Unlock()
-	if limit <= 0 || e != nil {
+	if !on || e != nil {
 		return nil
 	}
 	tmp := filepath.Join(c.audio, key+".part")
 	defer os.Remove(tmp)
-	n, err := c.download(ctx, tmp, min(limit, maxSong), remote)
+	n, err := c.download(ctx, tmp, maxSong, remote)
 	if err != nil {
+		if ctx.Err() == nil {
+			c.note(s.Title, false, Reason(err))
+		}
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gen != gen || n > c.limit { // cleared or made smaller meanwhile
+	if c.gen != gen || !c.on { // cleared or switched off meanwhile
 		return nil
 	}
-	c.trim(n)
 	e = &entry{Song: s, File: freeName(c.audio, s, n, c.taken), Size: n, UsedMS: time.Now().UnixMilli()}
 	c.answer(e, asked)
 	c.songs[key] = e
@@ -413,45 +448,94 @@ func (c *Cache) Keep(ctx context.Context, f *online.Found, asked string, remote 
 	if err := os.Rename(tmp, c.file(key)); err != nil {
 		delete(c.songs, key)
 		c.save()
-		return err
+		c.last = &Outcome{AtMS: time.Now().UnixMilli(), Title: s.Title, Reason: ErrWrite.Error()}
+		return fmt.Errorf("%w：%v", ErrWrite, err)
+	}
+	c.last = &Outcome{AtMS: time.Now().UnixMilli(), OK: true, Title: s.Title}
+	if c.Grew != nil {
+		c.Grew()
 	}
 	return nil
 }
 
+// Why a song was not kept. None carries the platform's address, so they can be logged.
+var (
+	ErrFetch    = errors.New("从平台取音频失败")
+	ErrNotAudio = errors.New("平台没有给出音频")
+	ErrNotMP3   = errors.New("平台给的不是 MP3")
+	ErrTooSmall = errors.New("不到 100 KB，不像整首歌")
+	ErrTooBig   = errors.New("超过单首能存的大小")
+	ErrShort    = errors.New("没有取完整，连接中途断了")
+	ErrDiskFull = errors.New("磁盘剩余不到 1 GB")
+	ErrWrite    = errors.New("写不进缓存目录")
+)
+
 func (c *Cache) download(ctx context.Context, to string, most int64, remote Opener) (int64, error) {
 	resp, err := remote(ctx, "")
 	if err != nil {
-		return 0, err
+		return 0, ErrFetch
 	}
 	defer resp.Body.Close()
-	ctype := resp.Header.Get("Content-Type")
-	size := resp.ContentLength
+	ctype := strings.ToLower(resp.Header.Get("Content-Type"))
+	size := resp.ContentLength // -1: not said (chunked); then a clean end is what counts
 	switch {
 	case resp.StatusCode != http.StatusOK || strings.HasPrefix(ctype, "text/") || strings.Contains(ctype, "json"):
-		return 0, errors.New("来源没有给出音频")
-	case size < minSong || size > most: // an unknown length cannot be checked for being complete
-		return 0, errors.New("来源没有给出合适的长度")
+		return 0, ErrNotAudio
+	case size > most:
+		return 0, ErrTooBig
+	case size >= 0 && size < minSong:
+		return 0, ErrTooSmall
 	}
-	if left, err := c.free(c.audio); err == nil && left < size+keepFree {
-		return 0, errors.New("磁盘空间不多了")
+	need := size
+	if need < 0 {
+		need = 20 << 20
+	}
+	if left, err := c.free(c.audio); err == nil && left < need+keepFree {
+		return 0, ErrDiskFull
+	}
+	var head [1]byte
+	if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
+		return 0, ErrShort
+	}
+	if head[0] != 'I' && head[0] != 0xFF { // ID3 or an MP3 frame
+		return 0, ErrNotMP3
 	}
 	f, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w：%v", ErrWrite, err)
 	}
-	var head [1]byte
-	if _, err = io.ReadFull(resp.Body, head[:]); err == nil && head[0] != 'I' && head[0] != 0xFF { // ID3 or an MP3 frame
-		err = errors.New("来源给的不是 MP3")
+	rest := io.LimitReader(resp.Body, most) // one byte past most: too big
+	if size >= 0 {
+		rest = io.LimitReader(resp.Body, size-1)
 	}
-	var n int64
-	if err == nil {
-		n, err = io.Copy(f, io.MultiReader(bytes.NewReader(head[:]), io.LimitReader(resp.Body, size)))
+	w := &writeErr{w: f}
+	n, err := io.Copy(w, io.MultiReader(bytes.NewReader(head[:]), rest))
+	if e := f.Close(); err == nil && e != nil {
+		w.err, err = e, e
 	}
-	if e := f.Close(); err == nil {
-		err = e
+	switch {
+	case w.err != nil:
+		return n, fmt.Errorf("%w：%v", ErrWrite, w.err)
+	case err != nil || size >= 0 && n != size:
+		return n, ErrShort
+	case n > most:
+		return n, ErrTooBig
+	case n < minSong:
+		return n, ErrTooSmall
 	}
-	if err == nil && n != size {
-		err = errors.New("没有取完整")
+	return n, nil
+}
+
+// writeErr tells a full disk from a broken connection.
+type writeErr struct {
+	w   io.Writer
+	err error
+}
+
+func (w *writeErr) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil {
+		w.err = err
 	}
 	return n, err
 }
@@ -465,26 +549,6 @@ func (c *Cache) answer(e *entry, asked string) {
 	if asked != "" && !slices.Contains(e.Asked, asked) {
 		e.Asked = append(e.Asked, asked)
 		e.Asked = e.Asked[max(0, len(e.Asked)-maxAsked):]
-	}
-}
-
-// trim makes room for extra bytes, dropping what was not used for longest. Nothing goes
-// before the limit is reached.
-func (c *Cache) trim(extra int64) {
-	total := extra
-	keys := make([]string, 0, len(c.songs))
-	for k, e := range c.songs {
-		total += e.Size
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b string) int { return int(min(1, max(-1, c.songs[a].UsedMS-c.songs[b].UsedMS))) })
-	for _, k := range keys {
-		if total <= c.limit {
-			return
-		}
-		total -= c.songs[k].Size
-		os.Remove(c.file(k))
-		delete(c.songs, k)
 	}
 }
 
@@ -509,13 +573,25 @@ func (c *Cache) save() {
 	}
 }
 
-// SetLimit changes the limit; what no longer fits goes at once.
-func (c *Cache) SetLimit(mb int) {
+// SetOn switches keeping songs on or off; off drops what was kept.
+func (c *Cache) SetOn(on bool) {
+	c.mu.Lock()
+	c.on = on
+	c.mu.Unlock()
+	if !on {
+		c.Clear()
+	}
+}
+
+// Items are the songs kept, for the shared limit.
+func (c *Cache) Items() []space.Item {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.limit = toBytes(mb)
-	c.trim(0)
-	c.save()
+	out := make([]space.Item, 0, len(c.songs))
+	for k, e := range c.songs {
+		out = append(out, space.Item{Size: e.Size, Used: time.UnixMilli(e.UsedMS), Drop: func() bool { c.drop(k); return true }})
+	}
+	return out
 }
 
 // Clear drops every song.
@@ -534,13 +610,11 @@ func (c *Cache) Clear() {
 func (c *Cache) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := Status{Mounted: c.mounted(), LimitMB: int(c.limit >> 20), Songs: len(c.songs)}
-	if c.limit == math.MaxInt64 {
-		s.LimitMB = NoLimit
-	}
+	s := Status{Mounted: c.mounted(), Fallback: c.fallback, Folder: real(c.audio), Index: c.index(), On: c.on, Songs: len(c.songs), Last: c.last}
 	for _, e := range c.songs {
 		s.Bytes += e.Size
 	}
+	s.FreeBytes, s.DiskBytes, _ = Space(c.audio)
 	return s
 }
 
@@ -587,4 +661,12 @@ func (c *Cache) Tech(source, id string) (online.Tech, bool) {
 		return online.Tech{}, false
 	}
 	return online.Tech{Format: "mp3", Kbps: m.Kbps, SampleRate: m.SampleRate, Bits: 16}, true
+}
+
+// real is where a folder really is: the 飞牛 app links it to a cache folder of the user's.
+func real(dir string) string {
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return dir
 }

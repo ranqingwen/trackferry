@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"trackferry/internal/feiniu"
+	"trackferry/internal/lists"
 	"trackferry/internal/observe"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -56,8 +56,15 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		Tracks []int64 `json:"track_ids"` // the discovery draw already on screen
 		Title  string  `json:"title"`
 		Artist string  `json:"artist"`
-		Next   bool    `json:"next"` // after the song that is on
-		Last   bool    `json:"last"` // add a library song at the end of the queue
+		Songs  []struct {
+			Key    string `json:"key"`
+			Title  string `json:"title"`
+			Artist string `json:"artist"`
+		} `json:"songs"` // online songs in order, from the search typed as an artist or an album
+		List  string `json:"list"`  // what they are called on the speaker
+		Start int    `json:"start"` // the one of them to begin with
+		Next  bool   `json:"next"`  // after the song that is on
+		Last  bool   `json:"last"`  // add a library song at the end of the queue
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -68,6 +75,10 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Last && (req.Next || req.Source != "track") {
 		writeError(w, http.StatusBadRequest, "bad_source", "只有曲库歌曲可以放到队尾")
+		return
+	}
+	if req.Source == "songs" {
+		s.playSongs(w, r, d, req.List, req.Start, req.Songs)
 		return
 	}
 	if req.Source == "track" {
@@ -145,6 +156,41 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	s.answerRun(w, r, d)(s.Dispatcher.PlayList(r.Context(), d, list, ids, req.Track))
 }
 
+// maxSongs bounds an online list sent to a speaker in one go.
+const maxSongs = 300
+
+// playSongs plays online songs on a speaker in the order the page shows them.
+func (s *Server) playSongs(w http.ResponseWriter, r *http.Request, d store.Device, list string, start int, songs []struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}) {
+	list = strings.TrimSpace(list)
+	if len(songs) == 0 || len(songs) > maxSongs || start < 0 || start >= len(songs) || list == "" || len(list) > 300 {
+		writeError(w, http.StatusBadRequest, "bad_list", "要放的歌说不清")
+		return
+	}
+	items := make([]takeover.Item, 0, len(songs))
+	for _, x := range songs {
+		if x.Key == "" || len(x.Key) > 512 || len(x.Title) > 300 || len(x.Artist) > 300 {
+			writeError(w, http.StatusBadRequest, "bad_list", "列表里有一首歌说不清是哪首")
+			return
+		}
+		items = append(items, takeover.Item{Online: x.Key, Title: x.Title, Artist: x.Artist})
+	}
+	answer := s.answerRun(w, r, d) // who had the speaker, before it changes hands
+	run, err := s.Dispatcher.PlayOnline(r.Context(), d, list, items, start)
+	if errors.Is(err, online.ErrGone) {
+		writeError(w, http.StatusNotFound, "gone", err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
+		return
+	}
+	answer(run, nil)
+}
+
 // afterRandom is how many songs of the library at random follow songs that were not picked as a
 // whole: a single one or the few that happened to be shown. The same on every output.
 const afterRandom = 500
@@ -177,19 +223,41 @@ func (s *Server) collectTracks(w http.ResponseWriter, r *http.Request, source, i
 	switch source {
 	case "favorites":
 		list = "我的收藏"
-		tracks, _ := s.Library.Favorites(0, math.MaxInt)
-		for _, t := range tracks {
+		if s.Lists == nil || s.Lists.Home() != lists.HomeLocal {
+			tracks, _ := s.Library.Favorites(0, math.MaxInt)
+			for _, t := range tracks {
+				ids = append(ids, t.ID)
+			}
+			break
+		}
+		// The songs of the library among them; the online ones play from the list itself.
+		es, err := s.Lists.Favorites(r.Context())
+		if err != nil {
+			listError(w, err)
+			return
+		}
+		slices.Reverse(es)
+		for _, t := range tracksOf(es) {
 			ids = append(ids, t.ID)
 		}
 	case "playlist":
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-		defer cancel()
-		got, all, err := s.Router.Collect(ctx, id)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "feiniu", err.Error())
+		if !s.hasLists(w) {
 			return
 		}
-		list, ids = "歌单“"+got+"”", all
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		l, es, err := s.Lists.Playlist(ctx, id)
+		if err != nil {
+			listError(w, err)
+			return
+		}
+		list = "歌单“" + l.Name + "”"
+		if l.Kind == "chart" {
+			list = l.Name
+		}
+		for _, t := range tracksOf(es) {
+			ids = append(ids, t.ID)
+		}
 	case "artist":
 		list = name + "的歌"
 		for _, t := range s.Library.ArtistTracks(name, math.MaxInt) {
@@ -379,64 +447,6 @@ func (s *Server) deviceMP3(w http.ResponseWriter, r *http.Request, on bool) {
 	d.MP3, d.MP3Off = on, !on
 	s.Log.Info("音箱　改了无损转 MP3", "音箱", d.Name, "打开", on)
 	writeJSON(w, http.StatusOK, s.deviceView(d))
-}
-
-func (s *Server) libraryFavorites(w http.ResponseWriter, r *http.Request) {
-	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
-	ts, n := s.Library.Favorites(from, 60)
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": ts, "total": n})
-}
-
-func (s *Server) libraryPlaylists(w http.ResponseWriter, r *http.Request) {
-	out := []feiniu.Playlist{}
-	linked := s.Router.Lists != nil && s.Router.Lists.Linked()
-	if linked {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		all, err := s.Router.Lists.Playlists(ctx)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "feiniu", "没能读到飞牛音乐的歌单："+err.Error())
-			return
-		}
-		out = append(out, all...)
-	}
-	// Playlists are 飞牛音乐's; a music folder has none, and the page says so rather than "make one".
-	writeJSON(w, http.StatusOK, map[string]any{"playlists": out, "linked": linked})
-}
-
-// libraryPlaylistAdd puts a song into a playlist of 飞牛音乐.
-func (s *Server) libraryPlaylistAdd(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TrackID int64 `json:"track_id"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	changed, err := s.Router.PutIn(ctx, req.TrackID, r.PathValue("guid"))
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "feiniu", "没能加入歌单："+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"changed": changed})
-}
-
-func (s *Server) libraryPlaylist(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	name, ids, err := s.Router.Collect(ctx, r.PathValue("guid"))
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "feiniu", err.Error())
-		return
-	}
-	ts := []store.TrackRow{}
-	for _, id := range ids {
-		if t, ok := s.Library.Track(id); ok {
-			ts = append(ts, t)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "tracks": ts, "total": len(ids)})
 }
 
 // searchPage is how many songs each platform gives the search page at a time.

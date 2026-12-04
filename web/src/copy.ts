@@ -107,6 +107,19 @@ export function day(ms: number, now = Date.now()) {
 }
 
 /** A singer worth showing; folder names and placeholders are not. */
+/** Where one singer ends and the next begins in a credit: the same marks the server splits on. */
+const BETWEEN = /\s*[/&、,，;；|+×]\s*|\s+(?:feat\.?|ft\.?|vs\.?)\s+/i;
+
+/** The singers of a credit, each once: "A;B" and "A feat. B" are A and B. */
+export function singers(name?: string): string[] {
+  const out: string[] = [];
+  for (const x of (name ?? '').split(BETWEEN)) {
+    const n = singer(x);
+    if (n && !out.some((y) => y.toLowerCase() === n.toLowerCase())) out.push(n);
+  }
+  return out;
+}
+
 export function singer(name?: string) {
   const n = (name ?? '').trim();
   return /^(downloads?|unknown( artist)?|music|track\s*\d*|未知(歌手|艺术家|艺人)?|佚名|下载)$/i.test(n) ? '' : n;

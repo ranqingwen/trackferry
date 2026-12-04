@@ -2,7 +2,11 @@
 !go.mod
 !go.sum
 !VERSION
-!dist/
+# 发版镜像只用这几个文件；dist/ 里其余的历史产物不进构建上下文
+!dist/ca-certificates.crt
+!dist/amd64/trackferry
+!dist/arm64/trackferry
+!dist/arm/trackferry
 !build/run/
 !cmd/
 !internal/

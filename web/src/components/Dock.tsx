@@ -15,6 +15,7 @@ const draw = (d: string) => <svg viewBox="0 0 24 24" width="25" height="25" fill
 const items: { page: Page; label: string; icon: ReactNode }[] = [
   { page: 'home', label: '此刻', icon: draw('M3 14.5c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0M3 18.5c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0M9.5 10.8V4.2l6 1.6v2.6l-6-1.6') },
   { page: 'library', label: '曲库', icon: draw('M4 4.5v15M8.5 4.5v15M13 5.2l3.4-.9 4 14.3-3.4 1z') },
+  { page: 'charts', label: '榜单', icon: draw('M4 20V13M9.5 20V8M15 20v-5M20.5 20V4M3 20.5h18') },
   { page: 'more', label: '更多', icon: draw('M5.5 5.5h4v4h-4zM14.5 5.5h4v4h-4zM5.5 14.5h4v4h-4zM14.5 14.5h4v4h-4z') },
 ];
 /** The tab a page belongs to. */
@@ -51,7 +52,7 @@ function NowBar({ devices, navigate, wide }: { devices: Device[]; navigate: Nav;
       <SwitchOutput key={d.id} source={d.id} devices={devices} className="nowbar-btn nowbar-switch" />
       <button type="button" className="nowbar-btn" disabled={busy} onClick={() => press(d.playing ? 'pause' : 'play')} aria-label={d.playing ? '暂停' : '播放'}>{d.waiting ? <span className="spinner spinner-tiny" /> : <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d={d.playing ? 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' : 'M8 5.2v13.6L19 12z'} /></svg>}</button>
       <button type="button" className="nowbar-btn nowbar-next" disabled={busy || (d.id === HERE && h.songs.length < 2)} onClick={() => press('next')} aria-label="下一首"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M4 6v12l8-6zM12 6v12l8-6z" /></svg></button>
-      {wide && level !== null && level >= 0 && <Level key={d.id} value={level} onSet={turn} />}
+      {wide && level !== null && level >= 0 && <Level key={`level:${d.id}`} value={level} onSet={turn} />}
     </div>
   );
 }

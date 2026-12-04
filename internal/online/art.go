@@ -20,7 +20,7 @@ import (
 // platforms' own image hosts are ever fetched, so an ID cannot point the server anywhere else.
 const NetCover = "net-"
 
-var coverHosts = []string{".kuwo.cn", ".kugou.com", ".migu.cn", ".126.net"}
+var coverHosts = []string{".kuwo.cn", ".kugou.com", ".migu.cn", ".126.net", ".gtimg.cn"} // .gtimg.cn: QQ 音乐's album pictures
 
 func allowedArt(u string) bool {
 	p, err := url.Parse(u)
@@ -215,7 +215,7 @@ func (s *Service) wait(ctx context.Context, name string) error {
 }
 
 func (s *Service) source(name string) (Source, bool) {
-	for _, e := range s.srcs {
+	for _, e := range s.all() {
 		if e.src.Name() != name {
 			continue
 		}
@@ -256,7 +256,7 @@ func (s *Service) Lookup(ctx context.Context, title, artist string, durationMS i
 	if names.Norm(title) == "" || names.Norm(artist) == "" {
 		return Candidate{}, false
 	}
-	for _, e := range s.srcs {
+	for _, e := range s.all() {
 		if _, ok := s.source(e.src.Name()); !ok || skip != nil && skip(e.src.Name()) {
 			continue
 		}

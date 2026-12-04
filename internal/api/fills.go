@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +40,9 @@ func (s *Server) netCover(w http.ResponseWriter, r *http.Request, id string) {
 // A miss is asked for again after this; lyrics found are kept.
 const onlineLyricsAgain = 3 * 24 * time.Hour
 
-// onlineLyrics gets an online song's lyrics: ?key=. Kept once found, misses for a while.
+// onlineLyrics gets an online song's lyrics: ?key=. Its own platform first; when that has none,
+// the same way a library song's are found: the library's copy of the song, then the other
+// platforms. Kept once found, misses for a while.
 func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
 	source, _, ok := strings.Cut(key, ":")
@@ -46,24 +50,84 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "要 key")
 		return
 	}
-	if text, at, ok, err := s.Store.OnlineLyrics(r.Context(), key); err == nil && ok && (text != "" || time.Since(at) < onlineLyricsAgain) {
-		writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": source})
+	if text, from, at, ok, err := s.Store.OnlineLyrics(r.Context(), key); err == nil && ok && (text != "" || time.Since(at) < onlineLyricsAgain) {
+		writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": elsewhere(from, source)})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	text, err := s.Router.Online.Lyrics(ctx, key)
+	from := source
 	switch {
 	case err == nil, errors.Is(err, online.ErrNoLyrics):
-		_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text)
 	case errors.Is(err, online.ErrGone):
 		writeError(w, http.StatusNotFound, "gone", err.Error())
 		return
 	default:
-		writeError(w, http.StatusBadGateway, "no_lyrics", "歌词暂时读不到")
+		text = "" // its platform cannot be reached now: the others may have them
+	}
+	if strings.TrimSpace(text) == "" {
+		text, from = s.lyricsElsewhere(ctx, key, source)
+	}
+	if text == "" && (err != nil && !errors.Is(err, online.ErrNoLyrics) || ctx.Err() != nil) {
+		writeError(w, http.StatusBadGateway, "no_lyrics", "歌词暂时读不到") // not kept: asked again next time
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": source})
+	_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
+	writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": elsewhere(from, source)})
+}
+
+// lyricsElsewhere finds an online song's lyrics where it did not come from: the library's
+// copy of the same song, then the other platforms. from is "library" or the platform.
+func (s *Server) lyricsElsewhere(ctx context.Context, key, source string) (text, from string) {
+	c, ok := s.Router.Online.Song(key)
+	if !ok {
+		return "", ""
+	}
+	if t, ok := s.Library.Locate(c.Title, c.Artist); ok {
+		if text, err := s.trackLyrics(ctx, t); err == nil && strings.TrimSpace(text) != "" {
+			return text, "library"
+		}
+	}
+	if s.Fill == nil || !s.Fill.On(ctx) {
+		return "", ""
+	}
+	return s.Fill.LookLyrics(ctx, c.Title, c.Artist, c.Duration.Milliseconds(), source)
+}
+
+// elsewhere is where lyrics came from when not from the song's own platform, else "".
+func elsewhere(from, source string) string {
+	if from == source {
+		return ""
+	}
+	return from
+}
+
+// findCover is the cover a song shows when where it came from has none, by its names:
+// ?title=&artist=&album=&duration_ms=, and quick=1 to only look at what is already known (the
+// library, covers found before), as lists do. It sends the picture's own address, or 404.
+func (s *Server) findCover(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	title, artist := q.Get("title"), q.Get("artist")
+	if title == "" || artist == "" || len(title)+len(artist)+len(q.Get("album")) > 600 || s.Fill == nil {
+		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
+		return
+	}
+	ms, _ := strconv.ParseInt(q.Get("duration_ms"), 10, 64)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	id := s.Fill.SongCover(ctx, title, artist, q.Get("album"), ms, q.Get("quick") == "1")
+	if id == "" {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
+		return
+	}
+	size := q.Get("size")
+	if size != "160" && size != "600" && size != "1024" {
+		size = "600"
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.Redirect(w, r, "/api/cover/"+url.PathEscape(id)+"?size="+size, http.StatusFound)
 }
 
 func (s *Server) fillStatus(ctx context.Context) *fill.Status {

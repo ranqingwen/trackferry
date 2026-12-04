@@ -15,7 +15,7 @@ import { HERE } from '../ear';
 import { useEar } from '../outputs';
 import { serverNow, useLive } from '../live';
 import { stepLabel, stopLabel } from '../route';
-import { fishPicture, songPicture, useBackdrop } from '../stage/Stage';
+import { fishPicture, playingPicture, useBackdrop } from '../stage/Stage';
 import { after, fromCommand, fromFlow, fromPush, phase, type Story } from '../story';
 
 /** Where time went, and where to look. */
@@ -135,7 +135,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
 
   const r = story?.route && story.decided !== null && t >= story.decided ? story.route : null;
   const song = r && r.decision !== 'native' ? r : null;
-  useBackdrop(song ? songPicture({ title: song.title, artist: song.artist, cover: song.cover }, 600) : fishPicture);
+  useBackdrop(song ? playingPicture(song, 600) : fishPicture);
 
   const pulses = Object.values(live.pulses);
   const ears = pulses.filter((p) => p.state === 'listening' && (!ear || p.device_id === ear));

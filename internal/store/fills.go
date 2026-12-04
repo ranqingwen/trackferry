@@ -9,24 +9,47 @@ import (
 
 const maxOnlineLyrics = 20_000
 
-// OnlineLyrics is what was kept for an online song: lyrics, or "" for a miss, and when.
-func (s *Store) OnlineLyrics(ctx context.Context, key string) (text string, at time.Time, ok bool, err error) {
+// OnlineLyrics returns an online song's kept lyrics and the platform they came from; ok is
+// false when none were kept. Empty lyrics are a miss kept at that time.
+func (s *Store) OnlineLyrics(ctx context.Context, key string) (text, from string, at time.Time, ok bool, err error) {
 	var ms int64
-	err = s.rd.QueryRowContext(ctx, `SELECT lyrics, fetched_ms FROM online_lyrics WHERE key = ?`, key).Scan(&text, &ms)
+	err = s.rd.QueryRowContext(ctx, `SELECT lyrics, lyrics_from, fetched_ms FROM online_lyrics WHERE key = ?`, key).Scan(&text, &from, &ms)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", time.Time{}, false, nil
+		return "", "", time.Time{}, false, nil
 	}
-	return text, time.UnixMilli(ms), err == nil, err
+	return text, from, time.UnixMilli(ms), err == nil, err
 }
 
-// KeepOnlineLyrics stores an online song's lyrics; "" keeps a miss.
-func (s *Store) KeepOnlineLyrics(ctx context.Context, key, text string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO online_lyrics(key, lyrics, fetched_ms) VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET lyrics = excluded.lyrics, fetched_ms = excluded.fetched_ms`, key, text, time.Now().UnixMilli()); err != nil {
+// KeepOnlineLyrics stores an online song's lyrics and where they came from; "" keeps a miss.
+func (s *Store) KeepOnlineLyrics(ctx context.Context, key, text, from string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO online_lyrics(key, lyrics, lyrics_from, fetched_ms) VALUES (?, ?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET lyrics = excluded.lyrics, lyrics_from = excluded.lyrics_from, fetched_ms = excluded.fetched_ms`, key, text, from, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM online_lyrics WHERE key IN (
 		SELECT key FROM online_lyrics ORDER BY fetched_ms DESC LIMIT -1 OFFSET ?)`, maxOnlineLyrics)
+	return err
+}
+
+// SongCover returns the cover kept for a song by its names; ok is false when none was looked
+// for. An empty cover is a miss kept at that time.
+func (s *Store) SongCover(ctx context.Context, key string) (cover string, at time.Time, ok bool, err error) {
+	var ms int64
+	err = s.rd.QueryRowContext(ctx, `SELECT cover, tried_ms FROM song_covers WHERE key = ?`, key).Scan(&cover, &ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, false, nil
+	}
+	return cover, time.UnixMilli(ms), err == nil, err
+}
+
+// KeepSongCover stores what was found for a song by its names; "" keeps a miss.
+func (s *Store) KeepSongCover(ctx context.Context, key, cover string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO song_covers(key, cover, tried_ms) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET cover = excluded.cover, tried_ms = excluded.tried_ms`, key, cover, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM song_covers WHERE key IN (
+		SELECT key FROM song_covers ORDER BY tried_ms DESC LIMIT -1 OFFSET ?)`, maxOnlineLyrics)
 	return err
 }
 

@@ -114,7 +114,7 @@ fnpack cert import -key developer.key -crt developer.crt
 
 ```ini
 appname=trackferry              # 唯一标识，决定 /var/apps/trackferry；永远不改
-version=1.14.0                  # scripts/release.sh 写，必须和 VERSION 一致、只增不减
+version=1.15.0                  # scripts/release.sh 写，必须和 VERSION 一致、只增不减
 display_name=TrackFerry
 platform=x86                    # build.sh 按架构改成 x86 / arm
 source=thirdparty
@@ -125,7 +125,7 @@ install_type=                   # 空：安装时由用户选存储空间，数�
 disable_authorization_path=false # 要「授权目录」：另设缓存目录时靠它
 desktop_uidir=ui
 desktop_applaunchname=trackferry.Application
-changelog=1.14.0：……            # 应用中心显示，一两句用户看得懂的话
+changelog=1.15.0：……            # 应用中心显示，一两句用户看得懂的话
 ```
 
 ---
@@ -278,8 +278,11 @@ sudo -u trackferry env TRACKFERRY_CONFIG=/var/apps/trackferry/var/data/config.ya
 
 刷新页面会重新出现设置密码页和新的初始化码。`初始化码.txt` 里也写着这条命令。
 
-**设置页里找不到"检查更新"**
-正常。这个装法的升级归应用中心管，程序内的自更新是关的，理由见下面「更新」一节。
+**「设置 → 关于」里没有“更新”按钮**
+正常。这个装法照常检查新版本，但升级归应用中心管，程序内的自更新是关的，理由见下面「更新」一节。
+
+**「设置 → 曲库」里音乐文件夹打不开**
+正常。应用包不挂载音乐文件夹，这一项一直是关的。曲库用飞牛音乐，或 Navidrome、Jellyfin、Emby，可以同时开几个。
 
 **和 Docker 版能不能共存**
 不能同时跑——都占 18561。换过来时先 `docker stop trackferry && docker rm trackferry`。
@@ -344,12 +347,12 @@ fi
 和 `build.sh` 都会核对；程序里的 `main.version` 也来自同一个值。所以三处永远是同一个数字：
 
 ```
-VERSION              1.14.0
-manifest version=    1.14.0
-trackferry version   1.14.0（commit 也写进去）
+VERSION              1.15.0
+manifest version=    1.15.0
+trackferry version   1.15.0（commit 也写进去）
 ```
 
-升级时数据全部保留：管理密码、小米账号关联、曲库索引、音箱设置，以及你授权出去的缓存目录。
+升级时数据全部保留：管理密码、小米账号关联、曲库服务器的连接、曲库索引、收藏和歌单、音箱设置，以及你授权出去的缓存目录。
 
 ---
 

@@ -4,7 +4,7 @@ TrackFerry 可以把每台音箱的真实状态实时给 Home Assistant：在放
 
 ## 打开
 
-1. “设置 → Home Assistant”打开开关，点“生成令牌”。令牌只显示一次。
+1. “设置 → 设备与安全 → Home Assistant”打开开关，点“生成令牌”。令牌只显示一次。
 2. 按下面的步骤装好集成，在“设置 → 设备与服务 → 添加集成”里选 TrackFerry，填服务地址（与管理页相同，默认 `http://<NAS 地址>:18561`）和令牌。
 3. 逐台确认对应的已有音箱。能认出来的已填好，选好后实体归到那台音箱的设备下；留空则单独建一台。以后可以在集成的选项里改。
 
@@ -21,7 +21,7 @@ TrackFerry 可以把每台音箱的真实状态实时给 Home Assistant：在放
 
 令牌只能用于 `/api/ha/` 下的接口，不能登录管理页。换新令牌或关闭开关时，已有连接立即断开。关闭时这些接口一律返回 404。
 
-只有状态为“观察”或“接管”的音箱会给出状态、接受控制；“关闭”的音箱只列出名字，`state` 为 `off`。
+只有设为“观察”或“接管”的音箱会给出状态、接受控制；“不接入”的音箱只列出名字，`state` 为 `off`。
 
 ## 接口
 
@@ -110,12 +110,12 @@ TrackFerry 可以把每台音箱的真实状态实时给 Home Assistant：在放
 | `state` | `playing`、`paused`、`idle`、`off` |
 | `activity` | `starting` 正在起播，`talking` 有人在和小爱说话，`resuming` 正在续播，其余为 null |
 | `source_kind` | `trackferry` 我们放的，`xiaoai` 小爱自己放的，`unknown` 分不出，没有在放为 null |
-| `source` | `library`、`kuwo`、`kugou`、`migu` |
+| `source` | `library` 曲库；在线歌为平台名，如 `kuwo`、`kugou`、`migu`、`netease`；Subsonic 服务器的歌为 `subsonic-<id>` |
 | `play_id` | 一次播放的编号。同一首歌再放一遍也会变 |
 | `title` · `artist` · `album` · `track_id` | 只有我们放的才有；小爱自己放的为 null，不猜 |
 | `duration_ms` · `position_ms` · `position_updated_at` · `playback_rate` | 当前进度 = `position_ms` + （现在 − `position_updated_at`）× `playback_rate` |
 | `volume` · `muted` | 起播时的短暂静音不算，给的是听的人设定的音量 |
-| `cover` · `cover_version` · `cover_colors` | 曲库里的歌才有封面；`cover_version` 变了才需要重新取；主色最多 3 个，稍后补发，也可能为空 |
+| `cover` · `cover_version` · `cover_colors` | 没有封面的歌为 null；`cover_version` 变了才需要重新取；主色最多 3 个，稍后补发，也可能为空 |
 | `lyrics` | 曲库里的歌才有地址，歌词本身可能为空 |
 | `last_request` | 这台音箱最近一次点歌或播放控制的口令，`at` 是说话的时间；重启后为 null |
 | `stale` | 超过 30 秒没有读到音箱状态 |

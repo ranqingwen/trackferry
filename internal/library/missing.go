@@ -15,10 +15,18 @@ type Missing struct {
 	Plays  int    `json:"plays"`
 	LastMS int64  `json:"last_ms"`
 	Owned  bool   `json:"owned"` // in the library by now
+	// Lists are the 网易云 playlists copied here that hold it; a song only they hold has no plays.
+	Lists []string `json:"lists,omitempty"`
 }
 
 // Has reports whether a song is in the library: by title and any of its singers.
 func (l *Library) Has(title, artist string) bool {
+	_, ok := l.Locate(title, artist)
+	return ok
+}
+
+// Locate finds a song of the library by title and any of its singers, the same version.
+func (l *Library) Locate(title, artist string) (store.TrackRow, bool) {
 	plain, _ := names.SplitTitle(title)
 	singers := names.Artists(artist)
 	if len(singers) == 0 {
@@ -28,12 +36,14 @@ func (l *Library) Has(title, artist string) bool {
 		for _, a := range singers {
 			for _, m := range l.Song(t, a, title).Matches {
 				if sameVersion(m.Title+" "+m.Album, title) {
-					return true
+					if row, ok := l.Track(m.ID); ok {
+						return row, true
+					}
 				}
 			}
 		}
 	}
-	return false
+	return store.TrackRow{}, false
 }
 
 // sameVersion: "晴天 (Live)" is not had by having "晴天".

@@ -18,6 +18,7 @@ import { seedPublicURL } from './publicurl';
 const load = {
   tv: () => import('./components/TVDevices'), welcome: () => import('./pages/Onboarding'), flow: () => import('./pages/FlowPage'), say: () => import('./pages/Say'),
   search: () => import('./pages/Search'), more: () => import('./pages/More'), library: () => import('./pages/Library'), speakers: () => import('./pages/Speakers'), account: () => import('./pages/Account'),
+  charts: () => import('./pages/Charts'),
 };
 type Loaded = { [K in keyof typeof load]?: Awaited<ReturnType<(typeof load)[K]>> };
 const got: Loaded = {};
@@ -34,6 +35,7 @@ const tabs: { page: Page; label: string }[] = [
   { page: 'home', label: '此刻' },
   { page: 'search', label: '搜索' },
   { page: 'library', label: '曲库' },
+  { page: 'charts', label: '榜单' },
   { page: 'flow', label: '流转' },
   { page: 'say', label: '怎么说' },
   { page: 'speakers', label: '音箱' },
@@ -184,6 +186,7 @@ function Inner() {
         {place.page === 'say' && got.say && <got.say.Say navigate={navigate} />}
         {place.page === 'library' && got.library && <got.library.Library place={place} devices={data.devices} navigate={navigate} />}
         {place.page === 'speakers' && got.speakers && <got.speakers.Speakers account={data.account} devices={data.devices} takeoverSupported={data.takeoverSupported} onDevices={onDevices} onRescan={relink} />}
+        {place.page === 'charts' && got.charts && <got.charts.Charts at={place.id} devices={data.devices} navigate={navigate} />}
         {place.page === 'tv' && got.tv && <got.tv.TVDevices onPair={() => setPairing(true)} />}
         {place.page === 'account' && got.account && (
           <got.account.Account key={String(scanOnAccount)} account={data.account} build={session.build} startScanning={scanOnAccount} onChanged={refresh} onLogout={logout} />

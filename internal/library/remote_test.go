@@ -11,6 +11,7 @@ import (
 )
 
 type fakeRemote struct {
+	FeiniuAPI
 	linked bool
 	songs  []feiniu.Song
 	total  int
@@ -50,7 +51,7 @@ func TestRemoteReplacesFiles(t *testing.T) {
 	}
 	f.songs = append(f.songs, song(900, "不支持", "甲", "/vol1/1000/音乐/x.dsf"))
 	f.total = len(f.songs)
-	l.Remote = f
+	l.Servers = []Server{Feiniu{f}}
 	f.err = errors.New("down")
 	if err := l.Scan(ctx); err == nil || l.Size() != 1 {
 		t.Fatalf("a failed sync must keep the index: %v %d", err, l.Size())
@@ -84,7 +85,7 @@ func TestUnchangedSyncWritesNothingAndCutShortSyncHeals(t *testing.T) {
 		f.songs = append(f.songs, song(i, fmt.Sprint("歌", i), "甲", "/vol1/1000/音乐/x.flac"))
 	}
 	f.total = 450
-	l.Remote = f
+	l.Servers = []Server{Feiniu{f}}
 	if err := l.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestRemoteSaysWhyASongIsLeftOut(t *testing.T) {
 		song(4, "", "甲", ""),
 	}}
 	f.total = len(f.songs)
-	l.Remote = f
+	l.Servers = []Server{Feiniu{f}}
 	if err := l.Scan(ctx); err != nil || l.Size() != 1 {
 		t.Fatal(err, l.Size())
 	}
@@ -143,7 +144,7 @@ func TestFeiniuOffKeepsItsSongs(t *testing.T) {
 	ctx := context.Background()
 	l, _ := newLib(t, map[string][]byte{"a/甲 - 本地.mp3": id3("本地", "甲")})
 	f := &fakeRemote{linked: true, songs: []feiniu.Song{song(1, "一", "乙", "/vol1/1000/音乐/x.flac"), song(2, "二", "乙", "/vol1/1000/音乐/x.flac")}, total: 2}
-	l.Remote = f
+	l.Servers = []Server{Feiniu{f}}
 	if err := l.Scan(ctx); err != nil || l.Size() != 2 {
 		t.Fatal(err, l.Size())
 	}
@@ -164,6 +165,9 @@ func TestFeiniuOffKeepsItsSongs(t *testing.T) {
 	}
 	if err := l.Scan(ctx); err != nil || l.Size() != 1 {
 		t.Fatalf("飞牛 off, folder on: %v %d", err, l.Size())
+	}
+	if err := l.SetFolder(ctx, false); err != nil {
+		t.Fatal(err)
 	}
 	if err := l.SetFeiniu(ctx, true); err != nil {
 		t.Fatal(err)

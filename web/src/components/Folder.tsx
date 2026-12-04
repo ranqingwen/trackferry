@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, type LibrarySources, type LibraryStatus, type MusicFolder } from '../api';
+import { api, ApiError, reportOf, songsIn, type LibrarySources, type LibraryStatus, type MusicFolder } from '../api';
 import { SOURCES_CHANGED, sourcesChanged } from './Feiniu';
 import { Notice } from './Notice';
 import { Pick } from './Pick';
@@ -7,7 +7,7 @@ import { Setting, type Light } from './Setting';
 import { SourceIcon } from './SourceIcon';
 import { clock, day } from '../copy';
 
-/** The mounted music folder: the other source of the library, never together with 飞牛音乐. */
+/** The mounted music folder: a source of the library, alone or with music servers. */
 export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const [lib, setLib] = useState<LibraryStatus | null>(null);
   const [folder, setFolder] = useState<MusicFolder | null>(null);
@@ -40,12 +40,13 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
 
   const packaged = use?.folder_why === 'packaged';
   const notDocker = use?.folder_why === 'not_docker';
-  const feiniu = !!use?.feiniu;
   const serving = !!use?.folder;
   const missing = !folder || folder.error === 'missing' || use?.folder_why === 'missing';
   const empty = !missing && folder!.readable && folder!.top_level_entries === 0;
-  const last = lib?.last?.source === 'files' ? lib.last : null;
-  const report = running && lib?.progress?.source === 'files' ? lib.progress : last;
+  const last = reportOf(lib?.last, 'files');
+  const report = running && reportOf(lib?.progress, 'files') || last;
+  const many = (use?.order.length ?? 0) > 1;
+  const own = many ? songsIn(last) : lib?.tracks ?? 0;
   const problems = (report?.roots ?? []).reduce((a, r) => a + r.unreadable + (r.error ? 1 : 0), 0);
   const light: Light | null = !lib || !use ? null
     : !serving || missing || empty ? 'off'
@@ -60,7 +61,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     try { await api.scanLibrary(); await load(); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
   const forget = async () => {
-    if (!confirm(`把曲库里的 ${n(lib.tracks)} 首歌清掉？文件夹挂回来后重新扫描会再读进来。`)) return;
+    if (!confirm(`把曲库里来自文件夹的 ${n(own)} 首歌清掉？文件夹挂回来后重新扫描会再读进来。`)) return;
     setBusy(true);
     try { await api.forgetEmpty(); await load(); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -84,26 +85,24 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     }
   };
   const on = flip ?? serving;
-  // 开不了的三种情况，各说各的原因；开关灰掉，原因就写在标题下面。
-  const locked = packaged || notDocker || missing || feiniu;
+  // 开不了的三种情况，各说各的原因；开关灰掉，原因就写在标题下面。文件夹可以和服务器一起开。
+  const locked = packaged || notDocker || missing;
   const state = packaged ? '应用包里用不了'
     : notDocker ? '仅限 Docker'
     : missing ? '没有挂载'
-    : feiniu ? '飞牛音乐在用'
     : !serving ? '已关'
     : !folder!.readable ? '读不了'
     : empty ? '目录是空的'
     : running ? '正在扫描'
-    : `${n(lib.tracks)} 首`;
-  const says = packaged ? '飞牛应用包读不到 NAS 上的文件夹，曲库请用上面的飞牛音乐'
+    : `${n(own)} 首`;
+  const says = packaged ? '飞牛应用包读不到 NAS 上的文件夹，曲库请用上面的音乐服务器'
     : notDocker ? '音乐文件夹只在 Docker 部署里能用：在 compose.yaml 里挂上音乐目录后打开'
     : missing ? '只有 Docker 部署、在 compose.yaml 里挂上音乐目录后才能打开'
-    : feiniu ? '和飞牛音乐二选一：要用文件夹，先关掉上面的飞牛音乐'
     : !serving ? '打开后扫描挂进来的音乐目录，读标签、封面和歌词'
     : !folder!.readable ? '目录在，但程序没有读取权限'
     : empty ? '已经挂上，放歌进去就会扫到'
     : '读标签、内嵌封面、同目录的 cover.jpg 和 .lrc 歌词';
-  const none = !use.feiniu && !use.folder;
+  const none = use.order.length === 0;
 
   return (
     <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
@@ -118,11 +117,11 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
             <p className="hint">有几个文件夹就分别挂到 /music 下的不同名字，比如 /vol2/1000/Live:/music/现场:ro，每个会单独统计。</p>
           </details>
         )}
-        {none && <p className="st-note">飞牛音乐和音乐文件夹都关着：曲库现在是空的，点歌只会去线上找。</p>}
+        {none && <p className="st-note">曲库的来源都关着：曲库现在是空的，点歌只会去线上找。</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
       </>}>
-      {serving && empty && lib.tracks > 0 && lib.empty_since ? (
-        <Notice tone="warn" title={`曲库里还留着 ${n(lib.tracks)} 首歌`}>
+      {serving && empty && own > 0 && lib.empty_since ? (
+        <Notice tone="warn" title={`曲库里还留着 ${n(own)} 首文件夹里的歌`}>
           <p>{day(lib.empty_since)} {clock(lib.empty_since).slice(0, 5)} 起这个文件夹就读不到歌了。可能是网络共享掉线，所以先不删；连续 24 小时都是空的才自动清掉。确实不要了可以现在清。</p>
           <div className="notice-actions"><button className="btn btn-small" disabled={busy || running} onClick={forget}>现在清掉</button></div>
         </Notice>
@@ -132,7 +131,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
           {!folder.readable && <Notice tone="error" title="程序读不了这个文件夹"><p>{folder.error}。确认挂载的目录对容器的运行身份（PUID/PGID）可读。</p></Notice>}
           {folder.readable && !folder.read_only && <Notice tone="warn" title="挂载成了可写"><p>TrackFerry 不会改动你的音乐，但建议在挂载路径末尾加上 :ro。</p></Notice>}
           <dl className="tally">
-            <div><dd className="num">{n(running ? lib.seen : lib.tracks)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
+            <div><dd className="num">{n(running ? (many ? songsIn(report) : lib.seen) : own)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
             <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>
             {!running && last?.finished_ms ? <div><dd className="num">{clock(last.finished_ms).slice(0, 5)}</dd><dt>{day(last.finished_ms)}扫描</dt></div> : null}
             {!running && last && last.added > 0 ? <div><dd className="num">{n(last.added)}</dd><dt>首新读到</dt></div> : null}

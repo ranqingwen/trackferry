@@ -2,18 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type CacheStatus, type FillStatus, type Quality, type SourceHealth } from '../api';
 import { clock } from '../copy';
 import { Pick } from './Pick';
-import { Setting, WavesIcon, type Light } from './Setting';
+import { size } from './Storage';
+import { openSetting, Setting, WavesIcon, type Light } from './Setting';
 import { Netease } from './Netease';
 import { SourceIcon } from './SourceIcon';
 import { ms, stopLabel } from '../route';
 
-function size(bytes: number) {
-  const mb = bytes / 2 ** 20;
-  return mb < 1024 ? `${Math.round(mb)} MB` : `${+(mb / 1024).toFixed(1)} GB`;
-}
 
-/** The cache's limit that is none. */
-const NO_LIMIT = -1;
 
 export function Sources({ onLight }: { onLight: (l: Light) => void }) {
   const [sources, setSources] = useState<SourceHealth[]>([]);
@@ -39,24 +34,13 @@ export function Sources({ onLight }: { onLight: (l: Light) => void }) {
     }
   };
   const [cache, setCache] = useState<CacheStatus | null>(null);
-  const [clearing, setClearing] = useState(false);
   useEffect(() => { api.cache().then(setCache).catch(() => {}); }, []); // not there: nothing to show
-  const change = async (by: Promise<CacheStatus>) => {
-    try {
-      setCache(await by);
-      setClearing(false);
-      setError(null);
-    } catch (e) {
-      setError((e as ApiError).message);
-    }
-  };
-  const limit = (mb: number) => change(api.setCache(mb));
   const on = sources.filter((s) => s.enabled).length;
   const down = (s: SourceHealth) => s.enabled && (s.open_until_ms ?? 0) > Date.now();
   const light: Light | null = !sources.length ? null : sources.some(down) ? 'warn' : on ? 'ok' : 'off';
   useEffect(() => { if (light) onLight(light); }, [light, onLight]);
   return (
-    <Setting id="sources" icon={<WavesIcon />} title="线上音源" says="曲库没有时一起问，只放能完整听的" light={light ?? 'off'} state={sources.length ? on ? `启用 ${on} 个` : '都关着' : undefined}>
+    <Setting id="sources" icon={<WavesIcon />} title="线上音源" says="曲库里没有的歌到这里找：开着的一起问，用排在前面、能完整听的那家（Subsonic 服务器排最前）" light={light ?? 'off'} state={sources.length ? on ? `启用 ${on} 个` : '都关着' : undefined}>
       <ul className="sources">
         {sources.map((s, i) => {
           const all = s.ok + s.failed;
@@ -91,15 +75,10 @@ export function Sources({ onLight }: { onLight: (l: Light) => void }) {
       )}
       {cache && (
         <div className="kept">
-          <div><b>听过的歌留一份</b><small>{cache.limit_mb ? <>已存 <span className="num">{cache.songs}</span> 首，{size(cache.bytes)}。{cache.limit_mb === NO_LIMIT ? '不会删，磁盘只剩 1 GB 时不再存新的。' : '没存满不会删，满了先删最久没听的。'}{cache.mounted ? '放在挂载的缓存盘' : '放在 data/cache'}</> : '已关闭，每次都从线上取'}</small></div>
-          <Pick label="缓存上限" value={cache.limit_mb} onPick={limit}
-            choices={[...[...new Set([0, 1024, 2048, 5120, 10240, 20480, 51200, Math.max(0, cache.limit_mb)])].sort((a, b) => a - b), NO_LIMIT].map((m) => ({ value: m, label: m === NO_LIMIT ? '不限' : m ? `最多 ${size(m * 2 ** 20)}` : '关闭' }))} />
-          {cache.songs > 0 && (clearing
-            ? <span className="kept-sure"><button className="btn btn-small btn-danger" onClick={() => change(api.clearCache())}>清空</button><button className="btn btn-small btn-quiet" onClick={() => setClearing(false)}>取消</button></span>
-            : <button className="btn btn-small btn-quiet" onClick={() => setClearing(true)}>清空</button>)}
+          <div><b>听过的歌留一份</b><small>{cache.on ? <>音箱放线上的歌满 20 秒就整首存一份，下次直接从家里放。已存 <span className="num">{cache.songs}</span> 首，{size(cache.bytes)}{cache.fallback ? '；缓存盘写不进去，暂时放在数据目录' : ''}</> : '已关闭，每次都从线上取'}。和转码、封面共用一个缓存上限，存在哪、占多少，在“缓存与空间”里看和改</small></div>
+          <button className="btn btn-small btn-quiet" onClick={() => { openSetting('storage'); requestAnimationFrame(() => document.getElementById('set-storage')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>去看看</button>
         </div>
       )}
-      {cache && cache.limit_mb !== 0 && <p className="hint cache-note">缓存只为自家音箱少走一趟网络，存下的歌请只在家里自己听，不要拷出去传播或用作他途。登录网易云后靠会员放的歌也会留一份，会员到期后这些缓存仍在本地，是否继续保留请自行斟酌。音乐版权归词曲作者、唱片公司和平台所有，请尊重版权、支持正版。</p>}
       {error && <p className="field-error">{error}</p>}
     </Setting>
   );

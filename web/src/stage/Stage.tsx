@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Water, type Picture } from './water';
-import { art, coverURL } from './art';
+import { art, coverURL, findCoverURL } from './art';
 import { bendGlass } from './bend';
 import fish from '../assets/brand/fish.webp';
 
@@ -9,6 +9,12 @@ export const fishPicture: Picture = { src: fish, fallback: fish, cutout: true };
 export function songPicture(s: { title?: string; artist?: string; cover?: string }, size: 600 | 1024 = 600): Picture {
   const fallback = art(s.title ?? '', s.artist);
   return { src: coverURL(s.cover, size) || fallback, fallback, cutout: false };
+}
+
+/** The picture of the song playing: its cover, else the one the server finds for it, else drawn. */
+export function playingPicture(s: { title?: string; artist?: string; album?: string; cover?: string; duration_ms?: number }, size: 600 | 1024 = 600): Picture {
+  const fallback = art(s.title ?? '', s.artist);
+  return { src: coverURL(s.cover, size) || findCoverURL(s, size) || fallback, fallback, cutout: false };
 }
 
 const Ctx = createContext<Water | null>(null);

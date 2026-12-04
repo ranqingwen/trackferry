@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, type Collection, type HereListed, type OnlineSong, type PlayMode, type Track } from './api';
 import { singer } from './copy';
 import { lookAt } from './ear';
-import { coverURL } from './stage/art';
+import { art as drawnArt, coverURL, findCoverURL } from './stage/art';
 import { serverNow, type Sounding } from './live';
 import { arrange, putNext, step, takeOff, type Slot } from './playlist';
 import { mediaRanges, sameRanges, seekPoint, type MediaRange } from './media-clock';
@@ -565,6 +565,16 @@ export function playListHere(list: string, tracks: HereListed[], trackID?: numbe
   start(s.i);
 }
 
+/** Online songs that belong together, in their order, from one of them: nothing at random follows. */
+export function playOnlineHere(list: string, found: OnlineSong[], from = 0) {
+  newIntent();
+  const songs = found.map((x, n) => ({ ...onlineHere(x), n }));
+  if (!songs[from]) throw new Error('这里面没有能放的歌');
+  set({ list, drift: false, ...(s.mode === 'shuffle' ? arrange({ songs, i: from }, 'shuffle') : { songs, i: from }) });
+  lookAt('here');
+  start(s.i);
+}
+
 /** Reads the complete list when the page has only loaded a preview. */
 export async function listHere(what: Collection, trackID?: number) {
   const action = ++pendingList;
@@ -603,12 +613,53 @@ if (app) {
     else if (cmd === 'seek' && arg !== undefined) here.seek(arg); else if (cmd === 'stop') { if (s.on) here.toggle(); }
   };
 }
+let drew: { of: string; png: Promise<string> } | null = null;
+/** The drawn picture of a song with no cover, as a PNG data address; '' when it cannot be made. */
+function drawn(title: string, artist: string): Promise<string> {
+  const of = `${title}/${artist}`;
+  if (drew?.of === of) return drew.png;
+  const png = new Promise<string>((done) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = c.height = 512;
+        c.getContext('2d')!.drawImage(img, 0, 0, 512, 512);
+        done(c.toDataURL('image/png'));
+      } catch { done(''); }
+    };
+    img.onerror = () => done('');
+    img.src = drawnArt(title, artist);
+  });
+  drew = { of, png };
+  return png;
+}
+/** What stands in for a song's missing cover: the one found for it, else the drawn picture. */
+async function standIn(x: HereSong): Promise<MediaImage | null> {
+  const find = findCoverURL(x, 600);
+  if (find) {
+    try {
+      const r = await fetch(find, { method: 'HEAD' });
+      if (r.ok) return { src: new URL(r.url, location.href).href, sizes: '600x600' };
+    } catch { /* not found: drawn */ }
+  }
+  const png = await drawn(x.title, x.artist);
+  return png ? { src: png, sizes: '512x512', type: 'image/png' } : null;
+}
 function tell(x: HereSong | null) {
   toApp(x);
   if (!ms) return;
   if (!x) { ms.metadata = null; ms.playbackState = 'none'; return; }
   const art = coverURL(x.cover, 600);
-  ms.metadata = new MediaMetadata({ title: x.title, artist: x.artist, album: x.album ?? '', artwork: art ? [{ src: new URL(art, location.href).href, sizes: '600x600' }] : [{ src: new URL('/icons/512.png', location.href).href, sizes: '512x512', type: 'image/png' }] });
+  const meta = (artwork: MediaImage[]) => new MediaMetadata({ title: x.title, artist: x.artist, album: x.album ?? '', artwork });
+  if (art) ms.metadata = meta([{ src: new URL(art, location.href).href, sizes: '600x600' }]);
+  else {
+    // No cover of its own: the lock screen shows what the page shows — the cover the server
+    // finds for the same song, else the drawn picture made into a PNG (lock screens take no
+    // SVG). Until one is ready, and if neither can be had, the app's icon.
+    ms.metadata = meta([{ src: new URL('/icons/512.png', location.href).href, sizes: '512x512', type: 'image/png' }]);
+    standIn(x).then((pic) => { if (pic && hereSong(s)?.key === x.key) ms.metadata = meta([pic]); });
+  }
   if (bound) return;
   bound = true;
   const on = (a: MediaSessionAction, f: MediaSessionActionHandler | null) => { try { ms.setActionHandler(a, f); } catch { /* not known here */ } };

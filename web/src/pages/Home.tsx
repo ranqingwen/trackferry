@@ -29,7 +29,7 @@ import { Buttons, HereButtons, watchText } from '../components/Speaker';
 import { clock, day, deviceTitle, length, singer } from '../copy';
 import type { Place } from '../nav';
 import { line, ms, outcome, pushed, stopLabel, tally } from '../route';
-import { fishPicture, songPicture, useWater } from '../stage/Stage';
+import { fishPicture, playingPicture, useWater } from '../stage/Stage';
 
 const PAGE = 50;
 /** Rows of the log shown at once. */
@@ -207,7 +207,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const kept = tv ? undefined : mine.find((x) => x.command?.intent_kind === 'favorite');
 
   const native = !scene?.route || scene.route.decision === 'native';
-  const pic = native ? fishPicture : songPicture({ title: scene.route!.title, artist: scene.route!.artist, cover: scene.route!.cover }, 1024);
+  const pic = native ? fishPicture : playingPicture(scene.route!, 1024);
   const ready = !!tv || !!obs && !!cmds;
   useEffect(() => { if (ready) water?.show(pic); }, [water, pic.src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 

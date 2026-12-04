@@ -73,7 +73,7 @@ func TestFolderAlbumsAndCovers(t *testing.T) {
 		"A/Hits/y/1.mp3":  tagged("二", "乙", "Greatest Hits", "", nil),
 		"A/散/1.mp3":       tagged("无专辑", "丙", "", "", nil),
 	})
-	l.SetThumbs(filepath.Join(t.TempDir(), "thumbs"))
+	l.SetThumbs(filepath.Join(t.TempDir(), "thumbs"), nil)
 	ctx := context.Background()
 	if err := l.Scan(ctx); err != nil {
 		t.Fatal(err)

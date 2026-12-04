@@ -8,6 +8,10 @@
 cmd/trackferry     程序入口
 internal/          后端，各包职责见 docs/architecture.md
 web/               管理页（React + TypeScript + Vite），构建后嵌入程序
+android-tv/        电视应用（Compose for TV + Media3），见 docs/android-tv.md
+android-app/       安卓手机应用（WebView 壳），见 android-app/README.md
+fnos-app/          飞牛应用包，见 fnos-app/README.md
+custom_components/ Home Assistant 集成，见 docs/homeassistant.md
 build/             发版镜像
 scripts/           检查、发版与开发部署
 scripts/hooks/     Git 钩子
@@ -38,7 +42,7 @@ go vet ./... && go test -race ./...
 cd web && npm test && npm run build
 ```
 
-测试只用本地假服务，不得连真实的小米、飞牛或音箱。
+测试只用本地假服务，不得连真实的小米、飞牛、Navidrome、Jellyfin、Emby、Subsonic、在线平台或音箱。
 
 ## 提交与推送规则
 

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"trackferry/internal/space"
+
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -9,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"trackferry/internal/cache"
 	"trackferry/internal/library"
 	"trackferry/internal/names"
 )
@@ -25,6 +26,27 @@ func (s *Server) missing(w http.ResponseWriter, r *http.Request) ([]library.Miss
 	for _, m := range s.Library.Missing(plays) {
 		if !m.Owned && !slices.ContainsFunc(gone, song{m.Title, m.Artist}.same) {
 			out = append(out, m)
+		}
+	}
+	// The songs of the 网易云 playlists copied here that the library lacks, saying which.
+	if s.Lists != nil {
+		lacked, err := s.Lists.Lacking(r.Context())
+		if err != nil {
+			s.Log.Warn("缺歌　网易云歌单读不到", "原因", err)
+		}
+		for _, l := range lacked {
+			k := song{l.Title, l.Artist}
+			if slices.ContainsFunc(gone, k.same) {
+				continue
+			}
+			i := slices.IndexFunc(out, func(m library.Missing) bool { return k.same(song{m.Title, m.Artist}) })
+			if i < 0 {
+				out = append(out, library.Missing{Title: l.Title, Artist: l.Artist})
+				i = len(out) - 1
+			}
+			if !slices.Contains(out[i].Lists, l.List) {
+				out[i].Lists = append(out[i].Lists, l.List)
+			}
 		}
 	}
 	return out, true
@@ -99,9 +121,13 @@ func (s *Server) libraryMissingCSV(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	w.Write([]byte{0xEF, 0xBB, 0xBF}) // a BOM: spreadsheets take it for another encoding otherwise
 	c := csv.NewWriter(w)
-	c.Write([]string{"歌名", "歌手", "次数", "最近一次"})
+	c.Write([]string{"歌名", "歌手", "次数", "最近一次", "在哪些网易云歌单里"})
 	for _, m := range songs {
-		c.Write([]string{cell(m.Title), cell(m.Artist), strconv.Itoa(m.Plays), time.UnixMilli(m.LastMS).Format("2006-01-02 15:04")})
+		last := ""
+		if m.LastMS > 0 {
+			last = time.UnixMilli(m.LastMS).Format("2006-01-02 15:04")
+		}
+		c.Write([]string{cell(m.Title), cell(m.Artist), strconv.Itoa(m.Plays), last, cell(strings.Join(m.Lists, "、"))})
 	}
 	c.Flush()
 }
@@ -118,25 +144,69 @@ func (s *Server) cacheStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Cache.Status())
 }
 
-// SettingCache is the cache's limit in MB, or cache.NoLimit.
-const SettingCache = "cache.limit_mb"
+// Settings of what is cached: the one limit every cache shares, in MB or space.NoLimit, and
+// whether online songs are kept ("off": not, "on": yes).
+const (
+	SettingCache = "space.limit_mb"
+	SettingSongs = "cache.songs"
+	// SettingOldCache is the limit of the online songs alone, from before the limit was shared:
+	// 0 switched them off. It is read until a shared limit is set.
+	SettingOldCache = "cache.limit_mb"
+)
+
+// Limits reads the settings. Without a shared limit yet, one comes from the old limit of the
+// songs alone: never below the default, as the converted MP3s and the covers now count too, so
+// that what was kept before is not cleared on the first start.
+func Limits(v, old, songs string) (mb int, on bool) {
+	mb = space.DefaultMB
+	n, err := strconv.Atoi(old)
+	oldOff := err == nil && n == 0
+	on = songs == "on" || songs == "" && !oldOff
+	if l, err := strconv.Atoi(v); err == nil && space.Valid(l) {
+		return l, on
+	}
+	switch {
+	case err != nil || n == 0:
+	case n == space.NoLimit:
+		mb = space.NoLimit
+	case n > 0:
+		mb = min(max(n, space.DefaultMB), space.MaxMB)
+	}
+	return mb, on
+}
 
 func (s *Server) cacheLimit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LimitMB *int `json:"limit_mb"`
+		LimitMB *int  `json:"limit_mb"`
+		On      *bool `json:"on"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.LimitMB == nil || !cache.Valid(*req.LimitMB) {
-		writeError(w, http.StatusBadRequest, "bad_limit", "上限要在 0 到 100 GB 之间，或者不限")
+	if req.LimitMB == nil && req.On == nil || req.LimitMB != nil && !space.Valid(*req.LimitMB) {
+		writeError(w, http.StatusBadRequest, "bad_limit", "上限要在 512 MB 到 100 GB 之间，或者不限")
 		return
 	}
-	if err := s.Store.SetSetting(r.Context(), SettingCache, strconv.Itoa(*req.LimitMB)); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
+	if req.LimitMB != nil {
+		if err := s.Store.SetSetting(r.Context(), SettingCache, strconv.Itoa(*req.LimitMB)); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		if s.Space != nil {
+			s.Space.SetLimit(*req.LimitMB)
+		}
 	}
-	s.Cache.SetLimit(*req.LimitMB)
+	if req.On != nil {
+		v := "on"
+		if !*req.On {
+			v = "off"
+		}
+		if err := s.Store.SetSetting(r.Context(), SettingSongs, v); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		s.Cache.SetOn(*req.On)
+	}
 	s.cacheStatus(w, r)
 }
 

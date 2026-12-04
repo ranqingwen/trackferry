@@ -27,13 +27,17 @@ import (
 	"trackferry/internal/feiniu"
 	"trackferry/internal/fscheck"
 	"trackferry/internal/home"
+	"trackferry/internal/hooks"
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/observe"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
+	"trackferry/internal/space"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
+	"trackferry/internal/subsonic"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
 	"trackferry/internal/update"
@@ -70,9 +74,15 @@ type Options struct {
 	NetCovers     *netcover.Cache // the platforms' cover pictures; nil: none
 	Fill          *fill.Filler    // covers and lyrics found online for the library; nil: off
 	Cache         *cache.Cache    // nil: online songs are not kept
+	Spaces        []Space         // the other things kept in the data folder, for the storage page
+	Space         *space.Budget   // the one limit every cache shares; nil: none
 	Router        *routing.Router
+	Lists         *lists.Service    // nil: no favourites or playlists
+	Subsonic      *subsonic.Manager // the music servers people added, as online platforms
+	MediaServers  []MediaServer     // Navidrome, Jellyfin, Emby: servers that can provide the library
 	Feiniu        *feiniu.Manager   // nil: no 飞牛音乐 in this server
 	Netease       *online.Netease   // nil: no 网易云 login
+	Hooks         *hooks.Service    // nil: no event push
 	Comments      *comments.Service // 网易云 hot comments; nil: none
 	Live          *live.Hub         // nil: no live view
 	Home          *home.Tracker     // nil: no endpoint for home automation
@@ -283,7 +293,43 @@ func (s *Server) Handler() http.Handler {
 		authed("POST /api/intent", s.intentExplain)
 		authed("GET /api/library/tracks/{id}/favorite", s.isFavorite)
 		authed("PUT /api/library/tracks/{id}/favorite", s.favorite)
+		authed("GET /api/library/online/favorite", s.onlineFavorite)
+		authed("PUT /api/library/online/favorite", s.onlineFavoriteSet)
+		authed("GET /api/lists", s.listsView)
+		authed("PUT /api/lists/home", s.listsHome)
+		authed("POST /api/lists/copy-feiniu", s.listsCopy)
+		authed("POST /api/lists", s.listCreate)
+		authed("PATCH /api/lists/{id}", s.listRename)
+		authed("DELETE /api/lists/{id}", s.listDelete)
+		authed("POST /api/lists/{id}/items", s.listAdd)
+		authed("DELETE /api/lists/{id}/items", s.listRemove)
+		authed("GET /api/lists/{id}", s.listDetail)
+		authed("GET /api/lists/{id}/missing.csv", s.listLacking)
+		authed("POST /api/lists/import", s.listImport)
+		authed("GET /api/lists/netease", s.neteaseLists)
+		authed("GET /api/lists/netease/mine", s.neteaseMine)
+		authed("POST /api/lists/netease", s.neteaseFollow)
+		authed("POST /api/lists/{id}/sync", s.listSync)
+		if s.Hooks != nil {
+			authed("GET /api/hooks", s.hooksView)
+			authed("POST /api/hooks", s.hookPut)
+			authed("PUT /api/hooks/{id}", s.hookPut)
+			authed("DELETE /api/hooks/{id}", s.hookDelete)
+			authed("POST /api/hooks/{id}/secret", s.hookSecret)
+			authed("POST /api/hooks/{id}/try", s.hookTry)
+		}
+		authed("GET /api/charts", s.charts)
+		authed("GET /api/charts/{platform}", s.chartsOf)
+		authed("POST /api/charts/{platform}/{key}/save", s.chartSave)
 		authed("PATCH /api/sources/{name}", s.sourceUpdate)
+		if s.Subsonic != nil {
+			authed("GET /api/sources/subsonic", s.subsonicList)
+			authed("POST /api/sources/subsonic/try", s.subsonicTry)
+			authed("POST /api/sources/subsonic", s.subsonicSave)
+			authed("PUT /api/sources/subsonic/{id}", s.subsonicSave)
+			authed("DELETE /api/sources/subsonic/{id}", s.subsonicDelete)
+			authed("PUT /api/sources/subsonic/{id}/keep", s.subsonicKeep)
+		}
 		if s.Comments != nil {
 			authed("GET /api/comments", s.songComments)
 			authed("GET /api/comments/settings", s.commentsSettings)
@@ -301,6 +347,8 @@ func (s *Server) Handler() http.Handler {
 			authed("DELETE /api/sources/netease/qr", s.neteaseCancel)
 		}
 	}
+	authed("GET /api/storage", s.storage)
+	authed("DELETE /api/storage/{kind}", s.storageClear)
 	if s.Cache != nil {
 		authed("GET /api/cache", s.cacheStatus)
 		authed("PUT /api/cache", s.cacheLimit)
@@ -311,7 +359,11 @@ func (s *Server) Handler() http.Handler {
 		authed("GET /api/feiniu/discover", s.feiniuDiscover)
 		authed("POST /api/feiniu", s.feiniuLogin)
 		authed("DELETE /api/feiniu", s.feiniuLogout)
+		authed("GET /api/cover/find", s.findCover)
 		authed("GET /api/cover/{id}", s.cover)
+		authed("GET /api/library/servers", s.mediaList)
+		authed("POST /api/library/servers/{kind}", s.mediaLogin)
+		authed("DELETE /api/library/servers/{kind}", s.mediaLogout)
 		authed("GET /api/tech", s.tech)
 		authed("GET /api/versions", s.versions)
 	}

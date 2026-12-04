@@ -1,14 +1,20 @@
 import { flushSync } from 'react-dom';
 
-export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv';
+export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts';
 export interface Place { page: Page; kind?: 'album' | 'artist' | 'playlist' | 'favorites' | 'playlists' | 'missing'; id?: string }
 
-const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv'];
+const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv', 'charts'];
 
 export function readPlace(): Place | null {
   const [p, kind, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   const page = p === 'commands' ? 'home' : (p as Page);
   if (!pages.includes(page)) return null;
+  // 榜单 had been under 曲库: those links still lead there.
+  if (page === 'library' && kind === 'charts') return { page: 'charts', id: /^[a-z]+$/.test(rest[0] ?? '') ? rest[0] : undefined };
+  if (page === 'charts') {
+    const at = [kind, rest[0]].filter((x) => x && /^[a-z0-9]+$/.test(x)).join('/');
+    return at ? { page, id: at } : { page };
+  }
   if (page === 'library' && (kind === 'album' || kind === 'artist' || kind === 'playlist') && rest.length) {
     try { return { page, kind, id: decodeURIComponent(rest.join('/')) }; } catch { return { page }; }
   }
@@ -20,6 +26,7 @@ export function readPlace(): Place | null {
 
 export function href(p: Place) {
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;
+  if (p.page === 'charts' && p.id) return `#/charts/${p.id}`; // 平台/榜单，都是小写字母
   return `#/${p.page}${p.kind ? `/${p.kind}${p.id ? `/${encodeURIComponent(p.id)}` : ''}` : ''}`;
 }
 

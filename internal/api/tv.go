@@ -43,12 +43,19 @@ func (s *Server) TVHandler() http.Handler {
 	read("/app", s.tvAppStatus)
 	mux.Handle("POST "+tvAPI+"/app", s.tvAuth(http.HandlerFunc(s.tvAppPrepare)))
 	read("/app/apk", s.tvAppFile)
+	read("/cover/find", s.tvFindCover) // 没封面的歌按歌名找，和网页同一份答案
 	read("/cover/{id}", s.tvCover)
 	read("/tech", s.tech)
 	read("/versions", s.versions)
 	read("/online-lyrics", s.onlineLyrics)
+	read("/sources", s.tvSources)     // 自己加的音乐服务器（Subsonic 等）叫什么，电视照着显示
 	read("/comments", s.songComments) // 歌曲热评，与网页同一份开关和缓存
 	read("/audio", s.tvAudio)
+	// 榜单，与网页「榜单」页同一份；电视只拿到歌的信息，不带文件路径
+	read("/charts", s.charts)
+	read("/charts/{platform}", s.chartsOf)
+	read("/charts/{platform}/{key}", s.tvChart)
+	mux.Handle("POST "+tvAPI+"/charts/{platform}/{key}/save", s.tvAuth(http.HandlerFunc(s.chartSave)))
 	return securityHeaders(mux)
 }
 
@@ -275,6 +282,43 @@ func (s *Server) tvLyrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) tvCover(w http.ResponseWriter, r *http.Request) {
+	s.cover(w, r)
+}
+
+// tvSources names the online platforms for the television: the built-in ones by key, the
+// music servers people added by the name they gave them. Errors and addresses stay here.
+func (s *Server) tvSources(w http.ResponseWriter, r *http.Request) {
+	type named struct {
+		Source string `json:"source"`
+		Label  string `json:"label,omitempty"`
+		Kind   string `json:"kind,omitempty"`
+	}
+	out := []named{}
+	for _, h := range s.Router.Online.Health() {
+		out = append(out, named{h.Source, h.Label, h.Kind})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
+}
+
+// tvFindCover answers what /api/cover/find does, but sends the picture itself: the television
+// cannot follow a redirect to the admin cover path.
+func (s *Server) tvFindCover(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	title, artist := q.Get("title"), q.Get("artist")
+	if title == "" || artist == "" || len(title)+len(artist)+len(q.Get("album")) > 600 || s.Fill == nil {
+		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
+		return
+	}
+	ms, _ := strconv.ParseInt(q.Get("duration_ms"), 10, 64)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	id := s.Fill.SongCover(ctx, title, artist, q.Get("album"), ms, q.Get("quick") == "1")
+	if id == "" {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		writeError(w, http.StatusNotFound, "no_cover", "没有这张封面")
+		return
+	}
+	r.SetPathValue("id", id)
 	s.cover(w, r)
 }
 

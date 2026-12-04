@@ -9,12 +9,13 @@ import (
 
 	"trackferry/internal/cache"
 	"trackferry/internal/library"
+	"trackferry/internal/space"
 )
 
 func TestCacheAndMissing(t *testing.T) {
 	s, _ := newServer(t)
 	log := slog.New(slog.DiscardHandler)
-	c, err := cache.Open(t.TempDir(), "", 1, log)
+	c, err := cache.Open(t.TempDir(), "", true, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +27,39 @@ func TestCacheAndMissing(t *testing.T) {
 		s.cacheLimit(w, r)
 		return w.Code
 	}
-	if put(`{"limit_mb":-2}`) != 400 || put(`{"limit_mb":-1}`) != 200 || c.Status().LimitMB != cache.NoLimit || put(`{}`) != 400 || put(`{"limit_mb":2048}`) != 200 || c.Status().LimitMB != 2048 {
-		t.Fatal(c.Status())
+	s.Space = space.New(space.DefaultMB, c)
+	if put(`{"limit_mb":-2}`) != 400 || put(`{"limit_mb":0}`) != 400 || put(`{"limit_mb":-1}`) != 200 || s.Space.LimitMB() != space.NoLimit || put(`{}`) != 400 || put(`{"limit_mb":2048}`) != 200 || s.Space.LimitMB() != 2048 {
+		t.Fatal(s.Space.LimitMB())
 	}
 	if v, _ := s.Store.Setting(t.Context(), SettingCache); v != "2048" {
 		t.Fatal(v)
+	}
+	if put(`{"on":false}`) != 200 || c.Status().On {
+		t.Fatal("still on")
+	}
+	if v, _ := s.Store.Setting(t.Context(), SettingSongs); v != "off" {
+		t.Fatal(v)
+	}
+	for _, x := range []struct {
+		v, old, songs string
+		mb            int
+		on            bool
+	}{
+		{"", "", "", space.DefaultMB, true},
+		{"-1", "", "on", space.NoLimit, true},
+		{"10240", "", "off", 10240, false},
+		{"100", "", "", space.DefaultMB, true}, // not a limit
+		// From before the limit was shared: the songs' own limit, never below the default.
+		{"", "0", "", space.DefaultMB, false},
+		{"", "0", "on", space.DefaultMB, true}, // switched on again since
+		{"", "1024", "", space.DefaultMB, true},
+		{"", "20480", "", 20480, true},
+		{"", "-1", "", space.NoLimit, true},
+		{"2048", "1024", "", 2048, true}, // a shared one set: the old one no longer counts
+	} {
+		if mb, on := Limits(x.v, x.old, x.songs); mb != x.mb || on != x.on {
+			t.Fatal(x, mb, on)
+		}
 	}
 	w := httptest.NewRecorder()
 	s.libraryMissingCSV(w, httptest.NewRequest(http.MethodGet, "/", nil))

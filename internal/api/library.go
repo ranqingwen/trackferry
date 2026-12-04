@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,32 +104,6 @@ func (s *Server) intentExplain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, intent.Explain(req.Text))
 }
 
-func (s *Server) isFavorite(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	t, _ := s.Library.Track(id)
-	writeJSON(w, http.StatusOK, map[string]any{"favorite": t.Favorite})
-}
-
-func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		On bool `json:"on"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	t, err := s.Library.SetFavorite(r.Context(), id, req.On)
-	if errors.Is(err, library.ErrNotRemote) {
-		writeError(w, http.StatusNotFound, "not_remote", err.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "feiniu", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"favorite": t.Favorite})
-}
-
 func (s *Server) qualityUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Quality string `json:"quality"`
@@ -198,8 +171,13 @@ var (
 // they refuse comes back as 409 with words for the page.
 func (s *Server) librarySources(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Feiniu *bool `json:"feiniu"`
-		Folder *bool `json:"folder"`
+		Feiniu *bool    `json:"feiniu"`
+		Folder *bool    `json:"folder"`
+		Order  []string `json:"order"`
+		Server *struct {
+			Kind string `json:"kind"`
+			On   bool   `json:"on"`
+		} `json:"server"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -208,8 +186,12 @@ func (s *Server) librarySources(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.Feiniu != nil:
 		err = s.Library.SetFeiniu(r.Context(), *req.Feiniu)
+	case req.Server != nil:
+		err = s.Library.SetServer(r.Context(), req.Server.Kind, req.Server.On)
 	case req.Folder != nil:
 		err = s.Library.SetFolder(r.Context(), *req.Folder)
+	case req.Order != nil:
+		err = s.Library.SetOrder(r.Context(), req.Order)
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "要说开哪一个")
 		return

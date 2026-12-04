@@ -1,7 +1,8 @@
 import { lookFor } from './Search';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ApiError, type Album, type Artist, type Device, type FeiniuInfo, type LibraryStatus, type Missing, type Playlist, type Shelf, type Track } from '../api';
+import { api, ApiError, type Album, type Artist, type Device, type FeiniuInfo, type LibraryStatus, type ListEntry, type ListInfo, type ListSummary, type Missing, type NeteaseMineList, type OnlineSong, type Playlist, type Shelf, type Track } from '../api';
+import { onlineHere } from '../here';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
 import { Heart } from '../components/Heart';
@@ -10,7 +11,8 @@ import { Notice } from '../components/Notice';
 import { Play, PlaybackTarget } from '../components/Play';
 import { TrackMenu } from '../components/TrackMenu';
 import type { ListPlayback } from '../playback';
-import { day, length, singer } from '../copy';
+import { day, length } from '../copy';
+import { Singers } from '../components/Singers';
 import { href, type Place } from '../nav';
 import { songPicture, useBackdrop } from '../stage/Stage';
 
@@ -24,7 +26,7 @@ export function Library({ place, devices, navigate }: { place: Place; devices: D
     {place.kind === 'album' ? <AlbumPage key={place.id} id={place.id!} {...props} />
       : place.kind === 'artist' ? <ArtistPage key={place.id} name={place.id!} {...props} />
       : place.kind === 'favorites' ? <FavoritesPage {...props} />
-      : place.kind === 'playlist' ? <PlaylistPage key={place.id} guid={place.id!} {...props} />
+      : place.kind === 'playlist' ? (fixed(place.id!) ? <FixedListPage key={place.id} id={place.id!} {...props} /> : <PlaylistPage key={place.id} guid={place.id!} {...props} />)
       : place.kind === 'playlists' ? <PlaylistsPage {...props} />
       : <Front {...props} />}
   </>;
@@ -72,7 +74,7 @@ function Wall({ albums, navigate }: { albums: Album[]; navigate: Nav }) {
   );
 }
 
-function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, navigate }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; navigate: Nav }) {
+function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, by, navigate }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; by?: string; navigate: Nav }) {
   const on = useOnNow(devices);
   return (
     <ol className={`tracks ${paged ? 'paged' : ''}`}>
@@ -87,7 +89,7 @@ function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, pa
             <span className="track-name">
               <b>{on.get(t.id) && <em className="eq" aria-hidden="true"><u /><u /><u /></em>}{t.title}</b>
               <small>
-                {singer(t.artist) ? <a href={`#/library/artist/${encodeURIComponent(t.artist)}`} onClick={(e) => { e.preventDefault(); navigate({ page: 'library', kind: 'artist', id: t.artist }); }}>{t.artist}</a> : '没有歌手信息'}
+                <Singers name={t.artist} besides={by} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} />
                 {showAlbum && t.album && (t.album_id ? <a href={`#/library/album/${t.album_id}`} onClick={(e) => { e.preventDefault(); navigate({ page: 'library', kind: 'album', id: t.album_id }); }}>{t.album}</a> : <span>{t.album}</span>)}
               </small>
             </span>
@@ -122,27 +124,31 @@ function Favorites({ devices, navigate }: { devices: Device[]; navigate: Nav }) 
 
 const listHref = (l: Playlist): Place => ({ page: 'library', kind: 'playlist', id: l.guid });
 
-function ListTile({ l, devices, navigate }: { l: Playlist; devices: Device[]; navigate: Nav }) {
+function ListTile({ l, devices, navigate, sub }: { l: Playlist & { coverId?: string }; devices: Device[]; navigate: Nav; sub?: string }) {
   return (
     <li className="list-tile">
-      <a className="tile" href={href(listHref(l))} onClick={(e) => { e.preventDefault(); navigate(listHref(l)); }}><Cover title={l.name} /><b>{l.name}</b></a>
+      <a className="tile" href={href(listHref(l))} onClick={(e) => { e.preventDefault(); navigate(listHref(l)); }}><Cover cover={l.coverId} title={l.name} /><b>{l.name}</b>{(sub ?? l.from) && <small>{sub ?? l.from}</small>}</a>
       <Play what={{ collection: { source: 'playlist', id: l.guid } }} title={`歌单${l.name}`} devices={devices} />
     </li>
   );
 }
 
 function Playlists({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
-  const [lists, setLists] = useState<Playlist[]>([]);
+  const [lists, setLists] = useState<ListInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.playlists().then((r) => setLists(r.playlists)).catch((e) => setError((e as ApiError).message)); }, []);
+  // 网易云同步过来的歌单也在这一排，排在自己的后面；添加在「看全部」里。
+  useEffect(() => { api.playlists().then((r) => { const ls = r.playlists as ListInfo[]; setLists([...ls.filter((l) => !l.read_only), ...ls.filter((l) => l.read_only)]); }).catch((e) => setError((e as ApiError).message)); }, []);
   if (!lists.length) return error ? <p className="muted">{error}</p> : null;
   return (
     <section className="shelf">
-      <header className="shelf-head"><h2>歌单<small className="num">{lists.length}</small></h2>{lists.length > 2 && more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
-      <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}</ul>
+      <header className="shelf-head"><h2>歌单<small className="num">{lists.length}</small></h2>{more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
+      <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} sub={l.read_only ? `网易云 · ${l.trackCount} 首` : undefined} devices={devices} navigate={navigate} />)}</ul>
     </section>
   );
 }
+
+/** A Latin name in Chinese text gets a space on each side. */
+const pad = (name: string) => /^[A-Za-z]/.test(name) ? ` ${name} ` : name;
 
 function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   useEffect(() => { keepNext = true; }, []);
@@ -152,7 +158,7 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [q, setQ] = useState('');
   const [error, setError] = useState<string | null>(null);
   const { shown, grow } = useGrow();
-  useEffect(() => { api.playlists().then((r) => { setLists(r.playlists); setLinked(r.linked !== false); }).catch((e) => setError((e as ApiError).message)); }, []);
+  useEffect(() => { api.playlists().then((r) => { setLists(r.playlists.filter((l) => !(l as ListInfo).read_only)); setLinked(r.linked !== false); }).catch((e) => setError((e as ApiError).message)); }, []);
   const hit = lists?.filter((l) => l.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
   return (
     <article className="artist">
@@ -161,10 +167,11 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
       {error && <Notice tone="error" title={error} />}
       {!lists && !error && <div className="boot"><span className="spinner" /></div>}
       {lists && lists.length > 12 && <Filter q={q} setQ={setQ} label="找歌单" />}
-      {lists?.length === 0 && <p className="muted">{linked ? '飞牛音乐里还没有歌单。' : '歌单来自飞牛音乐；只用音乐文件夹时没有歌单。'}</p>}
+      {lists?.length === 0 && <p className="muted">{linked ? '曲库服务器里还没有歌单。' : '歌单来自曲库服务器；只用音乐文件夹时没有歌单。'}</p>}
       {lists && lists.length > 0 && !hit.length && <p className="muted">没有叫这个名字的歌单。</p>}
       <ul className="list-grid">{hit.slice(0, shown).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}</ul>
       {hit.length > shown && <More onMore={grow} />}
+      <NeteaseShelf devices={devices} navigate={navigate} all />
     </article>
   );
 }
@@ -302,11 +309,16 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
             {shelf && <button className="pill" disabled={drawing} onClick={redraw}>{drawing ? <span className="spinner spinner-tiny" /> : <svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path d="M15.5 9a6.5 6.5 0 1 1-2-4.7M15.5 1.5v4h-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>}换一批</button>}
   </>;
 
+  // 曲库的来源，按先后：飞牛音乐、Navidrome、Jellyfin、Emby、音乐文件夹，可以同时开几个。
+  const names = (fn.use?.order ?? []).map((k) => k === 'files' ? '音乐文件夹' : fn.use!.servers.find((x) => x.kind === k)?.name ?? k);
+  const from = names.length ? names.join('、') : fn.use ? undefined : fn.feiniu.linked ? '飞牛音乐' : undefined;
+  const syncing = names.filter((x) => x !== '音乐文件夹');
+
   return (
     <div className="library">
       <header className="lib-head">
         <h1><span className="num">{n(running ? Math.max(lib.seen, lib.tracks) : lib.tracks)}</span> 首歌</h1>
-        <p className="lib-sub">{running ? (fn.feiniu.linked ? '正在从飞牛音乐同步' : '正在扫描音乐文件夹') : <>{shelf && shelf.albums > 0 && <>{n(shelf.albums)} 张专辑，</>}{n(lib.artists)} 位歌手{fn.feiniu.linked ? <>，来自飞牛音乐</> : lib.tracks > 0 && <>，来自音乐文件夹</>}</>}</p>
+        <p className="lib-sub">{running ? (syncing.length ? `正在从${pad(syncing.join('、'))}同步` : '正在扫描音乐文件夹') : <>{shelf && shelf.albums > 0 && <>{n(shelf.albums)} 张专辑，</>}{n(lib.artists)} 位歌手{from ? <>，来自{pad(from)}</> : lib.tracks > 0 && <>，来自音乐文件夹</>}</>}</p>
         <a className="lib-search glass" href="#/search" onClick={(e) => { e.preventDefault(); navigate({ page: 'search' }); }}>
           <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           <span>歌名、歌手、专辑</span>
@@ -317,9 +329,9 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
         <Notice tone="error" title="飞牛音乐的登录已失效">
           <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>重新登录</button></div>
         </Notice>
-      ) : !fn.feiniu.linked && !running && lib.tracks === 0 && (
+      ) : !from && !running && lib.tracks === 0 && (
         <Notice tone="warn" title="曲库还是空的">
-          <p>连接飞牛音乐，或者把音乐文件夹只读挂载到容器的 /music。</p>
+          <p>连接飞牛音乐、Navidrome、Jellyfin 或 Emby，或者把音乐文件夹只读挂载到容器的 /music。</p>
           <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>去设置</button></div>
         </Notice>
       )}
@@ -381,9 +393,9 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
       </div>
       <div className="album-main">
         <h1>{album.name}</h1>
-        <p className="album-by"><a href={`#/library/artist/${encodeURIComponent(album.artist)}`} onClick={(e) => { e.preventDefault(); navigate({ page: 'library', kind: 'artist', id: album.artist }); }}>{album.artist}</a><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
+        <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
         {error && <Notice tone="error" title={error} />}
-        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered navigate={navigate} />}
+        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
       </div>
     </article>
@@ -423,7 +435,7 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
       {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="rail">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
       {tracks && tracks.length > 0 && (
         <section className="shelf"><h2>歌曲</h2>{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
-          <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum navigate={navigate} />
+          <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}
           {shown < hit.length && <More onMore={grow} />}
         </section>
@@ -460,7 +472,7 @@ function MissingPage({ navigate }: { navigate: Nav }) {
     <article className="artist">
       <Back navigate={navigate} />
       <header className="lack-head">
-        <div><h1>缺歌清单</h1><p>近 180 天从线上放过、曲库里还没有的歌。补进飞牛音乐或音乐文件夹、同步后自动消失；识别错的、不想要的，移除就好。</p></div>
+        <div><h1>缺歌清单</h1><p>近 180 天从线上放过、曲库里还没有的歌，和同步过来的网易云歌单里曲库没有的歌。补进曲库、同步后自动消失；识别错的、不想要的，移除就好。</p></div>
         {!!songs?.length && <a className="btn" href="/api/library/missing.csv" download>导出表格</a>}
       </header>
       {error && <Notice tone="error" title={error} />}
@@ -472,7 +484,7 @@ function MissingPage({ navigate }: { navigate: Nav }) {
             <li key={`${s.title} ${s.artist} ${s.last_ms}`}>
               <button type="button" className="hit" onClick={() => { lookFor(`${s.title} ${s.artist}`.trim()); navigate({ page: 'search' }); }} aria-label={`在线找${s.title}`}>
                 <i><Cover title={s.title} artist={s.artist} /></i>
-                <span><b>{s.title}</b><small>{[s.artist || '没有歌手信息', `放过 ${s.plays} 次`, day(s.last_ms)].join('　')}</small></span>
+                <span><b>{s.title}</b><small>{[s.artist || '没有歌手信息', s.plays > 0 && `放过 ${s.plays} 次`, s.last_ms > 0 && day(s.last_ms), s.lists?.length && `在网易云歌单${s.lists.map((l) => `“${l}”`).join('')}里`].filter(Boolean).join('　')}</small></span>
               </button>
               <button type="button" className="lack-x" onClick={() => take(s)} aria-label={`移除${s.title}`} title="移除"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>
             </li>
@@ -481,6 +493,193 @@ function MissingPage({ navigate }: { navigate: Nav }) {
       )}
       {!!songs && shown < songs.length && <More onMore={grow} />}
       {gone && createPortal(<button type="button" className="play-state ok" onClick={() => take(gone, true)}><span role="status">已移除《{gone.title}》，点这里撤销</span></button>, document.body)}
+    </article>
+  );
+}
+
+/** A list that is not kept here: a 网易云 playlist copied over, or a chart. */
+const fixed = (id: string) => id.startsWith('mirror:') || id.startsWith('chart:');
+const n = (v: number) => v.toLocaleString('zh-CN');
+
+function ago(ms?: number) {
+  if (!ms) return '';
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : m < 24 * 60 ? `${Math.round(m / 60)} 小时前` : day(ms);
+}
+
+/** 共 100 首 · 曲库有 12 · 在线可放 80 · 暂时放不了 8 */
+function SumLine({ s }: { s: ListSummary }) {
+  return (
+    <p className="list-sum num">
+      <span>共 {n(s.total)} 首</span>
+      <span className="sum-lib">曲库有 {n(s.library)}</span>
+      {s.online > 0 && <span className="sum-on">在线可放 {n(s.online)}</span>}
+      {s.missing > 0 && <span className="sum-miss">暂时放不了 {n(s.missing)}</span>}
+    </p>
+  );
+}
+
+/** How much of a list the library has, as a bar. */
+function Meter({ s }: { s: ListSummary }) {
+  const w = (v: number) => `${s.total ? (v / s.total) * 100 : 0}%`;
+  return <span className="list-meter" aria-hidden="true"><i className="m-lib" style={{ width: w(s.library) }} /><i className="m-on" style={{ width: w(s.online) }} /></span>;
+}
+
+function NeteaseShelf({ devices, navigate, all = false }: { devices: Device[]; navigate: Nav; all?: boolean }) {
+  const [lists, setLists] = useState<ListInfo[] | null>(null);
+  const [linked, setLinked] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const load = () => api.neteaseLists().then((r) => { setLists(r.lists); setLinked(r.linked); }).catch(() => setLists([]));
+  useEffect(() => { load(); }, []);
+  if (!lists) return null;
+  // On the front only once there is something, or an account to take from.
+  if (!all && !lists.length && !linked) return null;
+  const sub = (l: ListInfo) => l.sync_error ? '上次没刷新成' : `${n(l.trackCount)} 首`;
+  return (
+    <section className="shelf">
+      <header className="shelf-head">
+        <h2>网易云歌单{lists.length > 0 && <small className="num">{lists.length}</small>}</h2>
+        <button type="button" className="shelf-more" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>{adding ? '收起' : '添加'}</button>
+      </header>
+      {adding && <FollowNetease linked={linked} onDone={(l) => { load(); if (l) navigate(listHref(l)); }} />}
+      {lists.length === 0 && !adding && <p className="muted">把网易云的歌单同步过来：只读，每天自动刷新，曲库有的歌放曲库的。</p>}
+      {lists.length > 0 && (all
+        ? <ul className="list-grid">{lists.map((l) => <ListTile key={l.guid} l={l} sub={sub(l)} devices={devices} navigate={navigate} />)}</ul>
+        : <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} sub={sub(l)} devices={devices} navigate={navigate} />)}</ul>)}
+    </section>
+  );
+}
+
+function FollowNetease({ linked, onDone }: { linked: boolean; onDone: (l?: ListInfo) => void }) {
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [mine, setMine] = useState<NeteaseMineList[] | null>(null);
+  useEffect(() => { if (linked) api.neteaseMine().then((r) => setMine(r.lists)).catch((e) => setError((e as ApiError).message)); }, [linked]);
+  const follow = async (what: { link: string } | { liked: true }, key: string, open: boolean) => {
+    setBusy(key); setError(null);
+    try {
+      const l = await api.neteaseFollow(what);
+      if ('link' in what) setLink('');
+      setMine((m) => m?.map((x) => (x.id === key || (key === 'liked' && x.liked) ? { ...x, followed: l.guid } : x)) ?? null);
+      onDone(open ? l : undefined);
+    } catch (e) { setError((e as ApiError).message); } finally { setBusy(''); }
+  };
+  return (
+    <div className="follow glass">
+      <form className="follow-link" onSubmit={(e) => { e.preventDefault(); if (link.trim()) follow({ link: link.trim() }, 'link', true); }}>
+        <input type="text" value={link} onChange={(e) => setLink(e.target.value)} placeholder="网易云歌单的分享链接或 ID" aria-label="网易云歌单的分享链接或 ID" autoComplete="off" />
+        <button className="btn btn-small" disabled={!link.trim() || !!busy}>{busy === 'link' ? <span className="spinner spinner-tiny" /> : '同步'}</button>
+      </form>
+      {error && <p className="follow-error" role="alert">{error}</p>}
+      {linked ? (
+        <>
+          <p className="follow-note">已连接的网易云账号里的歌单：</p>
+          {!mine && !error && <div className="boot"><span className="spinner" /></div>}
+          {mine && <ul className="follow-mine">{mine.map((m) => (
+            <li key={m.id}>
+              <Cover cover={m.cover} title={m.name} />
+              <span><b>{m.liked ? '我喜欢的音乐' : m.name}</b><small className="num">{n(m.count)} 首{!m.mine && m.owner ? `　${m.owner}` : ''}</small></span>
+              {m.followed ? <span className="follow-done">已同步</span>
+                : <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={() => follow(m.liked ? { liked: true } : { link: m.id }, m.liked ? 'liked' : m.id, false)}>{busy === (m.liked ? 'liked' : m.id) ? <span className="spinner spinner-tiny" /> : '同步'}</button>}
+            </li>
+          ))}</ul>}
+        </>
+      ) : <p className="follow-note">在设置里连上网易云账号，就能直接从账号里挑，也能同步“我喜欢的音乐”。</p>}
+      <p className="follow-note">只从网易云单向同步，每天刷新一次；这里只能看、不能改。</p>
+    </div>
+  );
+}
+
+const stateWord = (e: ListEntry) => e.state === 'library' ? '曲库' : e.state === 'online' ? (e.by_name ? '按歌名找' : '在线') : '放不了';
+
+function EntryRow({ e, i, id, devices, ranked, navigate }: { e: ListEntry; i: number; id: string; devices: Device[]; ranked: boolean; navigate: Nav }) {
+  const t = e.track;
+  const online: OnlineSong | null = e.state === 'online' && e.key ? { key: e.key, source: (e.source ?? 'kuwo') as OnlineSong['source'], title: e.title, artist: e.artist, album: e.album, duration_ms: e.duration_ms ?? 0, restricted: false, cover: e.cover } : null;
+  return (
+    <li className={`entry is-${e.state}`}>
+      {ranked && <span className="entry-rank num">{i + 1}</span>}
+      <i className="entry-cover"><Cover cover={t?.cover ?? e.cover} title={e.title} artist={e.artist} /></i>
+      <span className="entry-name">
+        <b>{e.title}</b>
+        <small><Singers name={e.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => { if (!t) { lookFor(`${e.title} ${e.artist}`.trim()); navigate({ page: 'search' }); return; } navigate({ page: 'library', kind: 'artist', id: a }); }} /></small>
+      </span>
+      <span className={`entry-state st-${e.state}`}>{stateWord(e)}</span>
+      <span className="num entry-len">{length(t?.duration_ms ?? e.duration_ms)}</span>
+      {t ? <Play what={{ collection: { source: 'playlist', id }, start: t.id }} title={e.title} devices={devices} />
+        : online ? <Play what={{ single: { source: 'online', id: online.key, title: e.title, artist: e.artist }, song: onlineHere(online) }} title={e.title} devices={devices} />
+        : <button type="button" className="play-btn entry-find" aria-label={`在线找${e.title}`} title="去搜一下" onClick={() => { lookFor(`${e.title} ${e.artist}`.trim()); navigate({ page: 'search' }); }}><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>}
+    </li>
+  );
+}
+
+function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[]; navigate: Nav }) {
+  useEffect(() => { keepNext = true; }, []);
+  const [d, setD] = useState<{ list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState('');
+  const [said, setSaid] = useState<{ text: string; to?: Place } | null>(null);
+  const [q, setQ] = useState('');
+  const { shown, grow } = useGrow();
+  const chart = id.startsWith('chart:');
+  const load = () => api.listDetail(id).then((r) => { setD(r); setError(null); }).catch((e) => setError((e as ApiError).message));
+  useEffect(() => { load(); }, [id]);
+  useBackdrop(d?.list.coverId ? songPicture({ title: d.list.name, cover: d.list.coverId }) : undefined);
+  const sync = async () => {
+    setBusy('sync'); setSaid(null);
+    try { await api.listSync(id); await load(); setSaid({ text: '刷新好了' }); } catch (e) { setSaid({ text: (e as ApiError).message }); await load(); } finally { setBusy(''); }
+  };
+  const drop = async () => {
+    if (!confirm(`不再同步“${d?.list.name}”？只删掉这里的副本，网易云那边不动。`)) return;
+    setBusy('drop');
+    try { await api.deleteList(id); navigate({ page: 'library', kind: 'playlists' }); } catch (e) { setSaid({ text: (e as ApiError).message }); setBusy(''); }
+  };
+  const save = async () => {
+    const [, p, k] = id.split(':');
+    setBusy('save'); setSaid(null);
+    try { const r = await api.chartSave(p, k); setSaid({ text: `存好了：歌单“${r.list.name}”，${r.added} 首`, to: listHref(r.list) }); } catch (e) { setSaid({ text: (e as ApiError).message }); } finally { setBusy(''); }
+  };
+  const k = q.trim().toLowerCase();
+  const all = (d?.entries ?? []).map((e, i) => ({ e, i })).filter(({ e }) => !k || `${e.title} ${e.artist} ${e.album ?? ''}`.toLowerCase().includes(k));
+  const can = all.filter(({ e }) => e.state !== 'missing'), cannot = all.filter(({ e }) => e.state === 'missing');
+  const l = d?.list, s = d?.summary;
+  return (
+    <article className="artist">
+      <Back navigate={navigate} />
+      {error && <Notice tone="error" title={error} />}
+      {!d && !error && <div className="boot"><span className="spinner" /></div>}
+      {l && s && <>
+        <header className="fixed-head">
+          {!chart && <Cover className="hero" cover={l.coverId} title={l.name} size={600} eager />}
+          <div>
+            <p className="fixed-kind">{chart ? '榜单 · 只读' : `网易云${l.liked ? ' · 我喜欢的音乐' : ''} · 只读`}</p>
+            <h1>{l.name}</h1>
+            <SumLine s={s} />
+            <Meter s={s} />
+            <p className="fixed-when">{chart ? `${ago(l.synced_ms)}读的，半小时更新一次` : `${l.synced_ms ? `${ago(l.synced_ms)}同步` : '还没同步'}，每天自动刷新`}</p>
+            <div className="fixed-acts">
+              {s.library > 0 && <Play what={{ collection: { source: 'playlist', id }, snapshot: { list: chart ? l.name : `歌单“${l.name}”`, tracks: d!.tracks } }} title={`${l.name}里曲库有的歌`} devices={devices} label={`放曲库里的 ${s.library} 首`} />}
+              {!chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={sync}>{busy === 'sync' ? <span className="spinner spinner-tiny" /> : '现在刷新'}</button>}
+              {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '存成歌单'}</button>}
+              {s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a>}
+              {!chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={drop}>不再同步</button>}
+            </div>
+          </div>
+        </header>
+        {l.sync_error && <Notice tone="warn" title="上次刷新没成，先用着之前同步的">{l.sync_error}</Notice>}
+        {said && <Notice tone="info" title={said.text}>{said.to && <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate(said.to!)}>去看看</button></div>}</Notice>}
+        {s.total > 30 && <Filter q={q} setQ={setQ} label="在这里面找" />}
+        <ol className="entries">{can.slice(0, shown).map(({ e, i }) => <EntryRow key={i} e={e} i={i} id={id} ranked={chart} devices={devices} navigate={navigate} />)}</ol>
+        {shown < can.length && <More onMore={grow} />}
+        {cannot.length > 0 && (
+          <details className="entries-out">
+            <summary>暂时放不了的 <span className="num">{cannot.length}</span> 首</summary>
+            <p className="muted">在线的平台都找不到能放的版本。补进曲库就能放，或者点放大镜去搜一下。</p>
+            <ol className="entries">{cannot.map(({ e, i }) => <EntryRow key={i} e={e} i={i} id={id} ranked={chart} devices={devices} navigate={navigate} />)}</ol>
+          </details>
+        )}
+        {k && !all.length && <p className="muted">没有找到。</p>}
+      </>}
     </article>
   );
 }

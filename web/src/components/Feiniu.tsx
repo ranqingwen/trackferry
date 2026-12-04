@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, type FeiniuInfo, type FeiniuServer, type LibraryStatus } from '../api';
+import { api, ApiError, reportOf, songsIn, type FeiniuInfo, type FeiniuServer, type LibraryStatus } from '../api';
 import { Notice } from './Notice';
 import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
@@ -103,7 +103,11 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
   const form = editing || connecting || f.expired;
   const asksCode = gate || f.code || !!code || !!found?.servers.some((s) => s.gate && s.base === base);
   const n = (v: number) => v.toLocaleString('zh-CN');
-  const last = lib.last?.source === 'feiniu' ? lib.last : null;
+  const last = reportOf(lib.last, 'feiniu');
+  // 不止一个来源开着时，这张卡只数飞牛自己读进来的歌（几处都有的歌合并前的数）。
+  const many = (info.use?.order.length ?? 0) > 1;
+  const own = many ? songsIn(last) : lib.tracks;
+  const seen = many ? songsIn(reportOf(lib.progress, 'feiniu')) : lib.seen;
   const toggle = async (next: boolean) => {
     setError(null);
     if (next && !f.linked) { setConnecting(true); return; } // 还没连：先连，连上就是开
@@ -127,10 +131,10 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
     : f.expired ? '登录已失效'
     : !serving ? '已关，账号还连着'
     : running ? '正在同步'
-    : `${n(lib.tracks)} 首`;
+    : `${n(own)} 首`;
   const says = connecting && !f.linked ? '选一台飞牛音乐，用飞牛音乐里的账号登录'
     : f.linked ? <>{f.server || '飞牛'} · {f.user}{!serving && '。关着时曲库不从这里读，再打开不用重新登录'}</>
-    : '打开后由它提供曲库、封面、歌词和收藏。和音乐文件夹二选一';
+    : '打开后它的歌、封面、歌词、收藏和歌单都进曲库；可以和别的曲库一起开';
 
   return (
     <Setting id="feiniu" icon={<SourceIcon name="feiniu" />} title="飞牛音乐" light={light ?? 'off'} state={state} says={says}
@@ -140,7 +144,7 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
         {f.linked && serving && !form && (
           <>
             <dl className="tally">
-              <div><dd className="num">{n(running ? lib.seen : lib.tracks)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
+              <div><dd className="num">{n(running ? seen : own)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
               <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>
               {!running && last?.finished_ms ? <div><dd className="num">{clock(last.finished_ms).slice(0, 5)}</dd><dt>{day(last.finished_ms)}同步</dt></div> : null}
               {!running && last?.skipped ? <div><dd className="num">{n(last.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
@@ -159,7 +163,7 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
         )}
         {confirm && !form && (
           <div className="confirm">
-            <p>断开后删除保存的登录，飞牛音乐的开关随之关上；要用音乐文件夹，断开后在下面打开。飞牛音乐里的内容不受影响。</p>
+            <p>断开后删除保存的登录，飞牛音乐的开关随之关上，曲库里只来自它的歌下次同步时清掉；别的曲库照常。飞牛音乐里的内容不受影响。</p>
             <div className="card-actions"><button className="btn btn-danger" disabled={busy} onClick={async () => { if (await act(api.unlinkFeiniu)) { setConfirm(false); sourcesChanged(); } }}>确认断开</button><button className="btn btn-quiet" onClick={() => setConfirm(false)}>取消</button></div>
           </div>
         )}
@@ -194,15 +198,15 @@ const skipWhy: Record<string, string> = {
   cue: 'CUE 分轨：整轨文件配 cue 切出来的歌，音箱只能从头放整个文件。拆成一首一个文件后再同步',
   format: '格式不支持：只收 mp3、flac、m4a、aac、ogg、wav',
   dts: 'DTS 编码：音箱放不出声',
-  broken: '飞牛没给出这首歌的文件和歌名，在飞牛里重新扫描一次再同步',
 };
+const broken = (who: string) => `${who}没给出这首歌的文件和歌名，在${who}里重新扫描一次再同步`;
 
-/** Why songs of 飞牛 were left out, with a few of each. */
-function Skipped({ by, some }: { by: Record<string, number>; some?: Record<string, string[]> }) {
+/** Why songs of a server were left out, with a few of each. */
+export function Skipped({ by, some, who = '飞牛' }: { by: Record<string, number>; some?: Record<string, string[]>; who?: string }) {
   return (
     <ul className="skipped">
       {Object.entries(by).map(([why, count]) => (
-        <li key={why}><b className="num">{count} 首</b>{skipWhy[why] ?? why}{some?.[why]?.length ? <small>例如 {some[why].join('、')}</small> : null}</li>
+        <li key={why}><b className="num">{count} 首</b>{why === 'broken' ? broken(who) : skipWhy[why] ?? why}{some?.[why]?.length ? <small>例如 {some[why].join('、')}</small> : null}</li>
       ))}
     </ul>
   );

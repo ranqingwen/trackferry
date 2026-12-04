@@ -1,5 +1,5 @@
 appname=trackferry
-version=1.15.0
+version=1.16.0
 display_name=TrackFerry
 desc=掌管音响的神。说一句歌名，它先翻 NAS 上的曲库；曲库没有就去酷我、酷狗、咪咕、网易云找；都没有，把话还给小爱。找得到的歌可以放进小爱音箱、电视、Chromecast、DLNA 音响，也能在电脑和手机上直接听。
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=18561
 checkport=false
 disable_authorization_path=false
 install_type=
-changelog=1.15.0：新增歌曲热评；飞牛音乐和音乐文件夹各有开关；音箱取歌地址可以一键自检；搜索能按歌曲、歌手、专辑筛，在线结果能加载更多；应用包按 x86、ARM 分包，日志放进「应用文件」目录方便查看；修复换缓存目录失败会删旧缓存、重启后残留 pid 导致起不来等问题。
+changelog=1.16.0：新增多曲库，Navidrome、Jellyfin、Emby、音乐文件夹能和飞牛音乐一起开；新增四家平台榜单和网易云歌单同步；缓存只剩一个上限，满了先删最久没用的；新增事件推送；修复按实体键暂停后进度还在走、线上歌常不进缓存、更新提示显示一堆代码等问题。

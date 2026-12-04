@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -35,17 +34,22 @@ import (
 	"trackferry/internal/feiniu"
 	"trackferry/internal/fscheck"
 	"trackferry/internal/home"
+	"trackferry/internal/hooks"
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/logx"
+	"trackferry/internal/mediasrv"
 	"trackferry/internal/observe"
 	"trackferry/internal/online"
 	"trackferry/internal/privs"
 	"trackferry/internal/relay"
 	"trackferry/internal/routing"
+	"trackferry/internal/space"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
+	"trackferry/internal/subsonic"
 	"trackferry/internal/takeover"
 	"trackferry/internal/update"
 	"trackferry/internal/webui"
@@ -113,17 +117,22 @@ func isDir(p string) bool {
 }
 
 // openCache uses the mounted folder if it can be written, else the data folder.
-func openCache(data string, limitMB int, log *slog.Logger) (*cache.Cache, error) {
+func openCache(data string, on bool, log *slog.Logger) (*cache.Cache, error) {
 	dir := filepath.Join(data, "cache")
 	if isDir(filepath.Dir(cacheMount)) {
-		c, err := cache.Open(dir, cacheMount, limitMB, log)
+		c, err := cache.Open(dir, cacheMount, on, log)
 		if err == nil {
 			return c, nil
 		}
-		log.Warn("缓存　挂载的目录不能写，这次放在 data/cache", "目录", filepath.Dir(cacheMount), "原因", err,
-			"解决", fmt.Sprintf("给身份 %d:%d 写权限，然后重启容器", os.Getuid(), os.Getgid()))
+		fix := fmt.Sprintf("给身份 %d:%d 写权限，然后重启容器", os.Getuid(), os.Getgid())
+		log.Warn("缓存　挂载的目录不能写，这次放在 data/cache", "目录", filepath.Dir(cacheMount), "原因", err, "解决", fix)
+		c, err = cache.Open(dir, "", on, log)
+		if c != nil {
+			c.Unmounted(filepath.Dir(cacheMount) + " 挂上了但写不进去，" + fix)
+		}
+		return c, err
 	}
-	return cache.Open(dir, "", limitMB, log)
+	return cache.Open(dir, "", on, log)
 }
 
 // drop leaves root behind, after handing over the folders the command is the owner of.
@@ -260,15 +269,24 @@ func serve() error {
 	}
 	streams := stream.New(cfg.PublicBaseURL, cfg.MusicDir)
 	streams.Log = log
-	mb := cfg.MP3CacheMB
-	if mb <= 0 {
-		mb = 2048
+	// One limit for everything cached: online songs, converted MP3s, cover pictures, small covers.
+	limitMB, keepSongs := cacheSettings(ctx, st)
+	spaces := []api.Space{
+		{Kind: "mp3", Path: filepath.Join(cfg.DataDir, "mp3"), Files: space.Files{Dir: filepath.Join(cfg.DataDir, "mp3"), Top: true, Match: func(n string) bool { return strings.HasSuffix(n, ".mp3") }}},
+		{Kind: "covers", Path: filepath.Join(cfg.DataDir, "netcovers"), Files: space.Files{Dir: filepath.Join(cfg.DataDir, "netcovers")}},
+		{Kind: "thumbs", Path: filepath.Join(cfg.DataDir, "thumbs"), Files: space.Files{Dir: filepath.Join(cfg.DataDir, "thumbs")}},
 	}
+	budget := space.New(limitMB)
+	for _, p := range spaces {
+		budget.Add(p.Files)
+	}
+	spaces = append(spaces, api.Space{Kind: "db", Path: filepath.Join(cfg.DataDir, "trackferry.db")})
 	// Without ffmpeg it still keeps what 飞牛音乐 converts.
 	ff := stream.FindFFmpeg(cfg.FFmpeg)
-	streams.MP3 = stream.NewMP3(ff, filepath.Join(cfg.DataDir, "mp3"), int64(mb)<<20)
+	streams.MP3 = stream.NewMP3(ff, filepath.Join(cfg.DataDir, "mp3"), 0)
+	streams.MP3.Grew = budget.Grew
 	if ff != "" {
-		log.Info("转码　找到 ffmpeg，音箱可以打开“无损转 MP3”", "路径", ff, "缓存上限MB", mb)
+		log.Info("转码　找到 ffmpeg，音箱可以打开“无损转 MP3”", "路径", ff)
 	} else if cfg.FFmpeg != "" {
 		log.Warn("转码　配置的 ffmpeg 找不到，“无损转 MP3”不可用", "配置", cfg.FFmpeg)
 	}
@@ -324,38 +342,92 @@ func serve() error {
 	})
 	go engine.RecoverVolumes(ctx) // a crash mid-takeover must not leave a speaker muted
 	lib := library.New(cfg.MusicDir, st, log)
-	lib.SetThumbs(filepath.Join(cfg.DataDir, "thumbs")) // small covers of the music folder
+	lib.SetThumbs(filepath.Join(cfg.DataDir, "thumbs"), budget.Grew) // small covers of the music folder
 	fn, err := feiniu.NewManager(filepath.Join(private, "feiniu.json"))
 	if err != nil {
 		return err
 	}
-	lib.Remote = fn
+	navidrome, err := mediasrv.NewNavidrome(private)
+	if err != nil {
+		log.Warn("曲库　Navidrome 的登录记录读不出来，按没连接处理")
+	}
+	jellyfin, err := mediasrv.NewJellyfin(private, version)
+	if err != nil {
+		log.Warn("曲库　Jellyfin 的登录记录读不出来，按没连接处理")
+	}
+	emby, err := mediasrv.NewEmby(private, version)
+	if err != nil {
+		log.Warn("曲库　Emby 的登录记录读不出来，按没连接处理")
+	}
+	lib.Servers = []library.Server{library.Feiniu{FeiniuAPI: fn}, navidrome, jellyfin, emby}
 	// 飞牛应用包没有音乐文件夹；容器里只有真挂进来的 /music 才算。
 	lib.FolderBlock = library.FolderCheck(cfg.MusicDir, os.Getenv("TRACKFERRY_PACKAGED") != "")
-	streams.RemotePrefix = library.RemotePrefix
+	for _, srv := range lib.Servers {
+		streams.RemotePrefixes = append(streams.RemotePrefixes, srv.Prefix())
+	}
+	// A song several servers hold plays from the copy asked for; when that server does not
+	// answer, from the next copy (of the same format: the speaker was told the type).
+	type copyAt struct {
+		srv library.Server
+		t   store.TrackRow
+	}
+	copies := func(rel string) []copyAt {
+		var out []copyAt
+		for _, t := range lib.CopiesAt(rel) {
+			if srv := lib.ServerOf(t.Path); srv != nil && t.GUID != "" && srv.Ready() {
+				out = append(out, copyAt{srv, t})
+			}
+		}
+		return out
+	}
 	streams.Remote = func(rel string) (stream.Opener, string) {
-		t, ok := lib.ByPath(rel)
-		if !ok || !fn.Ready() {
+		all := copies(rel)
+		if len(all) == 0 {
 			return nil, ""
 		}
-		ext := t.Format
+		format := all[0].t.Format
+		all = slices.DeleteFunc(all, func(c copyAt) bool { return c.t.Format != format })
+		ext := format
 		if ext == "alac" {
 			ext = "m4a"
 		}
-		return func(ctx context.Context, rng string) (*http.Response, error) { return fn.Open(ctx, t.GUID, rng) }, "." + ext
+		return func(ctx context.Context, rng string) (resp *http.Response, err error) {
+			for i, c := range all {
+				if resp, err = c.srv.Open(ctx, c.t.GUID, rng); err == nil || ctx.Err() != nil {
+					if err == nil && i > 0 {
+						log.Info("曲库　换一份放", "歌", c.t.Title, "从", c.srv.Name())
+					}
+					return resp, err
+				}
+			}
+			return nil, err
+		}, "." + ext
 	}
 	streams.Transcode = func(ctx context.Context, rel string, kbps int, w io.Writer) error {
-		t, ok := lib.ByPath(rel)
-		if !ok || !fn.Ready() {
-			return errors.New("飞牛音乐里没有这首歌，或者没连上")
+		all := copies(rel)
+		if len(all) == 0 {
+			return errors.New("曲库服务器里没有这首歌，或者没连上")
 		}
-		short, err := fn.MP3(ctx, t.GUID, kbps, t.SampleRate, w)
-		if err == nil && short > 0 {
-			log.Info("转码　飞牛转成 MP3，飞牛不给最后一段，结尾短一点", "歌", t.Title, "码率", kbps, "短了秒", fmt.Sprintf("%.1f", short.Seconds()))
+		var err error
+		for _, c := range all {
+			cw := &countWriter{w: w}
+			var short time.Duration
+			short, err = c.srv.MP3(ctx, c.t.GUID, kbps, c.t.SampleRate, cw)
+			if err == nil && short > 0 {
+				log.Info("转码　服务器转成 MP3，最后一段没给，结尾短一点", "服务器", c.srv.Name(), "歌", c.t.Title, "码率", kbps, "短了秒", fmt.Sprintf("%.1f", short.Seconds()))
+			}
+			if err == nil || ctx.Err() != nil || cw.n > 0 { // once bytes went out, another copy cannot follow on
+				return err
+			}
 		}
 		return err
 	}
 	go fn.Run(ctx)
+	shelf := &lists.Service{St: st, Lib: lib, Log: log}
+	// Before the library loads: favourites kept here show on it from the first read.
+	if err := shelf.Start(ctx); err != nil {
+		log.Warn("列表　收藏和歌单没准备好", "原因", err)
+	}
 	go lib.Run(ctx)
 	client := online.Client()
 	netease := &online.Netease{Client: client, File: filepath.Join(private, "netease.json")}
@@ -384,17 +456,34 @@ func serve() error {
 		}
 		return saved, true
 	}
+	// The music servers people added join the platforms before their switches are read.
+	servers, err := subsonic.Open(filepath.Join(private, "subsonic.json"), sources)
+	if err != nil {
+		log.Warn("Subsonic　服务器列表读不出来，按没加过处理")
+	}
+	shelf.Online = sources
+	shelf.Netease, shelf.Charts = netease, &online.ChartReader{Client: client, Netease: netease}
+	pushes := &hooks.Service{File: filepath.Join(private, "hooks.json"), Log: log}
+	if err := pushes.Load(); err != nil {
+		log.Warn("推送　私有配置无法读取")
+	}
+	shelf.Event = pushes.Emit
+	go shelf.Run(ctx) // 网易云 playlists copied here are read again once a day
 	router := &routing.Router{Library: lib, Online: sources, Log: log, Openable: streams.Openable}
 	covers := netcover.New(filepath.Join(cfg.DataDir, "netcovers"), client)
+	covers.Grew = budget.Grew
 	filler := fill.New(lib, st, sources, log)
 	go filler.Run(ctx)
 	router.LoadSettings(ctx, st)
-	kept, err := openCache(cfg.DataDir, cacheLimit(ctx, st), log)
+	kept, err := openCache(cfg.DataDir, keepSongs, log)
 	if err != nil {
 		log.Warn("缓存　打不开，这次不用", "原因", err)
 	} else {
 		router.Cached = kept.Find
+		kept.Grew = budget.Grew
+		budget.Add(kept)
 	}
+	go budget.Trim() // a limit made smaller, or shared now, holds from the start
 	speakerName := func(id string) string {
 		d, err := st.Device(ctx, id)
 		if err != nil {
@@ -405,6 +494,8 @@ func serve() error {
 		}
 		return d.Name
 	}
+	// athome: a song from a music server people added that they did not ask to keep here.
+	athome := func(source string) bool { return sources.Shapes(source) && !servers.Keeps(source) }
 	dispatcher := &takeover.Dispatcher{Live: hub, Name: speakerName, Engine: engine, Store: st, Router: router, Streams: streams, Log: log,
 		// Lossless songs reach it as MP3 when it is set so, or is a model known to stay silent on
 		// them. What cannot be converted (no ffmpeg, not 飞牛's) is played as it is.
@@ -426,36 +517,74 @@ func serve() error {
 			}
 			return routing.FromOnline(f), nil
 		},
-		Open: func(rt *routing.Route) stream.Opener {
-			if kept == nil {
-				return sources.Opener(rt.Found())
+		Open: func(rt *routing.Route, p online.Player) stream.Opener {
+			// A song from the user's own server is not kept, unless they turned keeping on for
+			// it: it is at hand already, and a copy is one form of it (the MP3) for every player.
+			if kept == nil || athome(rt.Found().Candidate.Source) {
+				return sources.OpenerFor(rt.Found(), p)
 			}
 			return kept.Opener(rt.Found(), sources.Opener(rt.Found()))
 		},
 		Keep: func(rt *routing.Route) {
-			if kept == nil {
+			if kept == nil || athome(rt.Found().Candidate.Source) {
 				return
 			}
 			defer logx.Recover(log, "缓存")
 			kctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
 			if err := kept.Keep(kctx, rt.Found(), rt.Asked(), sources.Opener(rt.Found())); err != nil && ctx.Err() == nil {
-				log.Warn("缓存　没有存下", "音频", rt.Label()) // the error may carry the address
+				log.Warn("缓存　没有存下", "音频", rt.Label(), "原因", cache.Reason(err))
 			}
 		}}
 	obs := observe.New(xm, st, log, observe.DefaultIntervalMS*time.Millisecond)
 	obs.Apply(observe.LoadPrefs(ctx, st))
 	obs.Live = hub
-	dispatcher.Favorite = func(ctx context.Context, id int64, on bool) error {
-		_, err := lib.SetFavorite(ctx, id, on)
-		return err
+	router.Lists = shelf
+	dispatcher.Favorite, dispatcher.Put = shelf.SetFavorite, shelf.PutNamed
+	if kept != nil {
+		dispatcher.Skipped = func(rt *routing.Route, why string) {
+			if !athome(rt.Found().Candidate.Source) {
+				kept.Skipped(rt.Found().Candidate.Title, why)
+			}
+		}
 	}
-	router.Lists = fn
-	dispatcher.Next, dispatcher.Put = router.Next, router.Put
+	dispatcher.Create = func(ctx context.Context, name string) (string, error) {
+		l, err := shelf.Create(ctx, name)
+		return l.Name, err
+	}
+	dispatcher.Next = router.Next
+	// What happens goes out to the addresses people gave (设置 → 设备与安全 → 事件推送).
+	dispatcher.Started = func(dev string, rt *routing.Route, list string) {
+		from := "online"
+		switch {
+		case rt.Source == "library":
+			from = "library"
+		case sources.Shapes(rt.Source):
+			from = "server"
+		}
+		pushes.Emit(hooks.SongPlayed, map[string]any{"device": speakerName(dev), "title": rt.Title, "artist": rt.Artist, "album": rt.Album,
+			"source": rt.Source, "from": from, "list": list})
+	}
+	router.Missing = func(title, artist, list string) {
+		pushes.Emit(hooks.SongMissing, map[string]any{"title": title, "artist": artist, "list": list})
+	}
+	hub.OnDone = func(f live.Flow) {
+		if f.Kind != "command" {
+			return
+		}
+		rt, _ := f.Route.(routing.Route)
+		in, _ := f.Intent.(intent.Intent)
+		done := map[string]any{"device": f.Device, "said": f.Said, "intent": in, "decision": rt.Decision, "reason": rt.Reason,
+			"title": rt.Title, "artist": rt.Artist, "source": rt.Source, "list": rt.List, "note": f.Note}
+		pushes.Emit(hooks.Command, done)
+		if (in.Kind == intent.KindSong || in.Kind == intent.KindArtist) && rt.Decision == routing.Native && rt.Title == "" {
+			pushes.Emit(hooks.SongMissing, map[string]any{"title": in.Title, "artist": in.Artist, "said": f.Said, "device": f.Device, "reason": rt.Reason})
+		}
+	}
 	dispatcher.Random = func(n int) []int64 { return takeover.Following(ctx, st, lib, n) }
 	played := func(dev, title, artist string, track int64) {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
-		dispatcher.Remember(dev, title, artist, track)
+		dispatcher.Remember(dev, title, artist, track, "")
 	}
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(dispatcher.OnCommand)
@@ -494,7 +623,7 @@ func serve() error {
 	go checker.Run(ctx)
 	atHome := home.New(home.Source{Hub: hub, Devices: st.Devices, Pending: st.PendingVolumes, Status: xm.PlayStatus,
 		Colors: func(ctx context.Context, id string) []string {
-			resp, err := fn.Cover(ctx, id, "160")
+			resp, err := lib.ServerCover(ctx, id, "160")
 			if err != nil {
 				return nil
 			}
@@ -510,7 +639,7 @@ func serve() error {
 	options := api.Options{
 		Config: cfg, DeployURL: deployURL, Store: st, Token: token, SetupCodePath: setupCodePath, Packaged: os.Getenv("TRACKFERRY_PACKAGED") != "", AI: voiceAI,
 		Build: api.Build{Version: version, Commit: commit}, Boot: boot,
-		Xiaomi: xm, Observer: obs, Engine: engine, Stream: streams, Library: lib, NetCovers: covers, Fill: filler, Cache: kept, Router: router, Feiniu: fn, Netease: netease, Comments: &comments.Service{Client: client}, Live: hub, Home: atHome, Played: played, Dispatcher: dispatcher, Web: webui.Handler(), Log: log, Update: checker, SetupLog: showCode,
+		Xiaomi: xm, Observer: obs, Engine: engine, Stream: streams, Library: lib, NetCovers: covers, Fill: filler, Cache: kept, Spaces: spaces, Space: budget, Router: router, Lists: shelf, Subsonic: servers, MediaServers: []api.MediaServer{navidrome, jellyfin, emby}, Feiniu: fn, Netease: netease, Hooks: pushes, Comments: &comments.Service{Client: client}, Live: hub, Home: atHome, Played: played, Dispatcher: dispatcher, Web: webui.Handler(), Log: log, Update: checker, SetupLog: showCode,
 	}
 	if tvEndpoint != nil {
 		defer tvEndpoint.Close()
@@ -544,7 +673,8 @@ func serve() error {
 					return cast.Media{}, err
 				}
 				d := time.Duration(rt.DurationMS) * time.Millisecond
-				h, err := streams.Proxy(dispatcher.Open(rt), rt.Label(), d)
+				// TVs are told it is MP3, so they get MP3.
+				h, err := streams.Proxy(dispatcher.Open(rt, online.Player{}), rt.Label(), d)
 				if err != nil {
 					return cast.Media{}, err
 				}
@@ -719,11 +849,23 @@ func healthcheck() error {
 	return nil
 }
 
-// cacheLimit is the cache's limit in MB as set on the settings page.
-func cacheLimit(ctx context.Context, st *store.Store) int {
-	v, err := st.Setting(ctx, api.SettingCache)
-	if n, e := strconv.Atoi(v); err == nil && e == nil && cache.Valid(n) {
-		return n
-	}
-	return cache.DefaultMB
+// cacheSettings is the limit every cache shares, in MB, and whether online songs are kept,
+// as set on the settings page.
+func cacheSettings(ctx context.Context, st *store.Store) (int, bool) {
+	v, _ := st.Setting(ctx, api.SettingCache)
+	old, _ := st.Setting(ctx, api.SettingOldCache)
+	songs, _ := st.Setting(ctx, api.SettingSongs)
+	return api.Limits(v, old, songs)
+}
+
+// countWriter counts what went through.
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }

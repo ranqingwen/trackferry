@@ -51,6 +51,20 @@ func Heard(query string, in intent.Intent) string {
 				what += "“" + in.Title + "”"
 			}
 		}
+		switch in.Control {
+		case intent.ListChart, intent.ListChartMine:
+			what = online.PlatformName(in.Artist) + in.Title
+			if in.Artist == "" {
+				what = in.Title + "（找歌顺序里第一家有这个榜的）"
+			}
+			if in.Control == intent.ListChartMine {
+				what += "里曲库有的歌"
+			}
+		case intent.ListNetease:
+			what = "网易云歌单“" + in.Title + "”"
+		case intent.ListNeteaseLiked:
+			what = "网易云里我喜欢的音乐"
+		}
 		return strings.Join(append(parts, "连着放"+what), "，")
 	case intent.KindFavorite:
 		switch in.Control {

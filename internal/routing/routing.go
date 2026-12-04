@@ -13,6 +13,7 @@ import (
 
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
 	"trackferry/internal/online"
@@ -70,7 +71,9 @@ type Route struct {
 	asked string
 	queue []int64
 	order []int64
-	ahead []online.Candidate // online songs to play on after it
+	// outside are the online songs of a list, under the negative ids of queue and order.
+	outside map[int64]Outside
+	ahead   []online.Candidate // online songs to play on after it
 }
 
 // Ahead is the online songs that play on after this one, in order.
@@ -96,11 +99,13 @@ type Router struct {
 	Online  *online.Service // nil: no online layer
 	// Cached returns the song kept from the last time this was asked; optional.
 	Cached func(asked string) *online.Found
-	// Lists reads the lists of 飞牛音乐; optional.
-	Lists Lists
+	// Lists keeps the favourites and playlists; optional.
+	Lists *lists.Service
 	Log   *slog.Logger
 	// Openable reports whether a local file can be read right now (nil: assume so).
 	Openable func(rel string) bool
+	// Missing hears of the songs of a list that cannot play, as the list is played; optional.
+	Missing func(title, artist, list string)
 }
 
 // Preference keys.
@@ -327,6 +332,14 @@ func (rt *Route) takeOnline(f *online.Found) {
 	c := f.Candidate
 	rt.Decision, rt.Source, rt.Title, rt.Artist, rt.found, rt.Online = Online, c.Source, c.Title, c.Artist, f, c.Key
 	rt.DurationMS = f.Stream.Duration.Milliseconds()
+	// The platform's own picture and album go with it, so every place that shows the song
+	// (此刻, the lock screen, the queue) shows the same cover the list did.
+	if rt.Cover == "" {
+		rt.Cover = c.Cover
+	}
+	if rt.Album == "" {
+		rt.Album = c.Album
+	}
 }
 
 func layer(o online.Outcome) Layer {

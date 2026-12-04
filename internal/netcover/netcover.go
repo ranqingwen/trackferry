@@ -26,7 +26,7 @@ var ErrNoCover = errors.New("没有封面")
 
 const (
 	maxPicture = 5 << 20
-	maxDisk    = 256 << 20
+	MaxDisk    = 256 << 20
 	trimTo     = 192 << 20
 	missFor    = 30 * time.Minute
 	fetching   = 4 // pictures fetched at once
@@ -34,6 +34,10 @@ const (
 
 // Cache fetches and keeps cover pictures under Dir.
 type Cache struct {
+	// Grew, when set, hears of every picture kept: the shared limit of every cache holds the
+	// folder instead of MaxDisk.
+	Grew func()
+
 	dir    string
 	client *http.Client
 	slots  chan struct{}
@@ -155,8 +159,12 @@ func (c *Cache) fetch(ctx context.Context, u, p string) (string, []byte, error) 
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
 		tmp := p + ".part"
-		if os.WriteFile(tmp, b, 0o644) == nil && os.Rename(tmp, p) == nil && c.writes.Add(1)%200 == 0 {
-			go c.trimDisk()
+		if os.WriteFile(tmp, b, 0o644) == nil && os.Rename(tmp, p) == nil {
+			if c.Grew != nil {
+				c.Grew()
+			} else if c.writes.Add(1)%200 == 0 {
+				go c.trimDisk()
+			}
 		}
 	}
 	return mime, b, nil
@@ -185,7 +193,7 @@ func (c *Cache) trimDisk() {
 		}
 		return nil
 	})
-	if total <= maxDisk {
+	if total <= MaxDisk {
 		return
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })

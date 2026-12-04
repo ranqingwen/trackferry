@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -50,13 +51,28 @@ type Report struct {
 	Error      string `json:"error,omitempty"`
 	Added      int    `json:"added"` // new or changed files read
 	Removed    int64  `json:"removed"`
-	Source     string `json:"source,omitempty"`  // feiniu | files
-	Total      int    `json:"total,omitempty"`   // songs 飞牛音乐 reports
+	Source     string `json:"source,omitempty"`  // a server's kind | files | off
+	Total      int    `json:"total,omitempty"`   // songs the server reports
 	Skipped    int    `json:"skipped,omitempty"` // formats or CUE parts speakers cannot play
 	// SkippedBy counts them by why: cue, format, dts, broken; SkippedSome names a few of each.
 	SkippedBy   map[string]int      `json:"skipped_by,omitempty"`
 	SkippedSome map[string][]string `json:"skipped_some,omitempty"`
 	Roots       []RootReport        `json:"roots"`
+	// Parts are the servers read, one report each, when the library has more than one
+	// source; the counts above add them up.
+	Parts []*Report `json:"parts,omitempty"`
+}
+
+// clone copies a report being written, to read it outside the lock.
+func (r *Report) clone() *Report {
+	c := *r
+	c.Roots = append([]RootReport{}, r.Roots...)
+	c.SkippedBy, c.SkippedSome = maps.Clone(r.SkippedBy), maps.Clone(r.SkippedSome)
+	c.Parts = make([]*Report, 0, len(r.Parts))
+	for _, p := range r.Parts {
+		c.Parts = append(c.Parts, p.clone())
+	}
+	return &c
 }
 
 // Status is the library as a whole.
@@ -83,14 +99,16 @@ type Library struct {
 	dir string
 	st  *store.Store
 	log *slog.Logger
-	// Remote, when linked, is the library; the music directory is then not scanned.
-	Remote Remote
+	// Servers are the music servers that may provide the library; the one switched on does,
+	// and the music directory is then not scanned.
+	Servers []Server
 	// FolderBlock says why the music folder cannot serve ("" when it can); nil: it always can.
 	FolderBlock func() string
 
 	mu      sync.RWMutex
 	idx     *index
-	loaded  bool // idx is what the database holds
+	marks   map[string]bool // favourites kept here, by path; nil: each song's own
+	loaded  bool            // idx is what the database holds
 	running bool
 	seen    int
 	cur     *Report
@@ -103,6 +121,7 @@ type Library struct {
 	forget  bool               // the next scan drops the tracks of an empty folder at once
 
 	thumbs      string // where small covers are kept
+	thumbsGrew  func()
 	thumbWrites atomic.Int64
 }
 
@@ -117,19 +136,17 @@ func (l *Library) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	src := l.Sources(ctx)
-	if !src.Folder {
-		// The folder is switched off: its tracks stay in the database (favourites and what
-		// was read survive), but nothing plays from it.
-		rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool { return t.GUID == "" })
-	}
-	if src.Linked && !src.Feiniu {
-		// 飞牛音乐 switched off with the account still linked: the same. Its songs keep their
-		// IDs (queues, history and the speakers' lists point at them) and need no full sync
-		// when it is switched on again. Logging out drops them at the next scan.
-		rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool { return t.GUID != "" })
-	}
-	idx := newIndex(rows)
+	// Only the songs of the sources switched on play. Those of the others stay, hidden: they
+	// keep their IDs (queues, history and the speakers' lists point at them) and need no full
+	// read when switched on again. Logging out drops them at the next scan.
+	rank := rankOf(l.Sources(ctx).Order)
+	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
+		k := l.sourceOf(t)
+		_, on := rank[k]
+		return k != "" && !on
+	})
+	rows, twins := l.twin(rows, rank)
+	idx := newIndex(rows).join(twins)
 	var empty time.Time
 	if v, _ := l.st.Setting(ctx, settingEmptySince); v != "" {
 		if ms, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -137,6 +154,9 @@ func (l *Library) Load(ctx context.Context) error {
 		}
 	}
 	l.mu.Lock()
+	if l.marks != nil {
+		idx = idx.mark(l.marks)
+	}
 	l.idx, l.loaded, l.empty = idx, true, empty
 	l.mu.Unlock()
 	return nil
@@ -283,9 +303,7 @@ func (l *Library) Status() Status {
 		st.EmptySince = l.empty.UnixMilli()
 	}
 	if l.cur != nil {
-		c := *l.cur
-		c.Roots = append([]RootReport{}, l.cur.Roots...)
-		st.Progress = &c
+		st.Progress = l.cur.clone()
 	}
 	return st
 }
@@ -295,6 +313,15 @@ func (l *Library) Size() int {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return len(l.idx.rows)
+}
+
+func every[T any](s []T, f func(T) bool) bool {
+	for _, v := range s {
+		if !f(v) {
+			return false
+		}
+	}
+	return true
 }
 
 const batch = 200
@@ -324,6 +351,11 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 		}
 		known[t.Path] = t
 	}
+	for _, ts := range l.idx.twins {
+		for _, t := range ts {
+			known[t.Path] = t
+		}
+	}
 	l.mu.Unlock()
 	defer func() {
 		bg := context.WithoutCancel(ctx)
@@ -344,19 +376,81 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	}()
 
 	src := l.Sources(ctx)
-	if src.Feiniu {
-		return l.sync(ctx, id, rep, known)
+	for _, srv := range l.Servers {
+		if !srv.Linked() { // logged out: its tracks go; only switched off, they stay hidden
+			if err := l.st.DropServer(ctx, srv.Prefix()); err != nil {
+				return err
+			}
+		}
 	}
-	if !src.Linked { // logged out: its tracks go; only switched off, they stay hidden
-		if err := l.st.DropRemote(ctx); err != nil {
+	if len(src.Order) == 0 {
+		l.mu.Lock()
+		rep.Source = "off" // no source is on: the library is empty, the folder is not read
+		l.mu.Unlock()
+		return l.Load(ctx)
+	}
+	var servers []Server
+	for _, k := range src.Order {
+		if srv := l.ServerKind(k); srv != nil {
+			servers = append(servers, srv)
+		}
+	}
+	l.mu.Lock()
+	switch {
+	case len(src.Order) > 1:
+		rep.Source = "many"
+	case len(servers) == 1:
+		rep.Source = servers[0].Kind()
+	}
+	l.mu.Unlock()
+	// One server that cannot be reached does not keep the others from syncing: its songs stay
+	// as they were, and its card says why. The scan fails only when nothing could be read.
+	var failed error
+	for _, srv := range servers {
+		part := rep
+		if len(src.Order) > 1 {
+			part = &Report{StartedMS: time.Now().UnixMilli(), Source: srv.Kind(), Roots: []RootReport{}}
+			l.mu.Lock()
+			rep.Parts = append(rep.Parts, part)
+			l.mu.Unlock()
+		}
+		err := l.sync(ctx, id, part, srv)
+		l.mu.Lock()
+		part.FinishedMS = time.Now().UnixMilli()
+		if part != rep {
+			rep.Total += part.Total
+			rep.Added += part.Added
+			rep.Removed += part.Removed
+			rep.Skipped += part.Skipped
+			for why, n := range part.SkippedBy {
+				if rep.SkippedBy == nil {
+					rep.SkippedBy, rep.SkippedSome = map[string]int{}, map[string][]string{}
+				}
+				rep.SkippedBy[why] += n
+				rep.SkippedSome[why] = append(rep.SkippedSome[why], part.SkippedSome[why]...)
+			}
+			if err != nil {
+				part.Error = err.Error()
+			}
+		}
+		l.mu.Unlock()
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil && len(src.Order) == 1:
 			return err
+		case err != nil:
+			l.log.Warn("曲库　"+srv.Name()+"这次没有同步上", "原因", err)
+			if failed == nil {
+				failed = err
+			}
 		}
 	}
 	if !src.Folder {
-		l.mu.Lock()
-		rep.Source = "off" // neither source is on: the library is empty, the folder is not read
-		l.mu.Unlock()
-		return l.Load(ctx)
+		if failed != nil && len(rep.Parts) > 0 && every(rep.Parts, func(p *Report) bool { return p.Error != "" }) {
+			return failed
+		}
+		return nil // each sync loaded what changed; a switch loaded at the start (see Restart)
 	}
 	entries, err := os.ReadDir(l.dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // the folder is optional

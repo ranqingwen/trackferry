@@ -9,7 +9,7 @@ import { Sheet } from '../components/Sheet';
 import { SourceIcon } from '../components/SourceIcon';
 import { SpeakerChip } from '../components/SpeakerChip';
 import { useToast } from '../components/Toast';
-import { deviceTitle, length, singer } from '../copy';
+import { deviceTitle, length, singer, singers as people } from '../copy';
 import { connected, HERE } from '../ear';
 import { useTarget } from '../outputs';
 import { hereSong, onlineHere, trackHere, useHere } from '../here';
@@ -44,6 +44,30 @@ export function lookFor(w: string) { keptQ = keptAsked = w; keptSide = 'online';
 
 const low = (s: string) => s.toLowerCase().replace(/\s+/g, '');
 
+/** An artist or an album the words name, with its songs found online: each song once (the copy
+    that can be played first), in the order the platforms gave them. */
+type Gathered = { id: string; kind: 'artist' | 'album'; name: string; artist?: string; cover?: string; songs: OnlineSong[] };
+function gather(songs: OnlineSong[], key: string, by: 'artist' | 'album'): Gathered[] {
+  const groups = new Map<string, Gathered & { seen: Map<string, number> }>();
+  for (const x of songs) {
+    const lead = people(x.artist)[0];
+    const under = by === 'artist' ? people(x.artist).filter((a) => holds(a, key)) : x.album && holds(x.album, key) ? [x.album] : [];
+    for (const name of under) {
+      const id = by === 'artist' ? low(name) : `${low(name)}\u0000${low(lead ?? '')}`;
+      let g = groups.get(id);
+      if (!g) groups.set(id, g = { id, kind: by, name, artist: by === 'album' ? lead : undefined, songs: [], seen: new Map() });
+      const at = g.seen.get(low(x.title));
+      if (at === undefined) { g.seen.set(low(x.title), g.songs.length); g.songs.push(x); } else if (g.songs[at].restricted && !x.restricted) g.songs[at] = x;
+      g.cover ||= x.cover;
+    }
+  }
+  // Only what can be played; the one with most songs first, equal ones as they came.
+  const free = (g: Gathered) => g.songs.filter((x) => !x.restricted).length;
+  return [...groups.values()].map(({ seen: _, ...g }) => g).filter(free).sort((a, b) => free(b) - free(a));
+}
+const listName = (g: Gathered) => (g.kind === 'artist' ? `${g.name}的歌` : `专辑“${g.name}”`);
+const playIcon = <svg viewBox="0 0 12 14" width="11" height="13" aria-hidden="true"><path d="M1 1l10 6-10 6z" fill="currentColor" /></svg>;
+
 function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7" /><circle cx="10" cy="10" r="1.7" /><circle cx="16" cy="10" r="1.7" /></svg>; }
 
 /** Find a song, and a tap has it on the speaker. */
@@ -66,6 +90,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [side, setSide_] = useState(keptSide);
   const setSide = (v: 'here' | 'online') => { keptSide = v; setSide_(v); };
   const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState('');
   const [words, setWords] = useState(() => read<string>(WORDS));
   const [sent, setSent] = useState(() => read<Song>(SENT));
   const [artists, setArtists] = useState<Artist[]>([]);
@@ -122,6 +147,25 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
       setBusy('');
     }
   };
+  /** An artist's or an album's songs found online, in their order, from one of them. */
+  const playGathered = async (g: Gathered, from?: OnlineSong) => {
+    if (busy) return;
+    const songs = g.songs.filter((x) => !x.restricted);
+    const start = from ? songs.findIndex((x) => x.key === from.key) : 0;
+    if (!songs.length || start < 0) return;
+    setBusy(from ? from.key : g.id);
+    try {
+      const result = await playOn(target, { online: { list: listName(g), songs }, start });
+      if (result && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放` : `${from ? `《${from.title}》` : listName(g)}已送往${output}，接着放${listName(g)}${tookNote()}` });
+      if (result && from) remember(ofOnline(from));
+    } catch (e) {
+      const x = e as ApiError;
+      if (x.code === 'gone') ask();
+      else say({ tone: 'bad', text: x.message });
+    } finally {
+      setBusy('');
+    }
+  };
   const send = async (collection: Collection, name: string) => {
     setBusy(name);
     try {
@@ -142,7 +186,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     const s2: typeof singers = [], a2: Album[] = [];
     for (const t of tracks) {
       if (t.album_id && t.album && low(t.album).includes(low(key)) && !a2.some((a) => a.id === t.album_id)) a2.push({ id: t.album_id, name: t.album, artist: t.artist, cover: t.cover ?? '', tracks: 0, added_ms: 0 });
-      for (const a of singer(t.artist).split(/[、/;,&]/).map((x) => x.trim())) if (a && (near || low(a).includes(low(key))) && !s2.some((x) => low(x.name) === low(a))) s2.push({ name: a, cover: t.cover });
+      for (const a of people(t.artist)) if ( (near || low(a).includes(low(key))) && !s2.some((x) => low(x.name) === low(a))) s2.push({ name: a, cover: t.cover });
     }
     if (!singers.length) singers = s2;
     if (!albums.length) albums = a2;
@@ -151,18 +195,32 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const pickOnline = kind === 'song' ? songsOnline.filter((x) => holds(x.title, key))
     : kind === 'artist' ? songsOnline.filter((x) => holds(x.artist, key))
     : kind === 'album' ? songsOnline.filter((x) => holds(x.album, key)) : songsOnline;
+  const singersOnline = side === 'online' ? gather(songsOnline, key, 'artist') : [];
+  const albumsOnline = side === 'online' ? gather(songsOnline, key, 'album') : [];
   const count = side === 'here'
     ? { all: undefined, song: tracks.length, artist: singers.length, album: albums.length }
-    : { all: undefined, song: songsOnline.filter((x) => holds(x.title, key)).length, artist: songsOnline.filter((x) => holds(x.artist, key)).length, album: songsOnline.filter((x) => holds(x.album, key)).length };
+    : { all: undefined, song: songsOnline.filter((x) => holds(x.title, key)).length, artist: singersOnline.length, album: albumsOnline.length };
+  const gathered = kind === 'artist' ? singersOnline : kind === 'album' ? albumsOnline : [];
+  /** An artist or an album found online, as a card: what it is, and a button that plays all of it. */
+  const card = (g: Gathered, open: () => void) => {
+    const n = g.songs.filter((x) => !x.restricted).length;
+    const what = <><Cover className={g.kind === 'artist' ? 'round' : undefined} cover={g.cover} title={g.name} artist={g.artist} /><span><b>{g.name}</b><small>{g.kind === 'artist' ? `歌手　${n} 首` : `专辑　${[g.artist, `${n} 首`].filter(Boolean).join('　')}`}</small></span></>;
+    return (
+      <li key={g.kind + g.id} className={opened === g.kind + g.id ? 'on' : undefined}>
+        <button type="button" className="pick" onClick={open} aria-expanded={kind === g.kind ? opened === g.kind + g.id : undefined}>{what}</button>
+        <button type="button" disabled={!!busy || !n} onClick={() => playGathered(g)} aria-label={`按顺序播放${listName(g)}`}>{busy === g.id ? <span className="spinner spinner-tiny" /> : playIcon}</button>
+      </li>
+    );
+  };
 
-  const row = (s: Song) => {
+  const row = (s: Song, pick?: () => void) => {
     const locked = s.online?.restricted;
     const here = sounds(s);
     return (
       <li key={s.key} className={`${locked ? 'locked' : ''} ${here ? 'here' : ''}`}>
-        <button type="button" className="hit" disabled={locked || !!busy} onClick={() => play(s)} aria-label={`播放${s.title}${s.artist ? `，${s.artist}` : ''}`}>
+        <button type="button" className="hit" disabled={locked || !!busy} onClick={() => (pick ? pick() : play(s))} aria-label={`播放${s.title}${s.artist ? `，${s.artist}` : ''}`}>
           <i>{s.track || s.online?.cover ? <Cover cover={s.track ? s.track.cover : s.online!.cover} title={s.title} artist={s.artist} /> : <SourceIcon name={s.online!.source} />}{busy === s.key ? <span className="spinner" /> : here ? <em className="eq" aria-hidden="true"><u /><u /><u /></em> : null}</i>
-          <span><b>{s.title}</b><small>{[s.artist || '没有歌手信息', s.track ? singer(s.track.album) : stopLabel[s.online!.source], locked ? '要会员' : s.online?.note].filter(Boolean).join('　')}</small></span>
+          <span><b>{s.title}</b><small>{[people(s.artist).join(' / ') || '没有歌手信息', s.track ? singer(s.track.album) : stopLabel[s.online!.source], locked ? '要会员' : s.online?.note].filter(Boolean).join('　')}</small></span>
         </button>
         {!locked && <button type="button" className="hit-more" onClick={() => setMore(s)} aria-haspopup="dialog" aria-label={`${s.title}，更多操作`}>{dots()}</button>}
       </li>
@@ -188,7 +246,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
       {!key && (
         <>
           {words.length > 0 && <section><header className="search-head"><h2>最近搜过</h2><button type="button" className="shelf-more" onClick={() => { setWords([]); write(WORDS, []); }}>清空</button></header><div className="word-chips">{words.map((w) => <button key={w} type="button" onClick={() => look(w)}>{w}</button>)}</div></section>}
-          {sent.length > 0 && <section><header className="search-head"><h2>最近送过</h2><button type="button" className="shelf-more" onClick={() => { setSent([]); write(SENT, []); }}>清空</button></header><ol className="hits">{sent.map(row)}</ol></section>}
+          {sent.length > 0 && <section><header className="search-head"><h2>最近送过</h2><button type="button" className="shelf-more" onClick={() => { setSent([]); write(SENT, []); }}>清空</button></header><ol className="hits">{sent.map((x) => row(x))}</ol></section>}
           {artists.length > 0 && <section><header className="search-head"><h2>歌手</h2></header><div className="singers">{artists.slice(0, 12).map((a) => <button key={a.name} type="button" onClick={() => look(a.name)}><Cover cover={a.cover} title={a.name} /><b>{a.name}</b></button>)}</div></section>}
           {!words.length && !sent.length && <p className="muted search-tip">搜到后点一下就放。</p>}
         </>
@@ -224,9 +282,18 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {online.busy && <p className="center"><span className="spinner" /></p>}
             {!online.res && !online.busy && <button type="button" className="btn ask-online" onClick={() => { ask(); input.current?.blur(); }}>{online.error ? '再搜一次' : `在线搜“${key}”`}</button>}
             {online.error && <p className="field-error" role="alert">{online.error}</p>}
-            {pickOnline.length > 0 && <ol className="hits">{pickOnline.map((s) => row(ofOnline(s)))}</ol>}
+            {kind === 'all' && online.res && !online.busy && (singersOnline.length > 0 || albumsOnline.length > 0) && <ul className="groups">
+              {singersOnline.slice(0, 2).map((g) => card(g, () => setKind('artist')))}
+              {albumsOnline.slice(0, 3).map((g) => card(g, () => setKind('album')))}
+            </ul>}
+            {gathered.length > 0 && <ul className="groups">{gathered.map((g) => card(g, () => setOpened(opened === g.kind + g.id ? '' : g.kind + g.id)))}</ul>}
+            {gathered.filter((g) => opened === g.kind + g.id).map((g) => <section key={g.kind + g.id} className="gathered">
+              <header className="search-head"><h2>{listName(g)}</h2><button type="button" className="shelf-more" onClick={() => setOpened('')}>收起</button></header>
+              <ol className="hits">{[...g.songs.filter((x) => !x.restricted), ...g.songs.filter((x) => x.restricted)].map((x) => row(ofOnline(x), () => playGathered(g, x)))}</ol>
+            </section>)}
+            {kind !== 'artist' && kind !== 'album' && pickOnline.length > 0 && <ol className="hits">{pickOnline.map((s) => row(ofOnline(s)))}</ol>}
             {online.res && !online.busy && songsOnline.length === 0 && <p className="muted">在线源也没有找到。</p>}
-            {online.res && !online.busy && songsOnline.length > 0 && pickOnline.length === 0 && <p className="muted">这些结果里没有{kind === 'artist' ? '歌手' : kind === 'album' ? '专辑' : '歌名'}带“{key}”的。</p>}
+            {online.res && !online.busy && songsOnline.length > 0 && (kind === 'artist' || kind === 'album' ? !gathered.length : !pickOnline.length) && <p className="muted">这些结果里没有{kind === 'artist' ? '歌手' : kind === 'album' ? '专辑' : '歌名'}带“{key}”的。</p>}
             {online.res && !online.busy && online.res.more && <p className="center"><button type="button" className="btn btn-quiet load-more" disabled={online.paging} onClick={() => online.more()}>{online.paging ? <><span className="spinner spinner-tiny" />正在加载</> : '加载更多'}</button></p>}
             {!online.busy && online.down.length > 0 && <p className="muted">{online.down.map((s) => stopLabel[s.source as OnlineSong['source']]).join('、')}这次没有回应。<button type="button" className="btn btn-quiet btn-small" onClick={() => ask()}>再搜一次</button></p>}
           </section>}
@@ -245,7 +312,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {more.track && <button type="button" onClick={() => { play(more, 'last'); setMore(null); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h6M17 14v7M13.5 17.5h7" /></svg></i><span><b>放到队尾</b></span></button>}
             {more.track && <button type="button" onClick={() => { setAdding(more.track!); setMore(null); }}><i><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4.5h13M2 10h9M2 15.5h7M15.5 10.5v8M11.5 14.5h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></i><span><b>加入歌单</b></span></button>}
             {more.track?.album_id && <button type="button" onClick={() => { setMore(null); navigate({ page: 'library', kind: 'album', id: more.track!.album_id! }); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg></i><span><b>看专辑</b><small>{more.track.album}</small></span></button>}
-            {more.artist && <button type="button" onClick={() => { const s = more; setMore(null); if (s.track) navigate({ page: 'library', kind: 'artist', id: s.track.artist }); else look(s.artist); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6" /></svg></i><span><b>{more.track ? '看歌手' : '搜这位歌手'}</b><small>{more.artist}</small></span></button>}
+            {people(more.artist).map((a) => <button key={a} type="button" onClick={() => { const s = more; setMore(null); if (s.track) navigate({ page: 'library', kind: 'artist', id: a }); else look(a); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6" /></svg></i><span><b>{more.track ? '看歌手' : '搜这位歌手'}</b><small>{a}</small></span></button>)}
           </div>
         </Sheet>
       )}

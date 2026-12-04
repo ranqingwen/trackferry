@@ -1,6 +1,8 @@
+import { flat } from '../flat';
+
 /** Chromium can bend the page itself behind a pane (backdrop-filter: url()); Safari cannot, there the
     water bends in the shader and the page is only frosted. */
-export const canBend = /Chrome\/\d/.test(navigator.userAgent) && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
+export const canBend = !flat && /Chrome\/\d/.test(navigator.userAgent) && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
 
 const NS = 'http://www.w3.org/2000/svg';
 const made = new Map<string, string>();

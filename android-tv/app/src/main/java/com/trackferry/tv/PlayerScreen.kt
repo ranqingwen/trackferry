@@ -286,7 +286,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     // 热评：曲库的歌按歌名和歌手找，在线歌再带上它的 key
     val talkOnline = nasKey?.takeIf { it.toLongOrNull() == null }
     val talk = rememberComments(nas, playback.title, playback.artist, talkOnline)
-    val bitmap = rememberArtwork(nas, playback.cover, large = true)
+    val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, large = true, quick = false)
     val seed = playback.album.ifBlank { playback.title }
     val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
     val seek: (Long) -> Unit = { target -> if (playback.seekable) player.seekTo(target.coerceIn(0, playback.duration)) }
@@ -323,7 +323,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             playlistSong = PlaylistSong(nasTrack, playback.title)
                             panel = PlayerPanel.Playlists
                         }
-                        tech?.let { t -> if (t.label.isNotBlank()) StageNav("版本 · ${t.shown}", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
+                        // 顶栏只放固定的字：音质时长时短，放在歌手那一行，热评出现时也挤不掉别的按钮
+                        tech?.let { t -> if (t.label.isNotBlank()) StageNav("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
                         StageNav("音效 · ${eqPreset(preset).label}", TvGlyph.Volume, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
                         if (talk.items.isNotEmpty()) StageNav("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
                         StageNav("全屏歌词", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
@@ -377,14 +378,23 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             Text("${playback.items.size} 首", Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
                             QueuePanel(playback) { i -> player.seekToDefaultPosition(i); player.play(); close() }
                         } else {
-                            // One line for the name, no status or quality (the top bar has the version):
-                            // the lyrics get the rest.
+                            // 歌名一行，歌手、专辑和音质一行，其余都给歌词。
                             Text(playback.title.ifBlank { "等待播放" }, Modifier.padding(top = if (short) 2.dp else 8.dp), color = Ink, fontFamily = FontFamily.SansSerif,
                                 fontSize = when { short -> 24.sp; compact -> 30.sp; else -> 44.sp }, lineHeight = when { short -> 29.sp; compact -> 36.sp; else -> 52.sp },
                                 fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val credit = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.joinToString("  ·  ")
-                            if (credit.isNotBlank()) Text(credit, Modifier.padding(top = 4.dp), color = Ink.copy(alpha = .70f),
-                                fontSize = if (short) 14.sp else 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val quality = tech?.takeIf { it.label.isNotBlank() }
+                            if (credit.isNotBlank() || quality != null) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (credit.isNotBlank()) Text(credit, Modifier.weight(1f, fill = false), color = Ink.copy(alpha = .70f),
+                                    fontSize = if (short) 14.sp else 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // 音质贴在歌手后面，歌手再长也只截歌手，音质整段留着
+                                quality?.let { q ->
+                                    Text(q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        color = when (q.tier) { "hires", "lossless" -> Accent; else -> Ink.copy(alpha = .72f) },
+                                        fontSize = if (short) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                }
+                            }
                             LyricFlow(lyrics, index, position, offset, loadingLyrics, tone, Modifier.weight(1f).fillMaxWidth().padding(top = if (short) 6.dp else 14.dp),
                                 size = when { short -> 22.sp; compact -> 27.sp; else -> 33.sp }, gap = if (short) 10.dp else 16.dp, lead = .42f)
                         }
@@ -435,7 +445,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
 
 private fun offsetText(ms: Long) = if (ms % 1000 == 0L) "${ms / 1000} 秒" else "%.1f 秒".format(java.util.Locale.ROOT, ms / 1000.0)
 
-private fun sourceName(s: String) = when (s) { "kuwo" -> "酷我"; "kugou" -> "酷狗"; "migu" -> "咪咕"; "netease" -> "网易云"; else -> "曲库" }
+private fun sourceName(s: String) = tvSourceName(s)
 
 /** Every copy of the song there is, each fetched once to read its real quality; one plays from here. */
 @Composable

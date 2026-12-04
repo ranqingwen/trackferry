@@ -116,6 +116,27 @@ internal fun rememberArtwork(nas: NasConnection?, id: String, large: Boolean = f
     return cover
 }
 
+/**
+ * 一首歌的封面：先用它自己的；没有或取不到，就按歌名、歌手问服务器（和网页同一个答案）。
+ * quick 用在列表里：只查服务器已经有的，不让它为一页歌去平台上找。
+ */
+@Composable
+internal fun rememberSongArt(nas: NasConnection?, id: String, title: String, artist: String, album: String = "",
+                             large: Boolean = false, quick: Boolean = true): Bitmap? {
+    var cover by remember(nas, id, title, artist, large) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(nas, id, title, artist, large) {
+        if (nas == null) return@LaunchedEffect
+        try {
+            cover = withContext(ArtIO) {
+                (if (id.isNotBlank()) nas.artwork(id, large) else null)
+                    ?: nas.findArtwork(title, artist, album, large, quick)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* 画出来的封面照样顶上 */ }
+    }
+    return cover
+}
+
 internal fun coverTone(bitmap: Bitmap?, seed: String): Color {
     if (bitmap == null) return artTone(seed)
     var r = 0f

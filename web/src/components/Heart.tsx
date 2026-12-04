@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 
-/** Puts a song into the favourites of 飞牛音乐. */
+/** Puts a song into the favourites. */
 export function Heart({ trackID, title, on }: { trackID: number; title: string; on?: boolean }) {
   const [now, setNow] = useState(!!on);
   const [busy, setBusy] = useState(false);

@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { after, type SourceName, type Story } from '../story';
-import { layerSays, ms, stepLabel, stopLabel } from '../route';
+import { isServer, layerSays, ms, stepLabel, stopLabel } from '../route';
 import { length, secs } from '../copy';
-import { songPicture } from '../stage/Stage';
+import { playingPicture } from '../stage/Stage';
 import { Cover } from './Cover';
 import { SourceIcon } from './SourceIcon';
 import { phaseText } from '../live';
 import { fishAtlas, Swimmer, type FishFrame } from './Fish';
+import type { LayerName } from '../api';
+
+/** A music server people added has no lane of its own: it holds their own music, so it runs along the library's. */
+const lane = <T extends LayerName>(n: T) => (isServer(n) ? 'library' : n) as Exclude<T, `subsonic-${string}`>;
 
 type P = [number, number];
 type Node = 'ear' | 'mind' | SourceName | 'gate' | 'spk';
@@ -193,10 +197,12 @@ export function River({ story, now, listening }: { story: Story | null; now: () 
         const heard = made ? 0 : part(t, s.start, s.seen);
         hearing = heard > 0 && heard < 1;
         if (!made) { put('hear', smooth(heard), GOLD, .8, hearing ? 1 : .15); ring('heard', s.seen, t, mind, GOLD, 70); }
-        const end = s.route && s.decided !== null && t >= s.decided ? (s.route.decision === 'native' ? 'xiaomi' : s.route.source ?? 'library') : null;
+
+        const end = s.route && s.decided !== null && t >= s.decided ? (s.route.decision === 'native' ? 'xiaomi' : lane(s.route.source ?? 'library')) : null;
         if (s.kind === 'push') { put('library', smooth(part(t, s.start, s.start + 300)), GOLD, 1, .3); }
-        for (const v of s.visits) {
-          if (t < v.from) continue;
+        for (const visit of s.visits) {
+          if (t < visit.from) continue;
+          const v = { ...visit, name: lane(visit.name) };
           const asking = v.to === null || t < v.to;
           const grow = smooth(part(t, v.from, v.from + Math.min(260, (v.to ?? t + 260) - v.from + 60)));
           const state = v.layer?.state;
@@ -311,7 +317,7 @@ export function River({ story, now, listening }: { story: Story | null; now: () 
         k.beginPath(); k.arc(x.p[0], x.p[1] - f * 16, x.r * (1 + f), 0, 7); k.lineWidth = 1; k.strokeStyle = `rgba(226,244,246,${.7 * (1 - f)})`; k.stroke();
       }
       if (carry && s?.route) {
-        const pic = songPicture(s.route, 600);
+        const pic = playingPicture(s.route, 600);
         if (coverOf !== pic.src) {
           coverOf = pic.src;
           const img = new Image();
@@ -392,7 +398,7 @@ export function River({ story, now, listening }: { story: Story | null; now: () 
       </div>
       <div className={`rn rn-spk ${landed && (ph === 'playing' || !s!.open) ? 'on' : ''} ${ph === 'playing' ? 'turning' : ''}`} style={style('spk')}>
         <i>
-          {landed && song ? <img src={songPicture(song, 600).src} alt="" onError={(e) => { e.currentTarget.src = songPicture(song, 600).fallback; }} /> : <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="5" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="12" cy="14.5" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M9.4 6.5h5.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>}
+          {landed && song ? <img src={playingPicture(song, 600).src} alt="" onError={(e) => { e.currentTarget.src = playingPicture(song, 600).fallback; }} /> : <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="5" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="12" cy="14.5" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M9.4 6.5h5.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>}
         </i>
         <span><b>{s?.device || '音箱'}</b>
           {landed && here !== null && total > 0 && <em className="rn-bar"><em style={{ transform: `scaleX(${here / total})` }} /></em>}

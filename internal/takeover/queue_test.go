@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -51,7 +52,7 @@ func queueSetup(t *testing.T) (*Dispatcher, *queueStarter, *queue, *[]int64) {
 	streams := stream.New("http://nas", t.TempDir())
 	var asked []int64
 	d := &Dispatcher{Engine: sp, Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Streams: streams, Allowed: func(string) bool { return true },
-		Open: func(*routing.Route) stream.Opener { return nil }, Next: func(id int64, list string) (*routing.Route, bool) {
+		Open: func(*routing.Route, online.Player) stream.Opener { return nil }, Next: func(id int64, list string) (*routing.Route, bool) {
 			asked = append(asked, id)
 			return routing.ForTest("歌", "人"), id != 3 // 3 cannot be read
 		}}
@@ -211,15 +212,18 @@ func TestPutTheSongIntoAPlaylist(t *testing.T) {
 	if _, s := d.put(ctx, "d1", "测试", true); s != "没听出是哪首歌" {
 		t.Fatal(s)
 	}
-	d.Remember("d1", "晴天", "周杰伦", 0)
-	if s, _ := d.put(ctx, "d1", "测试", true); !strings.Contains(s, "不在曲库") {
+	d.Remember("d1", "晴天", "周杰伦", 0, "")
+	if s, _ := d.put(ctx, "d1", "测试", true); !strings.Contains(s, "不是我们放的") {
 		t.Fatal(s)
 	}
-	d.Remember("d1", "晴天", "周杰伦", 7)
+	d.Remember("d1", "晴天", "周杰伦", 7, "")
 	in := false
-	d.Put = func(_ context.Context, id int64, name string, on bool) (string, bool, error) {
+	d.Put = func(_ context.Context, sg lists.Song, name string, on bool) (string, bool, error) {
+		if sg.Track != 7 {
+			t.Fatal(sg)
+		}
 		if name != "测试" {
-			return "", false, errors.New("飞牛音乐里没有叫“" + name + "”的歌单，有测试")
+			return "", false, errors.New("没有叫“" + name + "”的歌单，有测试")
 		}
 		changed := in != on
 		in = on
@@ -229,7 +233,7 @@ func TestPutTheSongIntoAPlaylist(t *testing.T) {
 		name, said string
 		on         bool
 	}{{"测试", "已加入测试歌单", true}, {"测试", "已经在测试歌单里了", true}, {"测试", "已移出测试歌单", false},
-		{"开车", "飞牛音乐里没有叫“开车”的歌单，有测试", true}} {
+		{"开车", "没有叫“开车”的歌单，有测试", true}} {
 		if _, s := d.put(ctx, "d1", x.name, x.on); s != x.said {
 			t.Error(s)
 		}
@@ -297,5 +301,40 @@ func TestOnlineSingerPlaysOnRoundAndRound(t *testing.T) {
 	// The first song comes back too, found anew.
 	if len(took) != 2 || took[0] != "kuwo:3" || took[1] != q.outside[q.ids[0]].Online {
 		t.Fatalf("took %v", took)
+	}
+}
+
+func TestOnlineListPlaysInItsOrderFromTheSongPicked(t *testing.T) {
+	ctx := context.Background()
+	d, sp, _, _ := queueSetup(t)
+	var took []string
+	d.Online = func(_ context.Context, key string) (*routing.Route, error) {
+		took = append(took, key)
+		return routing.ForTest(key, "陈奕迅"), nil
+	}
+	dev, err := d.Store.Device(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{{Online: "kuwo:1", Title: "一"}, {Online: "kugou:2", Title: "二"}, {Online: "kuwo:3", Title: "三"}}
+	if _, err := d.PlayOnline(ctx, dev, "陈奕迅的歌", items, 1); err != nil {
+		t.Fatal(err)
+	}
+	q := d.queued("d1")
+	if q == nil || q.list != "陈奕迅的歌" || q.pos != 1 || len(q.ids) != 3 || sp.last().Song.List != "陈奕迅的歌" {
+		t.Fatalf("%+v", q)
+	}
+	for range 2 {
+		rt, ok := d.step(q, 1)
+		if !ok || rt.List != "陈奕迅的歌" {
+			t.Fatal("the list did not go on as itself", rt)
+		}
+	}
+	// From the one picked, on through the list, round to its start: nothing at random.
+	if !slices.Equal(took, []string{"kugou:2", "kuwo:3", "kuwo:1"}) {
+		t.Fatalf("took %v", took)
+	}
+	if _, err := d.PlayOnline(ctx, dev, "陈奕迅的歌", items, 3); !errors.Is(err, ErrMoved) {
+		t.Fatal("a song outside the list was taken", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"trackferry/internal/feiniu"
 	"trackferry/internal/library"
+	shelf "trackferry/internal/lists"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -22,11 +24,15 @@ import (
 )
 
 type tvTestLists struct {
+	library.FeiniuAPI
 	favorite bool
 	added    bool
 }
 
 func (*tvTestLists) Linked() bool { return true }
+func (*tvTestLists) Cover(context.Context, string, string) (*http.Response, error) {
+	return nil, errors.New("no cover")
+}
 func (*tvTestLists) Songs(context.Context, int, int) ([]feiniu.Song, int, error) {
 	return nil, 0, nil
 }
@@ -66,8 +72,12 @@ func TestTVPairingScopeAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	lists := &tvTestLists{favorite: true}
-	s.Library.Remote = lists
-	s.Router = &routing.Router{Library: s.Library, Lists: lists}
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: lists}}
+	s.Lists = &shelf.Service{St: s.Store, Lib: s.Library, Log: s.Log}
+	if err := s.Lists.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.Router = &routing.Router{Library: s.Library, Lists: s.Lists}
 	s.Stream = stream.New("", root)
 	web, television := s.Handler(), s.TVHandler()
 	check := func(h http.Handler, method, path, token, body string, want int) *httptest.ResponseRecorder {
