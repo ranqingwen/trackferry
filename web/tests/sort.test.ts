@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { albumYear, hasAlbumYear, hasTrack, hasYear, sortAlbums, sortSongs } from '../src/sort.ts';
+import { albumYear, draw, hasAlbumYear, hasTrack, hasYear, sortAlbums, sortSongs } from '../src/sort.ts';
 
 const songs = [
   { title: '夜曲', track: 1, year: 2005 },
@@ -51,4 +51,16 @@ test('专辑按名字排，用拼音；默认保持原样', () => {
 test('一张专辑的年份取它最早的那首', () => {
   assert.equal(albumYear([2005, 2004, undefined, 0]), 2004);
   assert.equal(albumYear([undefined, 0]), undefined);
+});
+
+const many = Array.from({ length: 30 }, (_, i) => ({ title: `歌${i}` }));
+
+test('随机打乱不丢歌，同一个种子打乱一次就稳定下来', () => {
+  const once = sortSongs(many, 'random', 7);
+  const again = sortSongs(many, 'random', 7);
+  assert.deepEqual(once.map((s) => s.title), again.map((s) => s.title));
+  assert.deepEqual([...once].map((s) => s.title).sort(), many.map((s) => s.title).sort());
+  assert.notDeepEqual(once.map((s) => s.title), many.map((s) => s.title));
+  assert.deepEqual(draw(many, 7).map((s) => s.title), once.map((s) => s.title));
+  assert.deepEqual(many.map((s) => s.title), Array.from({ length: 30 }, (_, i) => `歌${i}`));
 });

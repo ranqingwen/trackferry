@@ -17,7 +17,7 @@ import { day, length } from '../copy';
 import { Singers } from '../components/Singers';
 import { href, type Place } from '../nav';
 import { songPicture, useBackdrop } from '../stage/Stage';
-import { readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
+import { hasAlbumYear, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 
 type Nav = (p: Place, from?: Element | null) => void;
 
@@ -382,14 +382,18 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<SongOrder>(() => readOrder(`album:${id}`));
-  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(`album:${id}`, o); };
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
+  const chooseOrder = (o: SongOrder) => {
+    if (o === 'random') setSeed(Math.floor(Math.random() * 1e9));
+    setOrder(o); writeOrder(`album:${id}`, o);
+  };
   useBackdrop(album ? songPicture({ title: album.name, artist: album.artist, cover: album.cover }) : undefined);
   useEffect(() => {
     api.album(id).then((r) => { setAlbum(r.album); setTracks(r.tracks); }).catch((e) => setError((e as ApiError).message));
   }, [id]);
   if (!album) return <>{error ? <><Back navigate={navigate} /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
-  const ordered = sortSongs(tracks ?? [], order);
+  const ordered = sortSongs(tracks ?? [], order, seed);
   const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks: ordered } : undefined };
   return (
     <article className="album">
@@ -401,7 +405,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
         <h1>{album.name}</h1>
         <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
         {error && <Notice tone="error" title={error} />}
-        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album label="歌曲" />}
+        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album random label="歌曲" />}
         {tracks && <Tracks tracks={ordered.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
       </div>
@@ -415,11 +419,16 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   const [error, setError] = useState<string | null>(null);
   const { shown, grow } = useGrow();
   const [q, setQ] = useState('');
-  const [order, setOrder] = useState<SongOrder>(() => readOrder(`artist:${name}`));
-  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(`artist:${name}`, o); };
+  // A singer's list has no order of its own worth a button: oldest release first, unless asked.
+  const [order, setOrder] = useState<SongOrder>(() => { const v = readOrder(`artist:${name}`); return v === 'default' ? 'old' : v; });
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
+  const chooseOrder = (o: SongOrder) => {
+    if (o === 'random') setSeed(Math.floor(Math.random() * 1e9)); // the same button again draws again
+    setOrder(o); writeOrder(`artist:${name}`, o);
+  };
   const [albumOrder, setAlbumOrder] = useState<AlbumOrder>(() => readAlbumOrder(`artist:${name}`));
   const chooseAlbumOrder = (o: AlbumOrder) => { setAlbumOrder(o); writeAlbumOrder(`artist:${name}`, o); };
-  const ordered = sortSongs(tracks ?? [], order);
+  const ordered = sortSongs(tracks ?? [], order, seed);
   const hit = within(ordered, q);
   const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks: ordered } : undefined };
   useEffect(() => {
@@ -435,7 +444,10 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
     albums.set(t.album_id, a);
   }
   const byCount = [...albums.values()].sort((a, b) => b.tracks - a.tracks);
-  const list = sortAlbums(byCount, albumOrder);
+  // Albums are shown oldest first; with no year anywhere, by name — the buttons say which.
+  const dated = hasAlbumYear(byCount);
+  const shownAlbumOrder: AlbumOrder = dated ? albumOrder : 'name';
+  const list = sortAlbums(byCount, shownAlbumOrder);
   const lead = list.find((a) => a.cover);
   useBackdrop(tracks ? songPicture({ title: name, cover: lead?.cover }) : undefined);
   return (
@@ -448,13 +460,13 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
       {error && <Notice tone="error" title={error} />}
       {list.length > 0 && (
         <Fold id={`artist-albums\u0000${name}`} title="专辑" count={list.length}
-          aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={list} />}>
+          aside={<AlbumSortChips order={shownAlbumOrder} choose={chooseAlbumOrder} albums={list} />}>
           <div className="album-grid">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div>
         </Fold>
       )}
       {tracks && tracks.length > 0 && (
         <Fold id={`artist-songs\u0000${name}`} title="歌曲" count={tracks.length}
-          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} />}>
+          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} random defaultChip={false} />}>
           {tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
           <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}

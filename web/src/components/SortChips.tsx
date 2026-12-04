@@ -2,14 +2,18 @@ import { hasAlbumYear, hasTrack, hasYear, type AlbumOrder, type AlbumSortable, t
 
 /** One row of choices above a song list. What is not in the data is not offered.
     Online lists keep the platforms' own order first: that is their idea of what is hot.
-    `label` says whose order this is, for the lists that have no heading of their own. */
-export function SortChips({ order, choose, songs, album = false, defaultLabel = '默认', label }: {
-  order: SongOrder; choose: (o: SongOrder) => void; songs: readonly Sortable[]; album?: boolean; defaultLabel?: string; label?: string;
+    `label` says whose order this is, for the lists that have no heading of their own.
+    `random` adds a draw; `defaultChip` drops the source's own order when it is not worth a
+    button (a singer's songs, which the library has in no order of its own). */
+export function SortChips({ order, choose, songs, album = false, defaultLabel = '默认', label, random = false, defaultChip = true }: {
+  order: SongOrder; choose: (o: SongOrder) => void; songs: readonly Sortable[]; album?: boolean; defaultLabel?: string; label?: string; random?: boolean; defaultChip?: boolean;
 }) {
   const tracks = hasTrack(songs);
   const years = hasYear(songs);
+  // With no year to sort by, the list needs a plain order to fall back on.
   const options: [SongOrder, string][] = [
-    ['default', tracks && album ? '音轨' : defaultLabel],
+    ...(defaultChip || !years ? [['default', tracks && album ? '音轨' : defaultLabel] as [SongOrder, string]] : []),
+    ...(random ? [['random', '随机'] as [SongOrder, string]] : []),
     ...(years ? [['old', '发行 ↑'] as [SongOrder, string], ['new', '发行 ↓'] as [SongOrder, string]] : []),
     ['pinyin', '拼音 A→Z'],
     ['reverse', '拼音 Z→A'],
@@ -22,13 +26,13 @@ export function SortChips({ order, choose, songs, album = false, defaultLabel = 
   );
 }
 
-/** The same, for the albums under an artist: by songs, by year, or by name. */
+/** The same, for the albums under an artist: by year, or by name. An album whose songs name
+    no year cannot be put in place by it, so the year buttons appear only when some do. */
 export function AlbumSortChips({ order, choose, albums, label }: {
   order: AlbumOrder; choose: (o: AlbumOrder) => void; albums: readonly AlbumSortable[]; label?: string;
 }) {
   const years = hasAlbumYear(albums);
   const options: [AlbumOrder, string][] = [
-    ['default', '歌曲数'],
     ...(years ? [['old', '发行 ↑'] as [AlbumOrder, string], ['new', '发行 ↓'] as [AlbumOrder, string]] : []),
     ['name', '专辑名 A→Z'],
     ['reverse', '专辑名 Z→A'],

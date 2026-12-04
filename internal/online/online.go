@@ -1021,9 +1021,20 @@ func ServerClient(hostport string) *http.Client {
 	return &http.Client{Transport: guard{tr, func(u *url.URL) bool { return only(HostPort(u)) }}, CheckRedirect: redirects}
 }
 
-func redirects(_ *http.Request, via []*http.Request) error {
+// hop says a request is a redirect sent by a music server people added. Only this package's
+// own redirect handler sets it, and the transport takes it off before the request leaves.
+const hop = "Trackferry-One-Hop"
+
+// redirects follows an answer to where it points. A music server the people here added knows
+// where its songs are: it may hand a song to a platform's file host, which the platform list
+// does not name. That one chain is followed — the address it points at still has to be a
+// public one, which the dialer makes sure of.
+func redirects(req *http.Request, via []*http.Request) error {
 	if len(via) > 4 {
 		return errors.New("too many redirects")
+	}
+	if len(via) > 0 && servers.has(HostPort(via[0].URL)) {
+		req.Header.Set(hop, "1")
 	}
 	return nil
 }
@@ -1101,8 +1112,12 @@ type guard struct {
 }
 
 func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Scheme != "http" && r.URL.Scheme != "https" || !g.ok(r.URL) {
-		return nil, errors.New("host not allowed")
+	fromServer := r.Header.Get(hop) != ""
+	if fromServer {
+		r.Header.Del(hop)
+	}
+	if (r.URL.Scheme != "http" && r.URL.Scheme != "https") || (!g.ok(r.URL) && !fromServer) {
+		return nil, fmt.Errorf("host not allowed: %s", r.URL.Hostname())
 	}
 	return g.next.RoundTrip(r)
 }

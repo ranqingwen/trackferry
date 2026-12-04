@@ -15,7 +15,7 @@ import { useAlbumCount } from '../onlineCount';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
-import { hasTrack, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
+import { hasAlbumYear, hasTrack, readAlbumOrder, readOrder, sortAlbums, sortSongs, writeAlbumOrder, writeOrder, type AlbumOrder, type SongOrder } from '../sort';
 import { songPicture, useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
 import { activeTV } from '../tv';
@@ -141,7 +141,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     return [...m.values()].sort((a, b) => b.count - a.count);
   }, [mine, title]);
 
-  const albumList = useMemo(() => sortAlbums(albums, albumOrder), [albums, albumOrder]);
+  // Albums go oldest first, as the library's do; a source that names no year falls back to
+  // names, and its chips say so.
+  const datedAlbums = hasAlbumYear(albums);
+  const shownAlbumOrder: AlbumOrder = datedAlbums ? albumOrder : 'name';
+  const albumList = useMemo(() => sortAlbums(albums, shownAlbumOrder), [albums, shownAlbumOrder]);
 
   const speaker = connected(devices).find((d) => d.device_id === target);
   const tv = activeTV(target);
@@ -241,7 +245,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         {nothing}
         {albums.length > 0 && (
           <Fold id={`online-albums\u0000${pageKey}`} title="专辑" count={albums.length}
-            aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} />}>
+            aside={<AlbumSortChips order={shownAlbumOrder} choose={chooseAlbumOrder} albums={albums} />}>
             <div className="album-grid">
               {albumList.map((a) => (
                 <OnlineAlbumTile key={`${a.source}\u0000${a.name}\u0000${a.artist}`} album={a} songs={mine} src={src} navigate={navigate} />
