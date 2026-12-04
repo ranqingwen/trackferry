@@ -244,6 +244,19 @@ func (s *Service) Drop(name string) bool {
 }
 
 // SetEnabled switches a platform; false for an unknown name.
+// On says whether the platform of that name is asked at all. A name nobody entered here —
+// a built-in platform, or one left off — answers false.
+func (s *Service) On(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.srcs {
+		if e.src.Name() == name {
+			return e.enabled
+		}
+	}
+	return false
+}
+
 func (s *Service) SetEnabled(name string, on bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

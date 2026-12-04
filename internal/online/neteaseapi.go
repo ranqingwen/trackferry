@@ -28,12 +28,31 @@ func (n *Netease) SetAPI(raw string) error {
 		raw = strings.TrimRight(raw, "/")
 	}
 	n.apiMu.Lock()
+	old := n.api
 	n.api = raw
 	if raw == "" {
 		n.apiOn = false // nothing to ask: the switch goes with the address
 	}
 	n.apiMu.Unlock()
+	// The address was typed by somebody here, so it is reachable as it stands — usually a
+	// private one on the same LAN, which the platforms' client refuses on principle. It is
+	// registered and unregistered like a music server people added.
+	if old != "" && old != raw {
+		ForgetServer(hostPortOf(old))
+	}
+	if raw != "" && raw != old {
+		AllowServer(hostPortOf(raw))
+	}
 	return nil
+}
+
+// hostPortOf is an address as the registry keeps it: host and port, the port spelled out.
+func hostPortOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return HostPort(u)
 }
 
 // SetAPIOn switches whether the songs are asked of the NCM-API server. The address stays.
@@ -81,7 +100,7 @@ func (n *Netease) ncm(ctx context.Context, base, path string, q url.Values, cook
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", unaddressed(err)
+		return "", refused("连不上自建接口 " + hostOf(base))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -104,7 +123,18 @@ func (n *Netease) ncm(ctx context.Context, base, path string, q url.Values, cook
 	if head.Code == 405 || head.Code == -460 || head.Code == -462 {
 		return "", ErrLimited
 	}
-	return head.Cookie, json.Unmarshal(b, v)
+	if err := json.Unmarshal(b, v); err != nil {
+		return head.Cookie, refused("自建接口返回的内容看不懂（" + hostOf(base) + "）")
+	}
+	return head.Cookie, nil
+}
+
+// hostOf is an address without the scheme or the path, for saying which one failed.
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
 }
 
 // ncmAsk is the same question asked of an NCM-API server: its own path, and the parameters it

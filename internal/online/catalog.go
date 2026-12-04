@@ -90,20 +90,26 @@ func (c *Catalog) shelvers() []named {
 			out = append(out, named{sh.Name(), sh})
 		}
 	}
-	if c.Kuwo != nil {
+	if c.Kuwo != nil && c.on("kuwo") {
 		out = append(out, named{"kuwo", c.Kuwo})
 	}
-	if c.Netease != nil {
+	if c.Netease != nil && c.on("netease") {
 		out = append(out, named{"netease", c.Netease})
 	}
 	return out
 }
 
+// on says whether a built-in platform is asked at all: its switch is kept with the others, and
+// a platform people switched off must not turn up in album or artist pages either.
+func (c *Catalog) on(name string) bool {
+	return c.Online == nil || c.Online.On(name)
+}
+
 func (c *Catalog) one(source string) shelver {
 	switch {
-	case source == "kuwo" && c.Kuwo != nil:
+	case source == "kuwo" && c.Kuwo != nil && c.on("kuwo"):
 		return c.Kuwo
-	case source == "netease" && c.Netease != nil:
+	case source == "netease" && c.Netease != nil && c.on("netease"):
 		return c.Netease
 	case c.Online != nil:
 		if sh := c.Online.shelver(source); sh != nil {

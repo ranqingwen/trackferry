@@ -55,13 +55,15 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [shelf, setShelf] = useState<OnlineShelf | null>(null);
   /** The album read whole: its own track list, and nothing else. */
   const [exactRows, setExactRows] = useState<Row[] | null>(null);
+  /** 专辑的发行年：歌手页的专辑墙是从歌里归堆的，歌上没有年份，另问一次平台的专辑列表补上。 */
+  const [years, setYears] = useState<Record<string, number>>({});
 
   const orderScope = `${place.kind === 'album' ? 'album' : 'artist'}\u0000${name}\u0000${by}\u0000${src}`;
   const [order, setOrder] = useState<SongOrder>(() => (album ? 'track' : readOrder(orderScope)));
   const [albumOrder, setAlbumOrder] = useState<AlbumOrder>(() => readAlbumOrder(orderScope));
   const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(orderScope, o); };
   const chooseAlbumOrder = (o: AlbumOrder) => { setAlbumOrder(o); writeAlbumOrder(orderScope, o); };
-  const [only, setOnly] = useState(src); // a page can be one source's alone: the sources are chips
+  const [only, setOnly] = useState(''); // 音源 chips 选中的那一家；空是全部，卡片带进来的源只用来查专辑
 
   const [target] = useTarget(devices);
   const page = useRef(0);
@@ -95,6 +97,24 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     })();
     return () => { on = false; };
   }, [album, name, by, src, query]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 歌手页的专辑墙要按发行年排、要有「发行 ↑↓」按钮，而归堆出来的专辑没有年份。
+  // 平台自己的专辑列表带 released_ms，问一次补上，缺的留给「专辑名」排。
+  useEffect(() => {
+    setYears({});
+    if (album) return;
+    let on = true;
+    void api.onlineShelves('album', name).then((r) => {
+      if (!on) return;
+      const m: Record<string, number> = {};
+      for (const x of r.items) {
+        const year = x.released_ms ? new Date(x.released_ms).getFullYear() : 0;
+        if (year) m[albumKey(x.name, x.artist ?? '')] = year;
+      }
+      setYears(m);
+    }).catch(() => { /* 平台不给专辑列表：专辑墙退回按名字排 */ });
+    return () => { on = false; };
+  }, [album, name]);
 
   // Page by page, the platforms' answers are added below; a song already shown is not repeated.
   const fill = async (upto: number) => {
@@ -144,16 +164,16 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   }, [exactRows, album, scoped, name, by]);
 
   const albums = useMemo(() => {
-    const m = new Map<string, { id: string; name: string; artist: string; cover: string; tracks: number; added_ms: number }>();
+    const m = new Map<string, { id: string; name: string; artist: string; cover: string; tracks: number; added_ms: number; year?: number }>();
     for (const r of scoped) {
       if (!r.album) continue;
       const k = albumKey(r.album, r.artist);
       const had = m.get(k);
       if (had) { had.tracks++; if (!had.cover && r.cover) had.cover = r.cover; continue; }
-      m.set(k, { id: k, name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, added_ms: 0 });
+      m.set(k, { id: k, name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, added_ms: 0, year: years[k] });
     }
     return sortAlbums([...m.values()], albumOrder);
-  }, [scoped, albumOrder]);
+  }, [scoped, albumOrder, years]);
 
   const ordered = sortSongs(songs, album && order === 'default' ? 'track' : order, 1);
   const lead = exactRows ? shelf?.cover : albums.find((a) => a.cover)?.cover;
@@ -216,7 +236,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
       {songs.length > 0 && (
         <Fold id={`online-songs\u0000${albumKey(name, by)}`} title="歌曲" count={songs.length}
-          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} album={album} noYear={album} random={!album} defaultChip={!album} label="歌曲" />}>
+          aside={<SortChips order={order} choose={chooseOrder} songs={ordered} album={album} noYear={album} random={!album} defaultChip={!album} defaultLabel="热度" label="歌曲" />}>
           <ol className="tracks hits">
             {ordered.map((r) => {
               const locked = !!r.restricted || !!r.dead;

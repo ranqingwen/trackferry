@@ -46,7 +46,7 @@ export function lookFor(w: string) { keptQ = keptAsked = w; keptSide = 'online';
 const low = (s: string) => s.toLowerCase().replace(/\s+/g, '');
 
 /** An artist or an album among the results, wherever it is from: a tap opens its page, the button plays all of it. */
-type Group = { key: string; kind: 'artist' | 'album'; name: string; sub: string; cover?: string; artist?: string; to: Place; play: Collection; playName: string };
+type Group = { key: string; kind: 'artist' | 'album'; name: string; sub: string; cover?: string; artist?: string; to: Place; play?: Collection; playName: string };
 const playIcon = <svg viewBox="0 0 12 14" width="11" height="13" aria-hidden="true"><path d="M1 1l10 6-10 6z" fill="currentColor" /></svg>;
 const from = (x: OnlineShelf) => (stopLabel as Record<string, string>)[x.source] ?? '';
 const shelfGroup = (x: OnlineShelf): Group => {
@@ -92,7 +92,6 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const input = useRef<HTMLInputElement>(null);
   const online = useOnline(key, asked.q, asked.turn);
   const askedHere = side === 'online' && !!key && asked.q === key;
-  const artistsOnline = useShelves('artist', key, askedHere);
   const albumsOnline = useShelves('album', key, askedHere);
 
   useEffect(() => { api.shelf().then((s) => setArtists(s.artists ?? [])).catch(() => {}); }, []);
@@ -172,21 +171,36 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   }
   const songsOnline = online.res?.songs ?? [];
   const here = side === 'here';
+  // 在线歌手从搜到的歌里归堆，和旧版一样：平台的歌手接口会把一串变体一起交上来
+  // （林俊杰u、66、FM…），名字对不上号，点进去还是同一个人的歌。
+  const onlineSingers = (() => {
+    const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
+    for (const s of songsOnline) {
+      for (const a of people(s.artist)) {
+        const k = low(a);
+        if (!k) continue;
+        const had = m.get(k);
+        if (had) had.songs++;
+        else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
+      }
+    }
+    return [...m.values()];
+  })();
   // 两边同一套：歌手、专辑是能点开的卡片，歌是一行行；只是数据从哪来不一样。
   const groupsOf = { artist: here ? singers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: a.tracks ? `歌手　${a.tracks} 首` : '歌手', cover: a.cover, to: { page: 'library', kind: 'artist', id: a.name }, play: { source: 'artist', name: a.name }, playName: `${a.name}的歌` }))
-      : (artistsOnline.res?.items ?? []).map(shelfGroup),
+      : onlineSingers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: ['歌手', stopLabel[a.src as OnlineSong['source']], a.songs ? `${a.songs} 首` : ''].filter(Boolean).join('　'), cover: a.cover, to: { page: 'online', kind: 'artist', id: a.name, src: a.src }, playName: `${a.name}的歌` })),
     album: here ? albums.map((a): Group => ({ key: a.id, kind: 'album', name: a.name, sub: `专辑　${a.artist}`, cover: a.cover, artist: a.artist, to: { page: 'library', kind: 'album', id: a.id }, play: { source: 'album', id: a.id }, playName: `专辑“${a.name}”` }))
       : (albumsOnline.res?.items ?? []).map(shelfGroup) };
-  const totalOf = { artist: here ? singers.length : artistsOnline.res?.total ?? 0, album: here ? albums.length : albumsOnline.res?.total ?? 0 };
+  const totalOf = { artist: here ? singers.length : onlineSingers.length, album: here ? albums.length : albumsOnline.res?.total ?? 0 };
   const songs: Song[] = here ? tracks.map(ofTrack) : songsOnline.map(ofOnline);
   const songsMore = here ? tracks.length === 200 : !!online.res?.more;
   const ready = here ? found?.q === key : !!online.res;
   const count = { all: undefined, song: songs.length, artist: totalOf.artist, album: totalOf.album };
-  const shelves = kind === 'artist' ? artistsOnline : kind === 'album' ? albumsOnline : null;
+  const shelves = kind === 'album' ? albumsOnline : null;
   const group = (g: Group) => (
     <li key={g.key}>
       <a href={href(g.to)} onClick={(e) => { e.preventDefault(); navigate(g.to); }}><Cover className={g.kind === 'artist' ? 'round' : undefined} cover={g.cover} title={g.name} artist={g.artist} /><span><b>{g.name}</b><small>{g.sub}</small></span></a>
-      <button type="button" disabled={!!busy} onClick={() => send(g.play, g.playName)} aria-label={`播放${g.playName}`}>{busy === g.playName ? <span className="spinner spinner-tiny" /> : playIcon}</button>
+      {g.play && <button type="button" disabled={!!busy} onClick={() => send(g.play!, g.playName)} aria-label={`播放${g.playName}`}>{busy === g.playName ? <span className="spinner spinner-tiny" /> : playIcon}</button>}
     </li>
   );
 
@@ -241,7 +255,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           <div className="kind-chips" role="group" aria-label="只看">
             {KINDS.map(([k, label]) => {
               const n = count[k];
-              const known = k === 'artist' ? (here ? ready : !!artistsOnline.res) : k === 'album' ? (here ? ready : !!albumsOnline.res) : ready;
+              const known = k === 'artist' ? (here ? ready : !!online.res) : k === 'album' ? (here ? ready : !!albumsOnline.res) : ready;
               return <button key={k} type="button" aria-pressed={kind === k} disabled={kind !== k && known && n === 0} onClick={() => setKind(k)}>{label}{n !== undefined && known && <small className="num">{n}{k === 'song' ? plus(songsMore) : ''}</small>}</button>;
             })}
           </div>
@@ -252,10 +266,10 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             <p className="kind-more">{totalOf.artist > showSingers.length && <button type="button" className="shelf-more" onClick={() => setKind('artist')}>全部 {totalOf.artist} 位歌手</button>}{totalOf.album > showAlbums.length && <button type="button" className="shelf-more" onClick={() => setKind('album')}>全部 {totalOf.album} 张专辑</button>}</p>
           )}
           {(kind === 'artist' || kind === 'album') && <>
-            {!here && shelves?.busy && !shelves.res && <p className="center"><span className="spinner" /></p>}
-            {!here && shelves?.error && <p className="field-error" role="alert">{shelves.error}</p>}
-            {!here && shelves?.res?.more && loadMore(shelves.busy, () => void shelves.more())}
-            {(here ? fresh : !!shelves?.res) && !groupsOf[kind].length && <p className="muted">{here ? '曲库里' : '在线'}没有名字带“{key}”的{kind === 'artist' ? '歌手' : '专辑'}。</p>}
+            {!here && kind === 'album' && shelves?.busy && !shelves.res && <p className="center"><span className="spinner" /></p>}
+            {!here && kind === 'album' && shelves?.error && <p className="field-error" role="alert">{shelves.error}</p>}
+            {!here && kind === 'album' && shelves?.res?.more && loadMore(shelves.busy, () => void shelves.more())}
+            {(here ? fresh : kind === 'artist' ? !!online.res : !!shelves?.res) && !groupsOf[kind].length && <p className="muted">{here ? '曲库里' : '在线'}没有名字带“{key}”的{kind === 'artist' ? '歌手' : '专辑'}。</p>}
           </>}
           {(kind === 'all' || kind === 'song') && <section>
             {kind === 'all' && songs.length > FEW && <header className="search-head"><h2>歌曲</h2><button type="button" className="shelf-more" onClick={() => setKind('song')}>看全部 {songs.length}{plus(songsMore)}</button></header>}
