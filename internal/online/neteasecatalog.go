@@ -28,10 +28,13 @@ type Shelf struct {
 // ErrNoShelf is an album or an artist the platform does not have.
 var ErrNoShelf = errors.New("平台上没有这张专辑或这位歌手")
 
-// ShelfPage is a page of albums or artists found, and whether there are more.
+// ShelfPage is a page of albums or artists found, and whether there are more. Songs is how many
+// songs the artist has in all, when the platform says — what an artist's page counts, since the
+// songs listed there are only the ones read so far.
 type ShelfPage struct {
 	Items []Shelf `json:"items"`
 	Total int     `json:"total"`
+	Songs int     `json:"songs,omitempty"`
 	More  bool    `json:"more"`
 }
 
@@ -282,6 +285,7 @@ func (n *Netease) ArtistAlbums(ctx context.Context, id string, page, size int) (
 	out := ShelfPage{Items: []Shelf{}, More: r.More}
 	if r.Artist != nil {
 		out.Total = r.Artist.Albums
+		out.Songs = r.Artist.Songs // 他有多少首歌它自己知道，不用数这一页的歌
 	}
 	for _, a := range r.Albums {
 		out.Items = append(out.Items, a.shelf())

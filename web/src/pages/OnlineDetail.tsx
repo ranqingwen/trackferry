@@ -29,7 +29,7 @@ type Row = { key: string; source: OnlineSource; title: string; artist: string; a
 type Tile = { id: string; name: string; artist: string; cover: string; tracks: number; songs?: number; year?: number; source?: string; albumId?: string };
 
 /** One source's shelf of an artist: the artist entry it gave (its own face) and their albums. */
-type Wall = { shelf: OnlineShelf; items: OnlineShelf[]; total: number; more: boolean; page: number };
+type Wall = { shelf: OnlineShelf; items: OnlineShelf[]; total: number; songs: number; more: boolean; page: number };
 
 const ofSong = (s: OnlineSong): Row => ({ key: s.key, source: s.source, title: s.title, artist: s.artist, album: s.album, albumId: s.album_id, cover: s.cover, duration_ms: s.duration_ms, restricted: s.restricted, dead: s.dead, note: s.note });
 const ofSaved = (s: OnlineSaved): Row => ({ key: `${s.source}:${s.id}`, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms || s.listed_ms, track: s.track, year: s.year });
@@ -236,7 +236,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         if (!pick) return;
         const p = await api.onlineArtistAlbums(pick.source, pick.id, 1);
         if (!on) return;
-        setWalls((have) => ({ ...have, [pick.source]: { shelf: pick, items: p.items, total: p.total, more: p.more, page: 1 } }));
+        setWalls((have) => ({ ...have, [pick.source]: { shelf: pick, items: p.items, total: p.total, songs: p.songs ?? 0, more: p.more, page: 1 } }));
       } catch { /* 平台不给歌手页：这一家的专辑墙退回从歌里归堆 */ }
     }));
     return () => { on = false; };
@@ -246,6 +246,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
   /** 这位歌手一共有多少张专辑：平台说的数，不是这一页看到的数 —— 每页二十张，先给最早的那些。 */
   const wallCount = useMemo(() => Math.max(0, ...Object.values(walls).map((w) => w.total || 0)), [walls]);
+
+  /** 他有多少首歌，也是平台说的数：这一页只读了前几十首，数它只能数出几十。 */
+  const wallSongs = useMemo(() => Math.max(0, ...Object.values(walls).map((w) => w.songs || 0)), [walls]);
 
   const moreWall = async () => {
     const grown = Object.entries(walls).filter(([, w]) => w.more);
@@ -261,7 +264,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         for (const [s, p] of pages) {
           const w = next[s];
           if (!p || !w) continue;
-          next[s] = { ...w, items: [...w.items, ...p.items], total: p.total || w.total, more: p.more, page: w.page + 1 };
+          next[s] = { ...w, items: [...w.items, ...p.items], total: p.total || w.total, songs: p.songs || w.songs, more: p.more, page: w.page + 1 };
         }
         return next;
       });
@@ -389,6 +392,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   /** 这一页的头像：选中的那家的歌手条目，没有就看哪家给了头像。 */
   const artistShelf = walls[pick]?.shelf ?? walls[src]?.shelf
     ?? Object.values(walls).find((w) => w.shelf.cover)?.shelf ?? Object.values(walls)[0]?.shelf;
+  /** 头一行说这位歌手有多少首歌：平台自己说了总数（网易云的 musicSize、洛雪的专辑曲目合计），
+      这一页只读了搜到的前几十首，数它只能数出几十。 */
+  const songsTotal = Math.max(songs.length, wallSongs, artistShelf?.songs ?? 0);
   const lead = album
     ? (songs.find((x) => x.cover)?.cover ?? shelf?.cover)
     : (artistShelf?.cover ?? albums.find((a) => a.cover)?.cover ?? rows.find((r) => r.cover)?.cover);
@@ -416,6 +422,17 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     </div>
   );
 
+  /** 还有没读的：按钮站在「专辑」「歌曲」那一行的最后，和排序按钮一个样式。挂在列表底下时
+      它谁也不挨着，有的歌手把那块地方空着，就以为没有更多了。 */
+  const moreChip = (busy: boolean, load: () => void) => (
+    <div className="kind-chips more-chips">
+      <button type="button" disabled={busy} onClick={load}>
+        {busy ? <span className="spinner spinner-tiny" /> : '加载更多'}
+      </button>
+    </div>
+  );
+
+  /** 专辑页的曲目底下那一行（搜到的歌，不是专辑自己的曲目）。 */
   const loadMore = !exact && more ? (
     <p className="center">
       <button type="button" className="btn" disabled={paging} onClick={() => void fill(page.current + 1)}>
@@ -424,13 +441,8 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     </p>
   ) : null;
 
-  const moreAlbums = Object.values(walls).some((w) => w.more) ? (
-    <p className="center">
-      <button type="button" className="btn" disabled={wallBusy} onClick={() => void moreWall()}>
-        {wallBusy ? <span className="spinner spinner-tiny" /> : '加载更多'}
-      </button>
-    </p>
-  ) : null;
+  const albumMore = Object.values(walls).some((w) => w.more) ? moreChip(wallBusy, () => void moreWall()) : null;
+  const songMore = !exact && more ? moreChip(paging, () => void fill(page.current + 1)) : null;
 
   const meta = (r: Row) => [people(r.artist).join(' / ') || '没有歌手信息', album ? length(r.duration_ms) : r.album,
     sources.length > 1 && !pick ? nameOf(r.source) : '', r.dead ? '放不了' : r.restricted ? '要会员' : r.note].filter(Boolean).join('　');
@@ -516,7 +528,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
             <span className="num">
               {[
                 speaking ? nameOf(speaking) : sources.length > 1 ? '在线源' : sources.length ? nameOf(sources[0]) : undefined,
-                !busy && songs.length ? `${songs.length} 首` : undefined,
+                !busy && songsTotal ? `${songsTotal} 首` : undefined,
                 albumTotal ? `${albumTotal} 张专辑` : undefined,
               ].filter(Boolean).join('　')}
             </span>
@@ -532,7 +544,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
       {albums.length > 0 && (
         <Fold id={`online-albums\u0000${albumKey(name, by)}`} title="专辑" count={albumTotal}
-          aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} label="专辑" />}>
+          aside={<><AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} label="专辑" />{albumMore}</>}>
           <div className="album-grid">
             {albums.map((a) => (
               <a key={`${a.source ?? ''}\u0000${a.id}`} className="tile" href={href({ page: 'online', kind: 'album', id: a.name, artist: a.artist, src: a.source || pick || undefined, albumId: a.albumId })}
@@ -548,14 +560,12 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
               </a>
             ))}
           </div>
-          {moreAlbums}
         </Fold>
       )}
 
       {songs.length > 0 && (
-        <Fold id={`online-songs\u0000${albumKey(name, by)}`} title="歌曲" count={songs.length} aside={sortSongsChips}>
+        <Fold id={`online-songs\u0000${albumKey(name, by)}`} title="歌曲" count={songsTotal} aside={<>{sortSongsChips}{songMore}</>}>
           {songList(ordered)}
-          {loadMore}
         </Fold>
       )}
 

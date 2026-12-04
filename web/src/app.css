@@ -1207,6 +1207,6 @@ html.flat .quality { background: rgb(255 255 255 / .09); }
 .fold.is-folded .fold-btn .chev { transform: rotate(0deg); }
 @media (hover: hover) { .fold-btn:hover { color: var(--stone); } }
 @media (max-width: 760px) {
-  .fold-head > .kind-chips, .sort-head > .kind-chips { width: 100%; }
+  .fold-head > .kind-chips:not(.more-chips), .sort-head > .kind-chips:not(.more-chips) { width: 100%; }
   .sort-head { margin-top: 26px; }
 }

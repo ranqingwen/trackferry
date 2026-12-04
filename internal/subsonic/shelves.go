@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"trackferry/internal/names"
 	"trackferry/internal/online"
 )
 
@@ -131,7 +132,10 @@ func (s *Source) ArtistSongs(ctx context.Context, id string) (online.Shelf, []on
 			}
 		}
 	}
-	sh := online.Shelf{Kind: "artist", ID: ar.ID, Source: s.name, Name: ar.Name, Albums: len(ar.Album), Songs: len(out), Cover: coverID(s.server(), ar.CoverArt)}
+	sh := online.Shelf{Kind: "artist", ID: ar.ID, Source: s.name, Name: ar.Name, Albums: len(owned(ar)), Songs: songCount(ar), Cover: coverID(s.server(), ar.CoverArt)}
+	if sh.Songs == 0 {
+		sh.Songs = len(out) // the albums gave no counts: what was read is what is known
+	}
 	return sh, out, nil
 }
 
@@ -141,15 +145,49 @@ func newest(as []Album) []Album {
 	return as
 }
 
-// ArtistAlbums implements online.Shelver: the newest first.
+// theirs says whether an album is one the artist put out themselves. A compilation they sang a
+// song on — 梦想的声音 第10期 — belongs to whoever made the show, and a singer's page is not the
+// place for it: only their own records are.
+func theirs(ar Artist, a Album) bool {
+	if a.ArtistID != "" && ar.ID != "" {
+		return a.ArtistID == ar.ID
+	}
+	if a.Artist == "" || ar.Name == "" {
+		return true // it says nothing either way: better kept than lost
+	}
+	return names.SameArtist(a.Artist, ar.Name)
+}
+
+// owned are the artist's own albums, as the server listed them.
+func owned(ar Artist) []Album {
+	out := make([]Album, 0, len(ar.Album))
+	for _, a := range ar.Album {
+		if a.ID != "" && theirs(ar, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// songCount is how many songs the artist has, as their albums count them: reading every song to
+// count them would be a page of a thousand requests, and the server does not say otherwise.
+func songCount(ar Artist) int {
+	n := 0
+	for _, a := range ar.Album {
+		n += a.SongCount
+	}
+	return n
+}
+
+// ArtistAlbums implements online.Shelver: the newest first, of the albums that are theirs.
 func (s *Source) ArtistAlbums(ctx context.Context, id string, n, size int) (online.ShelfPage, error) {
 	n, size = max(n, 1), min(max(size, 1), 100)
 	ar, err := s.c.Artist(ctx, id)
 	if err != nil {
 		return online.ShelfPage{}, missing(err)
 	}
-	as := newest(ar.Album)
-	p := online.ShelfPage{Items: []online.Shelf{}, Total: len(as)}
+	as := newest(owned(ar))
+	p := online.ShelfPage{Items: []online.Shelf{}, Total: len(as), Songs: songCount(ar)}
 	for _, a := range as[min((n-1)*size, len(as)):min(n*size, len(as))] {
 		p.Items = append(p.Items, s.album(a))
 	}

@@ -66,7 +66,7 @@ func (s *Server) onlineArtistAlbums(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "online_failed", "在线平台这次没有回应："+online.Describe(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": p.Items, "total": p.Total, "more": p.More, "page": pn})
+	writeJSON(w, http.StatusOK, map[string]any{"items": p.Items, "total": p.Total, "songs": p.Songs, "more": p.More, "page": pn})
 }
 
 // albumsFromOldest reads one page of a singer's albums, counted from their oldest.
@@ -88,7 +88,7 @@ func albumsFromOldest(ctx context.Context, c *online.Catalog, source, id string,
 	want := pages - page + 1
 	switch {
 	case want < 1: // older than the oldest: nothing left
-		return online.ShelfPage{Items: []online.Shelf{}, Total: first.Total}, nil
+		return online.ShelfPage{Items: []online.Shelf{}, Total: first.Total, Songs: first.Songs}, nil
 	case want == 1: // the first ask was that page already
 		first.More = pages > 1
 		return first, nil
