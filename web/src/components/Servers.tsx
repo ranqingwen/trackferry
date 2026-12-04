@@ -202,18 +202,18 @@ export function OtherAPICard({ onLight }: { onLight?: (l: Light) => void }) {
 
   if (!acc) return null;
   const addr = saved
-    ? <p className="srv-other-now">地址：<span className="mono">{saved}</span>{on ? '，正在用' : '，留着没用（开关关着）'}</p>
+    ? <p className="srv-other-now">地址：<span className="mono">{saved}</span>{on ? '，正在用' : '，开关关着，没在用'}</p>
     : <p className="srv-other-now">还没有填地址。填上你本机跑的那个 NCM-API，再打开开关，网易云的搜索和取歌就从它走。</p>;
   return (
     <Setting id="other-api" icon={<SourceIcon name="netease" />} title="其他接口"
       light={light} state={saved ? (on ? '自建接口' : '官方接口') : undefined}
-      says="NCM-API 不在 Subsonic 那一栏：它用的是网易云自己的接口（/cloudsearch、/song/url……），和 /rest/* 不是一回事。"
+      says="开关只干一件事：网易云这一路走哪儿。开着，搜歌取歌都问你填的 NCM-API；关了，回网易云官方接口，地址留着。"
       aside={addr}
       toggle={{
         on, label: on ? '网易云正在走自建的 NCM-API：关掉就用自己的接口' : '网易云正在用官方接口：打开就走填的 NCM-API',
         onToggle: (next) => void flip(next), busy, expand: !saved || editing || !on, disabled: busy,
       }}>
-      <p className="hint">这个开关只管一件事：网易云这一路走哪儿。开着，搜歌、取歌、歌单、扫码登录都问你填的 NCM-API，用你那台的限额；关了，还是问网易云自己的接口（同一个 IP 请求多了会被限流）。关掉只是不用它，地址留着，随时能再打开。</p>
+      <p className="hint">NCM-API 不在 Subsonic 那一栏：它用的是网易云自己那套接口（<span className="mono">/cloudsearch</span>、<span className="mono">/song/url</span>），不是 <span className="mono">/rest/*</span>，所以单独一张卡。开着时，搜歌、取歌、歌单、扫码登录都用你那台的限额；关着时问官方接口（同一个 IP 请求多了会被限流）。关掉不会删地址。</p>
       {saved && !editing && <div className="card-actions"><button className="btn btn-small btn-quiet" onClick={() => { setText(saved); setMsg(null); setEditing(true); }}>修改地址</button></div>}
       {(editing || !saved) && (
         <form className="srv-other-form" onSubmit={(e) => { e.preventDefault(); void put(text.trim(), true); }}>
