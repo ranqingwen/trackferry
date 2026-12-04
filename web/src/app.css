@@ -1215,7 +1215,6 @@ html.flat .quality { background: rgb(255 255 255 / .09); }
 /* 留一点余量：小条实际约五十几像素，宁可空几像素，也别让标题行压住「加载更多」。 */
 .at-online { --stick-top: 62px; --artist-bar: 64px; }
 @media (max-width: 760px) { .at-online { --stick-top: 66px; --artist-bar: 60px; } }
-.head-sentinel { height: 1px; pointer-events: none; }
 
 /* 「专辑」「歌曲」那一行带着排序和「加载更多」：一直留在歌手条下面，每一块折叠区
    各自吸顶，翻过这块就交给下一块。铺满整行，底下的封面不会透上来。 */

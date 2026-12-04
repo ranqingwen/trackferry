@@ -139,17 +139,27 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [target] = useTarget(devices);
 
   /** 滚过歌手头以后把它缩成一条小条：不然往下翻几屏，既看不见在看谁，也点不到
-      「专辑」「歌曲」那行末尾的「加载更多」。 */
+      「专辑」「歌曲」那行末尾的「加载更多」。看的是歌手头自己的位置，不是它前面
+      的哨兵：缩头只挪它下面的内容，它自己的顶边在吸住后纹丝不动 —— 用哨兵的话，
+      翻到页面最底下时高度一缩、滚动被顶回去、哨兵又回到眼前，状态来回翻，整页
+      就跟着闪。缩了不吸顶之间留十几像素的滞回，处在界上也不抖。 */
   const [stuck, setStuck] = useState(false);
-  const sentinel = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (album) return;
-    const el = sentinel.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    // 顶栏压住的那一截也算滚出去了：条子正好在它下面接上。
-    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: '-62px 0px 0px 0px' });
-    io.observe(el);
-    return () => io.disconnect();
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const el = headRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      const bar = matchMedia('(max-width: 760px)').matches ? 66 : 62; // --stick-top
+      setStuck((was) => (was ? top < bar + 16 : top < bar + 2));
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    addEventListener('scroll', onScroll, { passive: true });
+    measure();
+    return () => { removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
   }, [album, name]);
   const page = useRef(0);
   const hasMore = useRef(true);
@@ -581,8 +591,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     <div className="library-output"><PlaybackTarget devices={devices} /></div>
     <article className={`artist${stuck ? ' stuck' : ''}`}>
       {backBtn}
-      <div className="head-sentinel" ref={sentinel} aria-hidden="true" />
-      <header className="artist-head">
+      <header className="artist-head" ref={headRef}>
         <Cover className="hero" cover={lead} title={name} artist={by} size={600} eager />
         <div>
           <h1>{name}</h1>
