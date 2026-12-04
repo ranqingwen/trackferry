@@ -1210,3 +1210,42 @@ html.flat .quality { background: rgb(255 255 255 / .09); }
   .fold-head > .kind-chips:not(.more-chips), .sort-head > .kind-chips:not(.more-chips) { width: 100%; }
   .sort-head { margin-top: 26px; }
 }
+
+/* ---- 在线页：往下翻多少，标题栏和歌手都还在顶上 ---- */
+/* 留一点余量：小条实际约五十几像素，宁可空几像素，也别让标题行压住「加载更多」。 */
+.at-online { --stick-top: 62px; --artist-bar: 64px; }
+@media (max-width: 760px) { .at-online { --stick-top: 66px; --artist-bar: 60px; } }
+.head-sentinel { height: 1px; pointer-events: none; }
+
+/* 「专辑」「歌曲」那一行带着排序和「加载更多」：一直留在歌手条下面，每一块折叠区
+   各自吸顶，翻过这块就交给下一块。铺满整行，底下的封面不会透上来。 */
+.at-online .fold-head, .at-online .album-main .sort-head {
+  position: sticky; z-index: 11;
+  margin-inline: calc(-1 * var(--gut));
+  padding: 10px var(--gut);
+  background: rgb(13 20 23 / .9);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 10px 24px rgb(0 0 0 / .22);
+}
+.at-online .fold-head { top: calc(var(--stick-top) + var(--artist-bar)); }
+.at-online .album-main .sort-head { top: var(--stick-top); margin-top: 8px; }
+
+/* 歌手头自己吸顶；顶上去以后缩成一条小条，别把整屏都占掉。 */
+.at-online .artist-head { position: sticky; top: var(--stick-top); z-index: 12; }
+.artist.stuck .artist-head {
+  align-items: center; gap: 14px;
+  margin-inline: calc(-1 * var(--gut));
+  padding: 8px var(--gut);
+  background: rgb(13 20 23 / .92);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 10px 26px rgb(0 0 0 / .3);
+}
+.artist.stuck .artist-head > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+.artist.stuck .artist-head .hero { flex: none; width: 38px; height: 38px; box-shadow: none; }
+.artist.stuck .artist-head h1 { font-size: 19px; }
+.artist.stuck .artist-head .album-by { margin: 0; font-size: 14px; }
+.artist.stuck .artist-head .album-by .play { display: none; }
+@media (max-width: 760px) {
+  .artist.stuck .artist-head { gap: 10px; }
+  .artist.stuck .artist-head h1 { font-size: 16px; }
+}

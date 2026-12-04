@@ -137,6 +137,20 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   }, [at, src]);
 
   const [target] = useTarget(devices);
+
+  /** 滚过歌手头以后把它缩成一条小条：不然往下翻几屏，既看不见在看谁，也点不到
+      「专辑」「歌曲」那行末尾的「加载更多」。 */
+  const [stuck, setStuck] = useState(false);
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (album) return;
+    const el = sentinel.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    // 顶栏压住的那一截也算滚出去了：条子正好在它下面接上。
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: '-62px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [album, name]);
   const page = useRef(0);
   const hasMore = useRef(true);
   const turn = useRef(0);
@@ -565,8 +579,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   return (
     <>
     <div className="library-output"><PlaybackTarget devices={devices} /></div>
-    <article className="artist">
+    <article className={`artist${stuck ? ' stuck' : ''}`}>
       {backBtn}
+      <div className="head-sentinel" ref={sentinel} aria-hidden="true" />
       <header className="artist-head">
         <Cover className="hero" cover={lead} title={name} artist={by} size={600} eager />
         <div>
