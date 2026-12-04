@@ -468,3 +468,23 @@ func (s *Server) librarySearchOnline(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"songs": songs, "sources": outs, "page": pn, "more": more && pn < 10})
 }
+
+// onlineAlbum shows one online album as its own platform has it: every song in the album's
+// order, with the track numbers and the release year a search answer leaves out. meta asks
+// only what the album is — year, cover, how many songs — for the shelves.
+func (s *Server) onlineAlbum(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	source, id := strings.TrimSpace(q.Get("source")), strings.TrimSpace(q.Get("id"))
+	if source == "" || id == "" || len(id) > 200 {
+		writeError(w, http.StatusBadRequest, "bad_album", "要给音源和专辑号")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	a, err := s.Router.Online.Album(ctx, source, id, q.Get("meta") == "1")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "album", online.Describe(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}

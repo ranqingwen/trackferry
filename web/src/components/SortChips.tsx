@@ -1,18 +1,19 @@
-import { hasAlbumYear, hasTrack, hasYear, type AlbumOrder, type AlbumSortable, type SongOrder, type Sortable } from '../sort';
+import { hasAlbumYear, hasYear, type AlbumOrder, type AlbumSortable, type SongOrder, type Sortable } from '../sort';
 
 /** One row of choices above a song list. What is not in the data is not offered.
-    Online lists keep the platforms' own order first: that is their idea of what is hot.
+    Online lists keep the platforms' own order first: that is their idea of what is hot — but an
+    album is always in its track order, so its first choice says 音轨.
     `label` says whose order this is, for the lists that have no heading of their own.
     `random` adds a draw; `defaultChip` drops the source's own order when it is not worth a
     button (a singer's songs, which the library has in no order of its own). */
 export function SortChips({ order, choose, songs, album = false, defaultLabel = '默认', label, random = false, defaultChip = true }: {
   order: SongOrder; choose: (o: SongOrder) => void; songs: readonly Sortable[]; album?: boolean; defaultLabel?: string; label?: string; random?: boolean; defaultChip?: boolean;
 }) {
-  const tracks = hasTrack(songs);
   const years = hasYear(songs);
+  // An album is laid out in its own track order — never by what a platform thinks is hot.
   // With no year to sort by, the list needs a plain order to fall back on.
   const options: [SongOrder, string][] = [
-    ...(defaultChip || !years ? [['default', tracks && album ? '音轨' : defaultLabel] as [SongOrder, string]] : []),
+    ...(defaultChip || !years ? [['default', album ? '音轨' : defaultLabel] as [SongOrder, string]] : []),
     ...(random ? [['random', '随机'] as [SongOrder, string]] : []),
     ...(years ? [['old', '发行 ↑'] as [SongOrder, string], ['new', '发行 ↓'] as [SongOrder, string]] : []),
     ['pinyin', '拼音 A→Z'],

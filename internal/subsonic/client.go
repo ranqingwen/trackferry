@@ -161,6 +161,7 @@ type response struct {
 		} `json:"playlists"`
 		Playlist   *Playlist `json:"playlist"`
 		Song       *Song     `json:"song"`
+		Album      *Album    `json:"album"`
 		LyricsList *struct {
 			StructuredLyrics []struct {
 				Synced bool `json:"synced"`
@@ -283,6 +284,30 @@ type Song struct {
 	// IsLocal: a file of the server's own, from servers that mix those with songs found
 	// online. Only some send it.
 	IsLocal bool `json:"isLocal"`
+}
+
+// Album is one album as the server keeps it: its songs in the album's order, with the track
+// numbers and the year search results often leave out.
+type Album struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Artist    string `json:"artist"`
+	Year      int    `json:"year"`
+	CoverArt  string `json:"coverArt"`
+	SongCount int    `json:"songCount"`
+	Song      []Song `json:"song"`
+}
+
+// Album asks the server for one album's songs.
+func (c *Client) Album(ctx context.Context, id string) (Album, error) {
+	var r response
+	if err := c.call(ctx, "getAlbum", url.Values{"id": {id}}, &r); err != nil {
+		return Album{}, err
+	}
+	if r.Body.Album == nil {
+		return Album{}, errors.New("服务器没有给出这张专辑")
+	}
+	return *r.Body.Album, nil
 }
 
 // Playlist is one of the account's playlists; Entry is filled when it is read whole.

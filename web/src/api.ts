@@ -34,7 +34,9 @@ export interface CommentsPrefs { on: boolean; covers: boolean }
 export type ServerSource = `subsonic-${string}`;
 export type OnlineSource = 'kuwo' | 'kugou' | 'migu' | 'netease' | ServerSource;
 
-export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; track?: number; year?: number; cover?: string; duration_ms: number; restricted: boolean; note?: string }
+export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; album_id?: string; track?: number; year?: number; cover?: string; duration_ms: number; restricted: boolean; note?: string }
+/** 一张在线专辑，按平台自己的样子：音轨号和发行年份只有这里才有，搜索结果里没有。 */
+export interface OnlineAlbum { source: string; id: string; name: string; artist?: string; year?: number; cover?: string; count: number; songs?: OnlineSong[] }
 /** Covers found online for the library: how far it is. */
 export interface FillStatus { on: boolean; running: boolean; left: number; asked: number; found: number; last_ms?: number; missing: number }
 export interface OnlineOutcome { source: string; state: string; detail?: string }
@@ -675,6 +677,7 @@ export const api = {
   hookSecret: (id: string) => request<Hook>('POST', `/api/hooks/${encodeURIComponent(id)}/secret`),
   tryHook: (id: string) => request<HookResult>('POST', `/api/hooks/${encodeURIComponent(id)}/try`),
   searchOnline: (q: string, page = 1) => request<{ songs: OnlineSong[]; sources: OnlineOutcome[]; page?: number; more?: boolean }>('GET', `/api/library/online?q=${encodeURIComponent(q)}&page=${page}`),
+  onlineAlbum: (source: string, id: string, meta = false) => request<OnlineAlbum>('GET', `/api/online/album?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}${meta ? '&meta=1' : ''}`),
   setMode: (id: string, mode: Mode) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mode }),
 };
 

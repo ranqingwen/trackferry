@@ -4,7 +4,7 @@ import { singers as people } from './copy';
 /** An artist or an album as one online source has it, with its songs: each song once (the copy
     that can be played first), in the order the platforms gave them. The same singer on 网易云 and
     on 酷狗 are two of these — pages show one source at a time so albums do not mix copies. */
-export type Gathered = { id: string; kind: 'artist' | 'album'; name: string; artist?: string; source: OnlineSong['source']; cover?: string; songs: OnlineSong[] };
+export type Gathered = { id: string; kind: 'artist' | 'album'; name: string; artist?: string; source: OnlineSong['source']; cover?: string; albumId?: string; songs: OnlineSong[] };
 
 export const low = (s: string) => s.toLowerCase().replace(/\s+/g, '');
 
@@ -25,6 +25,7 @@ export function gather(songs: OnlineSong[], key: string, by: 'artist' | 'album')
       const at = g.seen.get(t);
       if (at === undefined) { g.seen.set(t, g.songs.length); g.songs.push(x); } else if (g.songs[at].restricted && !x.restricted) g.songs[at] = x;
       g.cover ||= x.cover;
+      g.albumId ||= x.album_id;
     }
   }
   // Sources earlier in the answers first (that is the order the settings list them in); then the
@@ -39,17 +40,24 @@ export const listName = (g: Gathered) => (g.kind === 'artist' ? `${g.name}的歌
 
 /** What the search already gathered for a card, kept a few minutes so that its page opens at once. */
 const KEPT = 5 * 60_000;
-const kept = new Map<string, { at: number; songs: OnlineSong[] }>();
+const kept = new Map<string, { at: number; songs: OnlineSong[]; albumId?: string }>();
 const keyOf = (kind: 'artist' | 'album', name: string, artist?: string, source?: string) =>
   `${kind}\u0000${low(name)}\u0000${low(artist ?? '')}\u0000${low(source ?? '')}`;
 
 export function keepGathered(g: Gathered) {
   if (kept.size >= 20) kept.delete(kept.keys().next().value!);
-  kept.set(keyOf(g.kind, g.name, g.artist, g.source), { at: Date.now(), songs: g.songs });
+  kept.set(keyOf(g.kind, g.name, g.artist, g.source), { at: Date.now(), songs: g.songs, albumId: g.albumId });
 }
 
 /** The songs kept for this very page; a page of another source of the same name is not kept. */
 export function keptGathered(kind: 'artist' | 'album', name: string, artist?: string, source?: string): OnlineSong[] | null {
   const k = kept.get(keyOf(kind, name, artist, source));
   return k && Date.now() - k.at < KEPT ? k.songs : null;
+}
+
+/** The platform's own ID of the album this page is about, when the search that led here said it:
+    an album page asks for the album itself, which is the only place its track numbers are. */
+export function keptAlbumId(kind: 'artist' | 'album', name: string, artist?: string, source?: string): string | undefined {
+  const k = kept.get(keyOf(kind, name, artist, source));
+  return k && Date.now() - k.at < KEPT ? k.albumId : undefined;
 }

@@ -48,10 +48,11 @@ type Candidate struct {
 	Note       string        `json:"note,omitempty"`
 	Why        string        `json:"why,omitempty"` // not the song asked for
 	Album      string        `json:"album,omitempty"`
-	Track      int           `json:"track,omitempty"` // track number on the album, when the source says
-	Year       int           `json:"year,omitempty"`  // release year, when the source says
-	Cover      string        `json:"cover,omitempty"` // NetCover ID of the platform's picture
-	Format     string        `json:"-"`               // the file as kept, when a Shaper says: flac, mp3, alac…
+	AlbumID    string        `json:"album_id,omitempty"` // the album on its own platform, when it says
+	Track      int           `json:"track,omitempty"`    // track number on the album, when the source says
+	Year       int           `json:"year,omitempty"`     // release year, when the source says
+	Cover      string        `json:"cover,omitempty"`    // NetCover ID of the platform's picture
+	Format     string        `json:"-"`                  // the file as kept, when a Shaper says: flac, mp3, alac…
 	lyric      string        // where the platform keeps the lyrics, when the search says
 }
 
@@ -78,6 +79,66 @@ type Labeled interface {
 	Kind() string
 	Brand() string // the software it runs, lower case: navidrome, gonic… "" when unknown
 }
+
+// Album is one album as its own platform has it: every song in the album's order, with the
+// track numbers and the release year a search result does not carry.
+type Album struct {
+	Source string      `json:"source"`
+	ID     string      `json:"id"`
+	Name   string      `json:"name"`
+	Artist string      `json:"artist,omitempty"`
+	Year   int         `json:"year,omitempty"`
+	Cover  string      `json:"cover,omitempty"`
+	Count  int         `json:"count"`
+	Songs  []Candidate `json:"songs,omitempty"`
+}
+
+// Albuber is a source that can show one of its albums by ID. meta asks only for what the
+// album is — cover, year, how many songs — without the songs themselves.
+type Albuber interface {
+	Album(ctx context.Context, id string, meta bool) (Album, error)
+}
+
+// ErrNoAlbum is a platform that cannot be asked for one of its albums.
+var ErrNoAlbum = errors.New("这个音源不能按专辑取歌")
+
+// Album asks one platform for one of its albums, by the ID the search results carried.
+func (s *Service) Album(ctx context.Context, source, id string, meta bool) (Album, error) {
+	var src Source
+	for _, e := range s.all() {
+		if e.src.Name() == source {
+			src = e.src
+			break
+		}
+	}
+	if src == nil {
+		return Album{}, ErrNoSource
+	}
+	a, ok := src.(Albuber)
+	if !ok {
+		return Album{}, ErrNoAlbum
+	}
+	got, err := a.Album(ctx, id, meta)
+	if err != nil {
+		return Album{}, err
+	}
+	if got.Source == "" {
+		got.Source = source
+	}
+	if got.ID == "" {
+		got.ID = id
+	}
+	if got.Count == 0 && len(got.Songs) > 0 {
+		got.Count = len(got.Songs)
+	}
+	if len(got.Songs) > 0 {
+		s.offer(got.Songs)
+	}
+	return got, nil
+}
+
+// ErrNoSource is a name no platform answers to.
+var ErrNoSource = errors.New("没有这个音源")
 
 // Kinds of failure.
 var (
@@ -1177,6 +1238,13 @@ func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome)
 			break
 		}
 	}
+	s.offer(out)
+	return out, outs
+}
+
+// offer names the songs shown (source:ID) and keeps them, so that one can be picked to play
+// while it is among the last shown. It returns them, keyed.
+func (s *Service) offer(out []Candidate) []Candidate {
 	s.offMu.Lock()
 	defer s.offMu.Unlock()
 	if s.offered == nil {
@@ -1201,7 +1269,7 @@ func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome)
 		}
 		go s.Remember(keep)
 	}
-	return out, outs
+	return out
 }
 
 func savedOf(c Candidate) Saved {

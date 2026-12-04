@@ -56,8 +56,40 @@ func (s *Source) Search(ctx context.Context, q string) ([]online.Candidate, erro
 		}
 		d := Seconds(x.Duration)
 		out = append(out, online.Candidate{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album,
-			Track: x.Track, Year: x.Year, Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x),
+			AlbumID: x.AlbumID, Track: x.Track, Year: x.Year, Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x),
 			Cover: coverID(strings.TrimPrefix(s.name, Prefix), x.CoverArt)})
+	}
+	return out, nil
+}
+
+// Album implements online.Albuber: one of the server's albums, every song in the album's own
+// order. Servers differ in what they put in a search answer — track numbers and years are
+// often only here — so an album page asks for the album itself.
+func (s *Source) Album(ctx context.Context, id string, meta bool) (online.Album, error) {
+	a, err := s.c.Album(ctx, id)
+	if err != nil {
+		return online.Album{}, err
+	}
+	out := online.Album{Source: s.name, ID: a.ID, Name: a.Name, Artist: a.Artist, Year: a.Year,
+		Cover: coverID(strings.TrimPrefix(s.name, Prefix), a.CoverArt), Count: a.SongCount}
+	if meta {
+		return out, nil
+	}
+	for i, x := range a.Song {
+		if x.ID == "" || x.Title == "" {
+			continue
+		}
+		d := Seconds(x.Duration)
+		track := x.Track
+		if track <= 0 {
+			track = i + 1 // the server listed them in the album's order: that is the number
+		}
+		out.Songs = append(out.Songs, online.Candidate{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist,
+			Album: x.Album, AlbumID: a.ID, Track: track, Year: x.Year, Duration: d, DurationMS: d.Milliseconds(),
+			Note: note(x), Format: format(x), Cover: coverID(strings.TrimPrefix(s.name, Prefix), x.CoverArt)})
+	}
+	if out.Count == 0 {
+		out.Count = len(out.Songs)
 	}
 	return out, nil
 }

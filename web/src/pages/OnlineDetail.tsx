@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, type Device, type OnlineSong } from '../api';
+import { api, ApiError, type Device, type OnlineAlbum, type OnlineSong } from '../api';
 import { Cover } from '../components/Cover';
 import { Fold } from '../components/Fold';
 import { Play, PlaybackTarget } from '../components/Play';
@@ -10,7 +10,8 @@ import { deviceTitle, length, singers as people } from '../copy';
 import { connected } from '../ear';
 import { hereName } from '../here';
 import { href, type Place } from '../nav';
-import { holds, keepGathered, keptGathered, low } from '../onlineGroups';
+import { holds, keepGathered, keptAlbumId, keptGathered, low } from '../onlineGroups';
+import { knownAlbum, loadAlbum, useAlbumFacts, useAlbumFactsFor } from '../onlineAlbum';
 import { useAlbumCount } from '../onlineCount';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
@@ -94,17 +95,32 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const scoped = useMemo(() => (src ? songs.filter((s) => s.source === src) : songs), [songs, src]);
   const srcs = useMemo<OnlineSong['source'][]>(() => [...new Set(songs.map((s) => s.source))], [songs]); // the sources seen, in the order they answered
 
+  // An album page asks the platform for the album itself: that is the only place the track
+  // numbers and the whole track list are. Without it, the songs the searches found stand in.
+  const albumId = album ? keptAlbumId('album', name, of, place.src) : undefined;
+  const [detail, setDetail] = useState<OnlineAlbum | null>(() => (albumId && place.src ? knownAlbum(place.src, albumId, false) : null));
+  useEffect(() => {
+    if (!albumId || !src) { setDetail(null); return; }
+    let on = true;
+    const hit = knownAlbum(src, albumId, false);
+    if (hit) setDetail(hit);
+    void loadAlbum(src, albumId, false).then((v) => { if (on && v) setDetail(v); });
+    return () => { on = false; };
+  }, [albumId, src]);
+  const exact = !!album && !!detail && detail.source === src && !!src && !!detail.songs?.length;
+  const pool = exact ? detail!.songs! : scoped;
+
   /** The songs of this very page: what the words name, one copy of a song per source (so the same
      song from 网易云 and from LXServer are both there, each labelled, but copies inside one source
-     are not repeated). */
+     are not repeated). An album asked for by its ID is taken as it is: the platform listed it. */
   const mine = useMemo(() => {
     const out: OnlineSong[] = [];
     const seen = new Map<string, number>();
-    for (const s of scoped) {
+    for (const s of pool) {
       // Two artists can put out albums with the same name; a person named in the address
       // must still be one of the artists of the song (洛雪's 十一月的萧邦 by Zayn杨 is not 周杰伦's).
       const byArtist = !of || holds(s.artist, of) || people(s.artist).some((a) => holds(a, of));
-      const ok = album ? (s.album ? holds(s.album, name) && byArtist : false) : people(s.artist).some((a) => holds(a, name));
+      const ok = album ? ((exact || (s.album ? holds(s.album, name) : false)) && byArtist) : people(s.artist).some((a) => holds(a, name));
       if (!ok) continue;
       const k = `${s.source}\u0000${s.track ?? 0}\u0000${low(s.title)}`;
       const at = seen.get(k);
@@ -112,7 +128,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       else if (out[at].restricted && !s.restricted) out[at] = s;
     }
     return out;
-  }, [scoped, name, kind, of]);
+  }, [pool, name, kind, of, exact]);
 
   const title = name;
   const cover = mine.find((s) => s.cover)?.cover;
@@ -125,27 +141,36 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const ordered = useMemo(() => sortSongs(mine, effective), [mine, effective]);
   const playable = ordered.filter((s) => !s.restricted);
   // An artist's albums, each with the earliest year its songs name, in the order the sources
-  // gave them (most songs first); the chips above the shelf reorder what is here.
+  // gave them (most songs first); the chips above the shelf reorder what is here. Albums the
+  // platform can name by ID are asked for their own year and size: a search answer has neither.
   const albums = useMemo(() => {
-    const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number; year?: number }>();
+    const m = new Map<string, { key: string; name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number; year?: number; albumId?: string }>();
     for (const s of mine) {
       if (!s.album) continue;
       const a = people(s.artist)[0] ?? title;
       const k = `${s.source}\u0000${low(s.album)}\u0000${low(a)}`;
       let g = m.get(k);
-      if (!g) m.set(k, g = { name: s.album, artist: a, source: s.source, cover: undefined, count: 0 });
+      if (!g) m.set(k, g = { key: k, name: s.album, artist: a, source: s.source, cover: undefined, count: 0 });
       g.count += 1;
       g.cover ||= s.cover;
+      g.albumId ||= s.album_id;
       if (s.year && s.year > 0 && (!g.year || s.year < g.year)) g.year = s.year;
     }
     return [...m.values()].sort((a, b) => b.count - a.count);
   }, [mine, title]);
 
+  // Asked album by album in the background; the shelf re-sorts itself as the years arrive.
+  const facts = useAlbumFactsFor(albums);
+  const shelf = useMemo(() => albums.map((a) => {
+    const f = facts[a.key];
+    return f ? { ...a, year: f.year || a.year, count: f.count || a.count } : a;
+  }), [albums, facts]);
+
   // Albums go oldest first, as the library's do; a source that names no year falls back to
   // names, and its chips say so.
-  const datedAlbums = hasAlbumYear(albums);
+  const datedAlbums = hasAlbumYear(shelf);
   const shownAlbumOrder: AlbumOrder = datedAlbums ? albumOrder : 'name';
-  const albumList = useMemo(() => sortAlbums(albums, shownAlbumOrder), [albums, shownAlbumOrder]);
+  const albumList = useMemo(() => sortAlbums(shelf, shownAlbumOrder), [shelf, shownAlbumOrder]);
 
   const speaker = connected(devices).find((d) => d.device_id === target);
   const tv = activeTV(target);
@@ -191,7 +216,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const songChips = (label?: string) => found > 0 ? <SortChips order={order} choose={chooseOrder} songs={mine} album={album} defaultLabel="平台热度" label={label} /> : null;
   const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
-  const again = more && !error
+  const again = more && !error && !exact // an album asked for by its ID is whole already
     ? <p className="center"><button type="button" className="btn btn-quiet load-more" disabled={paging} onClick={() => fill(page.current + 1)}>{paging ? <><span className="spinner spinner-tiny" />正在加载</> : '加载更多'}</button></p>
     : null;
   const failed = error ? <p className="field-error" role="alert">{error} {retry}</p> : null;
@@ -245,7 +270,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         {nothing}
         {albums.length > 0 && (
           <Fold id={`online-albums\u0000${pageKey}`} title="专辑" count={albums.length}
-            aside={<AlbumSortChips order={shownAlbumOrder} choose={chooseAlbumOrder} albums={albums} />}>
+            aside={<AlbumSortChips order={shownAlbumOrder} choose={chooseAlbumOrder} albums={shelf} />}>
             <div className="album-grid">
               {albumList.map((a) => (
                 <OnlineAlbumTile key={`${a.source}\u0000${a.name}\u0000${a.artist}`} album={a} songs={mine} src={src} navigate={navigate} />
@@ -269,7 +294,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
 
 /** One album of an online artist: small cover, real length, and its own detail page. */
 function OnlineAlbumTile({ album, songs, src, navigate }: {
-  album: { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number };
+  album: { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number; albumId?: string };
   songs: OnlineSong[]; src: OnlineSong['source'] | ''; navigate: Nav;
 }) {
   const source = src || album.source;
@@ -282,7 +307,11 @@ function OnlineAlbumTile({ album, songs, src, navigate }: {
     io.observe(el);
     return () => io.disconnect();
   }, []);
-  const count = useAlbumCount(album.name, album.artist, source, album.count, visible);
+  // The album's own page says how many songs it holds; only one without an ID falls back to
+  // counting what a search found.
+  const known = useAlbumFacts(source, album.albumId, !!album.albumId && visible);
+  const guessed = useAlbumCount(album.name, album.artist, source, album.count, !album.albumId && visible);
+  const count = known?.count ?? guessed;
   const to: Place = { page: 'online', kind: 'album', id: album.name, artist: album.artist, src: source };
   const collected: OnlineSong[] = [];
   const seen = new Set<string>();
@@ -294,10 +323,10 @@ function OnlineAlbumTile({ album, songs, src, navigate }: {
     seen.add(k);
     collected.push(s);
   }
-  const g = { id: '', kind: 'album' as const, name: album.name, artist: album.artist, source, cover: album.cover, songs: collected };
+  const g = { id: '', kind: 'album' as const, name: album.name, artist: album.artist, source, cover: album.cover, albumId: album.albumId, songs: collected };
   return (
     <a ref={tile} className="tile" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>
-      <Cover cover={album.cover} title={album.name} artist={album.artist} size={600} />
+      <Cover cover={album.cover || known?.cover} title={album.name} artist={album.artist} size={600} />
       <b>{album.name}</b><small>{count} 首</small>
     </a>
   );

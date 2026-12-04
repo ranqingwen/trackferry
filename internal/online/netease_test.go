@@ -229,3 +229,35 @@ func TestNeteaseAPIMustBeAnAddress(t *testing.T) {
 		t.Fatalf("%v %q", err, n.APIServer())
 	}
 }
+
+// An album asked for by its ID: the songs come with their track numbers and the album with
+// the year it came out — neither of which a search answer carries.
+func TestNeteaseAlbumCarriesTracksAndYear(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/album/77" {
+			t.Errorf("问的不是专辑：%s", r.URL.Path)
+		}
+		w.Write([]byte(`{"code":200,"album":{"id":77,"name":"编号 89757","picUrl":"http://p/x.jpg","publishTime":1113523200000,"artist":{"name":"林俊杰"},"songs":[
+			{"id":2,"name":"第二天堂","dt":1000,"no":2,"ar":[{"name":"林俊杰"}],"al":{"name":"编号 89757"}},
+			{"id":1,"name":"一开始","dt":1000,"no":1,"ar":[{"name":"林俊杰"}],"al":{"name":"编号 89757"}}]}}`))
+	}))
+	defer srv.Close()
+	n := &Netease{Client: srv.Client(), Base: srv.URL}
+	a, err := n.Album(context.Background(), "77", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name != "编号 89757" || a.Year != 2005 || a.Artist != "林俊杰" || a.Count != 2 || len(a.Songs) != 2 {
+		t.Fatalf("%+v", a)
+	}
+	if a.Songs[0].Track != 2 || a.Songs[1].Track != 1 || a.Songs[0].AlbumID != "77" || a.Songs[0].Year != 2005 {
+		t.Fatalf("音轨或年份没带上：%+v", a.Songs)
+	}
+	meta, err := n.Album(context.Background(), "77", true)
+	if err != nil || len(meta.Songs) != 0 || meta.Year != 2005 || meta.Count != 2 {
+		t.Fatalf("只问专辑时不该带歌：%+v %v", meta, err)
+	}
+	if _, err := n.Album(context.Background(), "x77", true); err == nil {
+		t.Fatal("不是号码的专辑号该被拒绝")
+	}
+}

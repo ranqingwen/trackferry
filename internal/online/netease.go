@@ -217,6 +217,51 @@ func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie
 	return resp.Cookies(), json.Unmarshal(b, v)
 }
 
+// get asks 网易云 itself with a GET, which is how its album page is read. The session goes in
+// a header, never in the address.
+func (n *Netease) get(ctx context.Context, path, cookie string, v any) error {
+	base := n.Base
+	if base == "" {
+		base = "https://music.163.com"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Referer", "https://music.163.com/")
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	client := *n.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return ErrLimited
+	}
+	if resp.StatusCode != http.StatusOK {
+		return httpError(resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	var head struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(b, &head); err != nil {
+		return err
+	}
+	if head.Code == 405 || head.Code == -460 || head.Code == -462 {
+		return ErrLimited
+	}
+	return json.Unmarshal(b, v)
+}
+
 // ncm asks an NCM-API server, which answers the same songs in the same shapes. It returns the
 // session in the answer, when the server puts one there (a login does).
 func (n *Netease) ncm(ctx context.Context, base, path string, q url.Values, cookie string, v any) (string, error) {
@@ -275,6 +320,7 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 				} `json:"ar"`
 				Fee int `json:"fee"`
 				Al  struct {
+					ID   int64  `json:"id"`
 					Name text   `json:"name"`
 					Pic  string `json:"picUrl"`
 				} `json:"al"`
@@ -307,6 +353,9 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 			Duration: time.Duration(s.Dt) * time.Millisecond, DurationMS: s.Dt, Restricted: s.P.Pl <= 0 || s.P.St < 0}
 		c.Member = s.Fee != 0 && s.Fee != 8
 		c.Album = unesc(s.Al.Name)
+		if s.Al.ID > 0 {
+			c.AlbumID = strconv.FormatInt(s.Al.ID, 10)
+		}
 		if s.Al.Pic != "" {
 			c.Cover = CoverID(s.Al.Pic + "?param=500y500")
 		}
@@ -319,6 +368,132 @@ const (
 	neteaseURL    = "/api/song/enhance/player/url/v1"
 	neteaseOldURL = "/api/song/enhance/player/url"
 )
+
+// neteaseAlbumSong is a song as an album's own page gives it: with its track number, and with
+// the album's release time beside it — neither of which cloudsearch results carry.
+type neteaseAlbumSong struct {
+	ID  int64 `json:"id"`
+	N   text  `json:"name"`
+	Dt  int64 `json:"dt"`
+	No  int   `json:"no"`
+	Fee int   `json:"fee"`
+	Ar  []struct {
+		Name string `json:"name"`
+	} `json:"ar"`
+	Al struct {
+		ID   int64  `json:"id"`
+		Name text   `json:"name"`
+		Pic  string `json:"picUrl"`
+	} `json:"al"`
+	P struct {
+		Pl int64 `json:"pl"`
+		St int   `json:"st"`
+	} `json:"privilege"`
+}
+
+// Album implements Albuber: one album by its ID, asked at 网易云 itself or at the NCM-API
+// server in use, which answers the same shape. The songs come with their track numbers, and
+// the album with the time it came out — what an album page is ordered by.
+func (n *Netease) Album(ctx context.Context, id string, meta bool) (Album, error) {
+	if _, err := strconv.ParseInt(id, 10, 64); err != nil || id == "" {
+		return Album{}, errors.New("网易云的专辑号不对")
+	}
+	var r struct {
+		Album struct {
+			ID    int64  `json:"id"`
+			Name  text   `json:"name"`
+			Pic   string `json:"picUrl"`
+			Time  int64  `json:"publishTime"`
+			Count int    `json:"size"`
+			One   *struct {
+				Name text `json:"name"`
+			} `json:"artist"`
+			Many []struct {
+				Name text `json:"name"`
+			} `json:"artists"`
+			Songs []neteaseAlbumSong `json:"songs"`
+		} `json:"album"`
+		Songs []neteaseAlbumSong `json:"songs"`
+	}
+	var err error
+	if api := n.APIServer(); api != "" {
+		_, err = n.ncm(ctx, api, "/album", url.Values{"id": {id}}, n.cookie(), &r)
+	} else {
+		err = n.get(ctx, "/api/album/"+id, n.cookie(), &r)
+	}
+	if err != nil {
+		return Album{}, err
+	}
+	songs := r.Songs
+	if len(songs) == 0 {
+		songs = r.Album.Songs
+	}
+	out := Album{Source: "netease", ID: id, Name: unesc(r.Album.Name), Year: yearOfMS(r.Album.Time)}
+	if r.Album.One != nil && unesc(r.Album.One.Name) != "" {
+		out.Artist = unesc(r.Album.One.Name)
+	} else {
+		for _, a := range r.Album.Many {
+			if s := unesc(a.Name); s != "" {
+				out.Artist = s
+				break
+			}
+		}
+	}
+	if r.Album.Pic != "" {
+		out.Cover = CoverID(r.Album.Pic + "?param=500y500")
+	}
+	if r.Album.Count > 0 {
+		out.Count = r.Album.Count
+	} else {
+		out.Count = len(songs)
+	}
+	if meta {
+		return out, nil
+	}
+	for i, s := range songs {
+		var as []string
+		for _, a := range s.Ar {
+			as = append(as, a.Name)
+		}
+		track := s.No
+		if track <= 0 {
+			track = i + 1 // the album lists them in their order: that is the number
+		}
+		c := Candidate{Source: "netease", ID: strconv.FormatInt(s.ID, 10), Title: unesc(s.N),
+			Artist: strings.Join(as, "/"), Album: unesc(s.Al.Name), AlbumID: id, Track: track,
+			Year: out.Year, Duration: time.Duration(s.Dt) * time.Millisecond, DurationMS: s.Dt}
+		switch {
+		case s.P.Pl != 0 || s.P.St != 0:
+			c.Restricted = s.P.Pl <= 0 || s.P.St < 0
+			c.Member = s.Fee != 0 && s.Fee != 8
+		default:
+			c.Restricted = s.Fee != 0 && s.Fee != 8 && s.Fee != 4
+			c.Member = c.Restricted
+		}
+		if s.Al.Pic != "" {
+			c.Cover = CoverID(s.Al.Pic + "?param=500y500")
+		}
+		if out.Artist != "" && c.Artist == "" {
+			c.Artist = out.Artist
+		}
+		out.Songs = append(out.Songs, c)
+	}
+	if out.Count == 0 {
+		out.Count = len(out.Songs)
+	}
+	if len(out.Songs) > 0 && out.Cover == "" {
+		out.Cover = out.Songs[0].Cover
+	}
+	return out, nil
+}
+
+// yearOfMS is the year a platform's millisecond time falls in; 0 when it names none.
+func yearOfMS(ms int64) int {
+	if ms <= 0 {
+		return 0
+	}
+	return time.UnixMilli(ms).Year()
+}
 
 // Resolve implements Source. A browser's session alone gets addresses that the CDN answers
 // with 403 and a web page; as the desktop client's the same session gets good ones.

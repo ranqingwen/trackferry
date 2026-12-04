@@ -128,3 +128,18 @@
 .lib-order-move { display: inline-flex; gap: 4px; }
 .lib-order-move .btn { min-width: 36px; }
 .srv-twin { color: var(--warn, #d9a441); line-height: 1.5; }
+
+/* 其他：不是 Subsonic 的接口，单独一栏放在服务器下面 */
+.srv-other { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.srv-other-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.srv-other-head b { display: block; font-weight: 600; margin-bottom: 4px; }
+.srv-other-head small { display: block; color: var(--ink3); line-height: 1.6; }
+.srv-other-head small .mono { color: var(--ink2); }
+.srv-other-now { margin: 0; color: var(--ink2); font-size: 14px; }
+.srv-other-now .mono { color: var(--ink); }
+.srv-other-now .link { margin-left: 10px; }
+.srv-other-form { display: grid; gap: 12px; }
+.srv-other-form .field small { color: var(--ink3); }
+@media (max-width: 760px) {
+  .srv-other-head { flex-direction: column; gap: 10px; } .srv-other-head .btn { justify-self: start; }
+}

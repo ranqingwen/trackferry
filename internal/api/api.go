@@ -287,6 +287,7 @@ func (s *Server) Handler() http.Handler {
 		authed("GET /api/library/playlists", s.libraryPlaylists)
 		authed("GET /api/library/playlists/{guid}", s.libraryPlaylist)
 		authed("GET /api/library/online", s.librarySearchOnline)
+		authed("GET /api/online/album", s.onlineAlbum)
 		authed("GET /api/library/tracks/{id}/lyrics", s.libraryLyrics)
 		authed("POST /api/route/try", s.routeTry)
 		authed("GET /api/intent", s.intentGuide)
