@@ -35,6 +35,16 @@ func (s *Source) album(a Album) online.Shelf {
 	return sh
 }
 
+// face is a singer's own picture: where the server says it is kept — LX Sync fetches the
+// platforms' portraits for the singer's page — else the picture the server keeps for them,
+// which on a server that fetched none is a drawn placeholder.
+func (s *Source) face(ar Artist) string {
+	if id := imageID(s.server(), ar.ImageURL); id != "" {
+		return id
+	}
+	return coverID(s.server(), ar.CoverArt)
+}
+
 func (s *Source) saved(x Song) online.Saved {
 	d := Seconds(x.Duration)
 	return online.Saved{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album, ListedMS: d.Milliseconds(),
@@ -75,7 +85,7 @@ func (s *Source) FindShelves(ctx context.Context, kind, q string, n, size int) (
 	}
 	for _, a := range as {
 		if a.ID != "" {
-			out = append(out, online.Shelf{Kind: "artist", ID: a.ID, Source: s.name, Name: a.Name, Albums: a.AlbumCount, Cover: coverID(s.server(), a.CoverArt)})
+			out = append(out, online.Shelf{Kind: "artist", ID: a.ID, Source: s.name, Name: a.Name, Albums: a.AlbumCount, Cover: s.face(a)})
 		}
 	}
 	return page(as, out, n, size), nil
@@ -132,7 +142,7 @@ func (s *Source) ArtistSongs(ctx context.Context, id string) (online.Shelf, []on
 			}
 		}
 	}
-	sh := online.Shelf{Kind: "artist", ID: ar.ID, Source: s.name, Name: ar.Name, Albums: len(owned(ar)), Songs: songCount(ar), Cover: coverID(s.server(), ar.CoverArt)}
+	sh := online.Shelf{Kind: "artist", ID: ar.ID, Source: s.name, Name: ar.Name, Albums: len(owned(ar)), Songs: songCount(ar), Cover: s.face(ar)}
 	if sh.Songs == 0 {
 		sh.Songs = len(out) // the albums gave no counts: what was read is what is known
 	}

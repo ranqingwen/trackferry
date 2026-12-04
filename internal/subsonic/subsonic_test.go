@@ -76,7 +76,7 @@ func fake(t *testing.T, noToken bool) *httptest.Server {
 				fail(70, "Album not found")
 			}
 		case r.URL.Path == "/music/rest/getArtist.view":
-			reply(`,"artist":{"id":"ar1","name":"周杰伦","albumCount":2,"album":[{"id":"al1","name":"叶惠美","artist":"周杰伦","year":2003},{"id":"al2","name":"七里香","artist":"周杰伦","year":2004}]}`)
+			reply(`,"artist":{"id":"ar1","name":"周杰伦","albumCount":2,"artistImageUrl":"https://p1.music.126.net/face.jpg?param=300y300","album":[{"id":"al1","name":"叶惠美","artist":"周杰伦","year":2003},{"id":"al2","name":"七里香","artist":"周杰伦","year":2004}]}`)
 		case r.URL.Path == "/music/rest/search3.view":
 			if q.Get("artistCount") != "0" || q.Get("albumCount") != "0" {
 				t.Errorf("search3 asked for more than songs: %v", q)

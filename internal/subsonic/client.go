@@ -309,6 +309,9 @@ type Artist struct {
 	CoverArt   string  `json:"coverArt"`
 	AlbumCount int     `json:"albumCount"`
 	Album      []Album `json:"album"`
+	// ImageURL is where the singer's portrait is kept (OpenSubsonic artistImageUrl). Servers
+	// that fetch it from a platform say so here; their coverArt is often a drawn placeholder.
+	ImageURL string `json:"artistImageUrl"`
 }
 
 // Playlist is one of the account's playlists; Entry is filled when it is read whole.

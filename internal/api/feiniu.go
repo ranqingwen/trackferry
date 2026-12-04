@@ -128,7 +128,10 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp *http.Response
 	var err error
-	if id := r.PathValue("id"); strings.HasPrefix(id, subsonic.CoverPrefix) && s.Subsonic != nil {
+	if id := r.PathValue("id"); strings.HasPrefix(id, subsonic.ImagePrefix) && s.Subsonic != nil {
+		px, _ := strconv.Atoi(size)
+		resp, err = s.Subsonic.Image(r.Context(), id, px)
+	} else if id := r.PathValue("id"); strings.HasPrefix(id, subsonic.CoverPrefix) && s.Subsonic != nil {
 		px, _ := strconv.Atoi(size)
 		resp, err = s.Subsonic.Cover(r.Context(), id, px)
 	} else {

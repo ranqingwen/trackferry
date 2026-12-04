@@ -2,6 +2,7 @@ package subsonic
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"trackferry/internal/online"
@@ -86,5 +88,38 @@ func TestServerShelves(t *testing.T) {
 	}
 	if _, _, err := cat.Album(ctx, name, "al1"); !errors.Is(err, online.ErrNoShelf) {
 		t.Errorf("album of a server switched off: %v", err)
+	}
+}
+
+// A singer's portrait is kept by the platform, not by the server: LX Sync, like Navidrome, only
+// says where it is (artistImageUrl). The page asks TrackFerry for it, so a browser that cannot
+// reach that picture host still sees the face — and gets it at the size the page wants.
+func TestSingerFaceIsThePlatforms(t *testing.T) {
+	srv := fake(t, false)
+	base, err := Base(srv.URL + "/music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{c: NewClient(base, "alice", "s3cret", srv.Client()), name: Prefix + "test"}
+	sh, _, err := src.ArtistSongs(context.Background(), "ar1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sh.Cover, ImagePrefix) {
+		t.Fatalf("cover = %q, want the picture the server points at", sh.Cover)
+	}
+	_, raw, _ := strings.Cut(strings.TrimPrefix(sh.Cover, ImagePrefix), "-")
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil || string(b) != "https://p1.music.126.net/face.jpg?param=300y300" {
+		t.Fatalf("cover names %q, %v", b, err)
+	}
+	if got := pictureAt(string(b), 600); got != "https://p1.music.126.net/face.jpg?param=600y600" {
+		t.Errorf("netease picture at 600 = %q", got)
+	}
+	if got := pictureAt("https://y.gtimg.cn/a/T001R300x300M.jpg", 160); got != "https://y.gtimg.cn/a/T001R160x160M.jpg" {
+		t.Errorf("qq picture at 160 = %q", got)
+	}
+	if got := src.face(Artist{ID: "ar1", Name: "周杰伦", CoverArt: "ar-1"}); !strings.HasPrefix(got, CoverPrefix) {
+		t.Errorf("a server that points nowhere falls back to its own picture: %q", got)
 	}
 }

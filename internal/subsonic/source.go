@@ -3,8 +3,10 @@ package subsonic
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -173,6 +175,25 @@ func coverID(server, art string) string {
 	return CoverPrefix + server + "-" + base64.RawURLEncoding.EncodeToString([]byte(art))
 }
 
+// ImagePrefix starts the ID of a picture the server only points at: subimg-<server ID>-<the
+// address, in base64>. A singer's portrait is usually kept by the platform, not by the server —
+// Navidrome and LX Sync alike send where it is (artistImageUrl) instead of a coverArt of their
+// own, and the address carries no sign-in. TrackFerry fetches it here, so a browser on a network
+// that cannot reach that host still sees the face.
+const ImagePrefix = "subimg-"
+
+// imageID names the singer's portrait, for the page to ask for it.
+func imageID(server, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if server == "" || raw == "" || len(raw) > 400 {
+		return ""
+	}
+	if u, err := url.Parse(raw); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return ""
+	}
+	return ImagePrefix + server + "-" + base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
 // Cover fetches a server's picture by its cover ID, size pixels wide.
 func (m *Manager) Cover(ctx context.Context, id string, size int) (*http.Response, error) {
 	server, art, ok := strings.Cut(strings.TrimPrefix(id, CoverPrefix), "-")
@@ -196,4 +217,43 @@ func (m *Manager) Cover(ctx context.Context, id string, size int) (*http.Respons
 	}
 	c.http = online.Client()
 	return c.Get(ctx, c.CoverArt(string(b), size), "")
+}
+
+// pictureAt asks for the portrait at the size the page needs: both platforms put the size in
+// the address itself (网易云 param=300y300, QQ 音乐 T300R300x300M), and the servers downscale
+// to 300 before handing it on.
+func pictureAt(raw string, size int) string {
+	if size != 160 && size != 600 && size != 1024 {
+		size = 600
+	}
+	if p, err := url.Parse(raw); err == nil && p.Host != "" {
+		if q := p.Query(); strings.Contains(q.Get("param"), "y") {
+			q.Set("param", fmt.Sprintf("%dy%d", size, size))
+			p.RawQuery = q.Encode()
+			return p.String()
+		}
+	}
+	return qqPicSize.ReplaceAllString(raw, fmt.Sprintf("${1}%dx%d${2}", size, size))
+}
+
+var qqPicSize = regexp.MustCompile(`(T\d{3}R)\d+x\d+(M)`)
+
+// Image fetches a picture a server pointed at, size pixels wide.
+func (m *Manager) Image(ctx context.Context, id string, size int) (*http.Response, error) {
+	server, art, ok := strings.Cut(strings.TrimPrefix(id, ImagePrefix), "-")
+	b, err := base64.RawURLEncoding.DecodeString(art)
+	if !ok || err != nil || len(b) == 0 {
+		return nil, ErrAddress
+	}
+	m.mu.Lock()
+	_, found := m.find(server)
+	m.mu.Unlock()
+	if !found { // the server was taken away: its pictures go with it
+		return nil, ErrAddress
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pictureAt(string(b), size), nil)
+	if err != nil {
+		return nil, ErrAddress
+	}
+	return online.ImageClient().Do(req)
 }

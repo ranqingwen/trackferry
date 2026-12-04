@@ -1150,6 +1150,16 @@ func allowedHost(h string) bool {
 // added (AllowServer) are the one exception: exactly their host and port, private or not.
 func Client() *http.Client { return platformClient(answerWait) }
 
+// ImageClient fetches a picture a music server points at, wherever it is kept: a singer's
+// portrait lives on the platform's picture host, which the domain list does not name (QQ 音乐's
+// qlogo.cn, for one). Private addresses are refused all the same, so a server cannot use this
+// to reach into the network it is on.
+func ImageClient() *http.Client {
+	tr := &http.Transport{DialContext: dial(), TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: answerWait,
+		MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute, ForceAttemptHTTP2: true}
+	return &http.Client{Transport: guard{tr, func(*url.URL) bool { return true }}, CheckRedirect: redirects}
+}
+
 // SlowClient is Client with more patience for an answer: for the songs of a music server the
 // people here added, which may go and fetch or convert one before it starts sending it.
 func SlowClient() *http.Client { return platformClient(slowWait) }
