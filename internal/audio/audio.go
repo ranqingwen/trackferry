@@ -25,6 +25,8 @@ type Meta struct {
 	AlbumArtist          string
 	Duration             time.Duration
 	SampleRate, Bits     int
+	Year                 int  // release year, when the tags say
+	Track                int  // number on the album, when the tags say
 	Picture              bool // the file carries a cover of its own
 	Kbps                 int  // MP3: the frames' bit rate, the average for variable rates
 }
@@ -63,6 +65,38 @@ func ReadFile(p, ext string) (Meta, error) {
 	m, err := ReadMeta(f, ext, fi.Size())
 	m.Title, m.Artist, m.Album, m.AlbumArtist = clean(m.Title), clean(m.Artist), clean(m.Album), clean(m.AlbumArtist)
 	return m, err
+}
+
+// tagYear reads a release year out of "2005", "2005-03-12" or a similar tag value.
+func tagYear(s string) int {
+	n, digits := 0, 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			digits++
+			if digits > 4 {
+				return 0
+			}
+			n = n*10 + int(r-'0')
+		} else if digits > 0 {
+			break
+		}
+	}
+	if digits == 4 {
+		return n
+	}
+	return 0
+}
+
+// tagNumber reads the track number, ignoring the total after a slash ("3/12").
+func tagNumber(s string) int {
+	n := 0
+	for _, r := range strings.TrimSpace(s) {
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
 }
 
 func clean(s string) string {
@@ -183,6 +217,14 @@ func vorbis(b []byte, m *Meta) {
 			if m.AlbumArtist == "" {
 				m.AlbumArtist = v
 			}
+		case "DATE", "YEAR":
+			if m.Year == 0 {
+				m.Year = tagYear(v)
+			}
+		case "TRACKNUMBER", "TRACK":
+			if m.Track == 0 {
+				m.Track = tagNumber(v)
+			}
 		}
 	}
 	if len(artists) > 0 {
@@ -221,6 +263,13 @@ func readMP3(f io.ReadSeeker, size int64) (Meta, error) {
 				if m.Album == "" {
 					m.Album = legacyText(cstr(v1[63:93]))
 				}
+				if m.Year == 0 {
+					m.Year = tagYear(string(cstr(v1[93:97])))
+				}
+				// ID3v1.1 keeps the track number in the last two bytes, just before the genre.
+				if m.Track == 0 && v1[125] == 0 {
+					m.Track = int(v1[126])
+				}
 			}
 		}
 	}
@@ -246,6 +295,14 @@ func id3v2(ver, flags byte, b []byte, m *Meta) {
 			m.Album = id3text(body)
 		case "TPE2", "TP2":
 			m.AlbumArtist = id3text(body)
+		case "TDRC", "TYER", "TYE":
+			if m.Year == 0 {
+				m.Year = tagYear(id3text(body))
+			}
+		case "TRCK", "TRK":
+			if m.Track == 0 {
+				m.Track = tagNumber(id3text(body))
+			}
 		case "APIC", "PIC":
 			m.Picture = true
 		}
@@ -510,7 +567,7 @@ func mp4Walk(f io.ReadSeeker, off, n int64, m *Meta, depth int) error {
 			}
 		case "covr":
 			m.Picture = true
-		case "\xa9nam", "\xa9ART", "\xa9alb", "aART":
+		case "\xa9nam", "\xa9ART", "\xa9alb", "aART", "\xa9day":
 			b, err := readAt(f, off, n, 64<<10)
 			if err != nil || len(b) < 16 || string(b[4:8]) != "data" {
 				return nil
@@ -523,8 +580,21 @@ func mp4Walk(f io.ReadSeeker, off, n int64, m *Meta, depth int) error {
 				m.Artist = v
 			case "aART":
 				m.AlbumArtist = v
+			case "\xa9day":
+				if m.Year == 0 {
+					m.Year = tagYear(v)
+				}
 			default:
 				m.Album = v
+			}
+		case "trkn":
+			b, err := readAt(f, off, n, 1024)
+			// The data atom carries two reserved bytes, then track and total, at b[16:].
+			if err != nil || len(b) < 22 || string(b[4:8]) != "data" {
+				return nil
+			}
+			if m.Track == 0 {
+				m.Track = int(binary.BigEndian.Uint16(b[18:20]))
 			}
 		}
 		return nil

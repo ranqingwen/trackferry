@@ -63,7 +63,13 @@ func (x *index) group() {
 	}
 	for k := range x.albums {
 		rows := x.albums[k].rows
-		sort.SliceStable(rows, func(i, j int) bool { return natural(trackKey(x.rows[rows[i]]), trackKey(x.rows[rows[j]])) })
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := x.rows[rows[i]], x.rows[rows[j]]
+			if a.Track > 0 && b.Track > 0 && a.Track != b.Track {
+				return a.Track < b.Track
+			}
+			return natural(trackKey(a), trackKey(b))
+		})
 	}
 	sort.SliceStable(x.albums, func(i, j int) bool { return x.albums[i].AddedMS > x.albums[j].AddedMS })
 	for _, ids := range x.byArtist {
