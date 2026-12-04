@@ -383,6 +383,8 @@ func (s *Server) Handler() http.Handler {
 		authed("GET /api/online/lyrics", s.onlineLyrics)
 		if s.Netease != nil {
 			authed("GET /api/sources/netease/account", s.neteaseAccount)
+			authed("GET /api/sources/netease/api", s.neteaseAPI)
+			authed("PUT /api/sources/netease/api", s.neteaseAPISet)
 			authed("DELETE /api/sources/netease/account", s.neteaseLogout)
 			authed("POST /api/sources/netease/account", s.neteaseSignIn)
 			authed("POST /api/sources/netease/qr", s.neteaseStart)

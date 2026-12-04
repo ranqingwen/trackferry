@@ -19,6 +19,7 @@ import { ThisDevice } from '../components/ThisDevice';
 import { Sources } from '../components/Sources';
 import { QualityCard } from '../components/QualityCard';
 import { ServersCard } from '../components/Servers';
+import { OtherAPICard } from '../components/OtherAPI';
 import { StorageCard } from '../components/Storage';
 import { CommentsCard } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
@@ -199,6 +200,7 @@ export function Account({ account, build, startScanning, onChanged, onLogout }: 
       <SettingGroup title="找歌">
       <Sources onLight={sourceLight} />
       <ServersCard onLight={serverLight} />
+      <OtherAPICard />
       <CommentsCard />
       </SettingGroup>
 

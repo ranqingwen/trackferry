@@ -701,6 +701,9 @@ export const api = {
   neteaseStart: () => request<{ url: string }>('POST', '/api/sources/netease/qr'),
   neteaseQR: () => request<NeteaseQR>('GET', '/api/sources/netease/qr'),
   neteaseCancel: () => request<void>('DELETE', '/api/sources/netease/qr'),
+  /** 自建 NCM-API：地址一直在，开关只管网易云的歌走不走它。 */
+  neteaseAPI: () => request<{ api: string; on: boolean }>('GET', '/api/sources/netease/api'),
+  setNeteaseAPI: (d: { api?: string; on?: boolean }) => request<{ api: string; on: boolean }>('PUT', '/api/sources/netease/api', d),
   setQuality: (quality: Quality) => request<{ quality: Quality }>('PUT', '/api/sources/quality', { quality }),
   setCastMP3: (mp3: boolean) => request<{ cast_mp3: boolean }>('PUT', '/api/library/cast', { mp3 }),
   setSource: (name: string, enabled: boolean) => { sources.turn++; return request<{ sources: SourceHealth[] }>('PATCH', `/api/sources/${name}`, { enabled }).finally(() => { sources.turn++; }); },

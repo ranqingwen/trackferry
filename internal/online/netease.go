@@ -27,6 +27,10 @@ type Netease struct {
 	mu  sync.Mutex
 	ses neteaseSession
 	key string // the QR login in progress
+	// An NCM-API server someone runs themselves, and whether the songs are asked of it.
+	apiMu sync.RWMutex
+	api   string
+	apiOn bool
 }
 
 type neteaseSession struct {
@@ -122,6 +126,14 @@ func (n *Netease) cookie() string {
 }
 
 func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie string, v any) ([]*http.Cookie, error) {
+	// A server they run themselves answers the same songs in the same shapes: where it has a
+	// path of its own, the question goes there instead.
+	if api := n.APIServer(); api != "" {
+		if p, q, ok := n.ncmAsk(path, form); ok {
+			_, err := n.ncm(ctx, api, p, q, cookie, v)
+			return nil, err
+		}
+	}
 	base := n.Base
 	if base == "" {
 		base = "https://music.163.com"
@@ -277,6 +289,9 @@ func (n *Netease) songURL(ctx context.Context, path, cookie string, c Candidate)
 
 // StartQR begins a login and returns what the code says.
 func (n *Netease) StartQR(ctx context.Context) (string, error) {
+	if api := n.APIServer(); api != "" {
+		return n.startQRvia(ctx, api)
+	}
 	var r struct {
 		Key string `json:"unikey"`
 	}
@@ -299,6 +314,9 @@ func (n *Netease) QR(ctx context.Context) (string, error) {
 	n.mu.Unlock()
 	if key == "" {
 		return "", ErrNoQR
+	}
+	if api := n.APIServer(); api != "" {
+		return n.qrVia(ctx, api, key)
 	}
 	var r struct {
 		Code int `json:"code"`
@@ -388,6 +406,10 @@ func (n *Netease) SignIn(ctx context.Context, text string) error {
 
 // ask tells whose session a cookie is; not linked: nobody's.
 func (n *Netease) ask(ctx context.Context, cookie string) (NeteaseAccount, error) {
+	// The account of a session an NCM-API server keeps is under "data" there.
+	if api := n.APIServer(); api != "" {
+		return n.askVia(ctx, api, cookie)
+	}
 	var r struct {
 		Code    int `json:"code"`
 		Profile *struct {

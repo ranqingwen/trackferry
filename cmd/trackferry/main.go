@@ -436,6 +436,15 @@ func serve() error {
 	if err := netease.Load(); err != nil {
 		log.Warn("网易云　登录记录读不出来，按没登录处理")
 	}
+	// An NCM-API server, when one was given: the address is kept even while switched off.
+	if v, err := st.Setting(ctx, api.SettingNeteaseAPI); err == nil && v != "" {
+		if err := netease.SetAPI(v); err != nil {
+			log.Warn("网易云　自建接口的地址读不出来", "原因", err)
+		}
+	}
+	if v, err := st.Setting(ctx, api.SettingNeteaseAPIOn); err == nil && v != "" {
+		netease.SetAPIOn(v != "0")
+	}
 	go netease.Run(ctx)
 	sources := online.New(log, client, &online.Kuwo{Client: client}, &online.Kugou{Client: client}, &online.Migu{Client: client}, netease)
 	// Online songs once shown stay playable by their key: across restarts, and long after the search.

@@ -9,8 +9,53 @@ import (
 	"trackferry/internal/online"
 )
 
+// 自建 NCM-API 接口：地址一直在，开关只管网易云的歌走不走它。
+const (
+	SettingNeteaseAPI   = "online.netease_api"
+	SettingNeteaseAPIOn = "online.netease_api_on"
+)
+
 func (s *Server) neteaseAccount(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Netease.Account())
+}
+
+// neteaseAPI tells the NCM-API address as kept, and whether 网易云's songs go through it.
+func (s *Server) neteaseAPI(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"api": s.Netease.APIAddress(), "on": s.Netease.APIOn()})
+}
+
+// neteaseAPISet keeps the NCM-API address, its switch, or both. A switch alone leaves the
+// address as it is: turning it off must not make the owner type the address again.
+func (s *Server) neteaseAPISet(w http.ResponseWriter, r *http.Request) {
+	var p struct {
+		API *string `json:"api"`
+		On  *bool   `json:"on"`
+	}
+	if !readJSON(w, r, &p) {
+		return
+	}
+	if p.API != nil {
+		if err := s.Netease.SetAPI(*p.API); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_address", err.Error())
+			return
+		}
+		if err := s.Store.SetSetting(r.Context(), SettingNeteaseAPI, s.Netease.APIAddress()); err != nil {
+			writeError(w, http.StatusInternalServerError, "store", "地址没存下来")
+			return
+		}
+	}
+	if p.On != nil {
+		s.Netease.SetAPIOn(*p.On)
+		flag := "1"
+		if !*p.On {
+			flag = "0"
+		}
+		if err := s.Store.SetSetting(r.Context(), SettingNeteaseAPIOn, flag); err != nil {
+			writeError(w, http.StatusInternalServerError, "store", "开关没存下来")
+			return
+		}
+	}
+	s.neteaseAPI(w, r)
 }
 
 func (s *Server) neteaseStart(w http.ResponseWriter, r *http.Request) {

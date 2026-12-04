@@ -134,3 +134,13 @@
 .lib-order-move { display: inline-flex; gap: 4px; }
 .lib-order-move .btn { min-width: 36px; }
 .srv-twin { color: var(--warn, #d9a441); line-height: 1.5; }
+
+/* 其他接口：地址一直在，开关只管走不走它。 */
+.srv-addr { margin-left: 4px; padding: 1px 6px; border-radius: 5px; background: rgb(255 255 255 / .07); color: var(--ink2); font-size: 12px; word-break: break-all; }
+.other-api { display: grid; gap: 10px; }
+.other-api .field { max-width: 460px; }
+
+/* 其他接口：地址一直在，开关只管走不走它。 */
+.srv-addr { margin-left: 4px; padding: 1px 6px; border-radius: 5px; background: rgb(255 255 255 / .07); color: var(--ink2); font-size: 12px; word-break: break-all; }
+.other-api { display: grid; gap: 10px; }
+.other-api .field { max-width: 460px; }
