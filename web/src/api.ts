@@ -43,6 +43,8 @@ export interface OnlineShelf { kind: 'album' | 'artist'; id: string; source: str
 export type ShelfPage = { items: OnlineShelf[]; total: number; more: boolean; page: number };
 export const shelfList = (s: OnlineShelf) => `${s.kind}:${s.source}:${s.id}`;
 export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string; dead?: string }
+/** A song an album read named, before it has been asked to play. */
+export interface OnlineSaved { source: OnlineSource; id: string; title: string; artist: string; duration_ms: number; listed_ms: number; album?: string; cover?: string }
 /** Covers found online for the library: how far it is. */
 export interface FillStatus { on: boolean; running: boolean; left: number; asked: number; found: number; last_ms?: number; missing: number }
 export interface OnlineOutcome { source: string; state: string; detail?: string }
@@ -751,6 +753,8 @@ export const api = {
     request<HookResult>('POST', `/api/hooks/${encodeURIComponent(id)}/try${event ? `?event=${encodeURIComponent(event)}` : ''}`),
   searchOnline: (q: string, page = 1) => request<{ songs: OnlineSong[]; sources: OnlineOutcome[]; page?: number; more?: boolean }>('GET', `/api/library/online?q=${encodeURIComponent(q)}&page=${page}`),
   onlineShelves: (kind: 'album' | 'artist', q: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/${kind}s?q=${encodeURIComponent(q)}&page=${page}`),
+  /** One album as the platform itself lists it: the whole track list, in its own order. */
+  onlineAlbum: (source: string, id: string) => request<{ album: OnlineShelf; songs: OnlineSaved[] }>('GET', `/api/library/online/album?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
   onlineArtistAlbums: (source: string, id: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/artists/${encodeURIComponent(source)}/${encodeURIComponent(id)}/albums?page=${page}`),
   setMode: (id: string, mode: Mode) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mode }),
 };

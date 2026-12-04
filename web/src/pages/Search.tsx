@@ -51,9 +51,14 @@ const playIcon = <svg viewBox="0 0 12 14" width="11" height="13" aria-hidden="tr
 const from = (x: OnlineShelf) => (stopLabel as Record<string, string>)[x.source] ?? '';
 const shelfGroup = (x: OnlineShelf): Group => {
   const id = shelfList(x);
+  // A card opens the source's own page for the singer or the album: 1.17's read-only list of
+  // what a search happened to find is not one, and shows nothing the library has not heard.
+  const to: Place = x.kind === 'artist'
+    ? { page: 'online', kind: 'artist', id: x.name, src: x.source }
+    : { page: 'online', kind: 'album', id: x.name, artist: x.artist, src: x.source, albumId: x.id };
   return x.kind === 'artist'
-    ? { key: id, kind: 'artist', name: x.name, sub: ['歌手', from(x), x.songs ? `${x.songs} 首` : '', x.albums ? `${x.albums} 张专辑` : ''].filter(Boolean).join('　'), cover: x.cover, to: { page: 'library', kind: 'playlist', id }, play: { source: 'playlist', id }, playName: `${x.name}的歌` }
-    : { key: id, kind: 'album', name: x.name, sub: ['专辑', x.artist, from(x), x.songs ? `${x.songs} 首` : '', x.released_ms ? String(new Date(x.released_ms).getFullYear()) : ''].filter(Boolean).join('　'), cover: x.cover, artist: x.artist, to: { page: 'library', kind: 'playlist', id }, play: { source: 'playlist', id }, playName: `专辑“${x.name}”` };
+    ? { key: id, kind: 'artist', name: x.name, sub: ['歌手', from(x), x.songs ? `${x.songs} 首` : '', x.albums ? `${x.albums} 张专辑` : ''].filter(Boolean).join('　'), cover: x.cover, to, play: { source: 'playlist', id }, playName: `${x.name}的歌` }
+    : { key: id, kind: 'album', name: x.name, sub: ['专辑', x.artist, from(x), x.songs ? `${x.songs} 首` : '', x.released_ms ? String(new Date(x.released_ms).getFullYear()) : ''].filter(Boolean).join('　'), cover: x.cover, artist: x.artist, to, play: { source: 'playlist', id }, playName: `专辑“${x.name}”` };
 };
 
 function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7" /><circle cx="10" cy="10" r="1.7" /><circle cx="16" cy="10" r="1.7" /></svg>; }

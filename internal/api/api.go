@@ -320,6 +320,7 @@ func (s *Server) Handler() http.Handler {
 		authed("GET /api/library/playlists/{guid}", s.libraryPlaylist)
 		authed("GET /api/library/online", s.librarySearchOnline)
 		authed("GET /api/library/online/albums", s.onlineShelves("album"))
+		authed("GET /api/library/online/album", s.onlineAlbum)
 		authed("GET /api/library/online/artists", s.onlineShelves("artist"))
 		authed("GET /api/library/online/artists/{source}/{id}/albums", s.onlineArtistAlbums)
 		authed("GET /api/library/tracks/{id}/lyrics", s.libraryLyrics)

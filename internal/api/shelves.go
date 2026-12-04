@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"trackferry/internal/online"
 )
@@ -54,6 +55,45 @@ func (s *Server) onlineArtistAlbums(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": p.Items, "total": p.Total, "more": p.More, "page": pn})
+}
+
+// onlineAlbum is one album as the platform itself lists it: the whole track list, with the
+// track numbers and the release year only the album read gives. An album page asks for this;
+// the songs come back registered, so a tap on one can be resolved.
+func (s *Server) onlineAlbum(w http.ResponseWriter, r *http.Request) {
+	c := s.catalog(w)
+	if c == nil {
+		return
+	}
+	source, id := r.URL.Query().Get("source"), r.URL.Query().Get("id")
+	if source == "" || id == "" {
+		writeError(w, http.StatusBadRequest, "bad_text", "要看哪张专辑：source 和 id 都要给")
+		return
+	}
+	sh, songs, err := c.Album(r.Context(), source, id)
+	switch {
+	case errors.Is(err, online.ErrNoShelf):
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "online_failed", "在线平台这次没有回应："+online.Describe(err))
+		return
+	}
+	if s.Router != nil && s.Router.Online != nil {
+		s.Router.Online.Offer(candidatesOf(songs))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"album": sh, "songs": songs})
+}
+
+// candidatesOf turns an album's songs back into what a tap on one resolves by.
+func candidatesOf(songs []online.Saved) []online.Candidate {
+	out := make([]online.Candidate, 0, len(songs))
+	for _, sg := range songs {
+		out = append(out, online.Candidate{Source: sg.Source, ID: sg.ID, Key: sg.Source + ":" + sg.ID,
+			Title: sg.Title, Artist: sg.Artist, Album: sg.Album, Cover: sg.Cover,
+			Duration: time.Duration(sg.ListedMS) * time.Millisecond, DurationMS: sg.ListedMS})
+	}
+	return out
 }
 
 func (s *Server) catalog(w http.ResponseWriter) *online.Catalog {

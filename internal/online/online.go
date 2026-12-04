@@ -1173,6 +1173,41 @@ func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
 // maxOffered bounds the songs shown that can still be picked.
 const maxOffered = 600
 
+// Offer registers songs a page is about to show, so that a tap on one can be resolved:
+// an album read whole names songs no search showed.
+func (s *Service) Offer(cands []Candidate) {
+	if len(cands) == 0 {
+		return
+	}
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	if s.offered == nil {
+		s.offered = map[string]Candidate{}
+	}
+	for i := range cands {
+		c := &cands[i]
+		if c.Key == "" {
+			c.Key = c.Source + ":" + c.ID
+		}
+		if _, ok := s.offered[c.Key]; !ok {
+			s.order = append(s.order, c.Key)
+		}
+		s.offered[c.Key] = *c
+	}
+	for len(s.order) > maxOffered {
+		delete(s.offered, s.order[0])
+		s.order = s.order[1:]
+	}
+	if s.Remember == nil {
+		return
+	}
+	keep := make(map[string]Saved, len(cands))
+	for _, c := range cands {
+		keep[c.Key] = savedOf(c)
+	}
+	go s.Remember(keep)
+}
+
 // Search lists what the enabled platforms offer for a free text, interleaved, and the
 // platforms that did not answer.
 func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome) {
@@ -1225,30 +1260,7 @@ func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome)
 			break
 		}
 	}
-	s.offMu.Lock()
-	defer s.offMu.Unlock()
-	if s.offered == nil {
-		s.offered = map[string]Candidate{}
-	}
-	for i := range out {
-		c := &out[i]
-		c.Key = c.Source + ":" + c.ID
-		if _, ok := s.offered[c.Key]; !ok {
-			s.order = append(s.order, c.Key)
-		}
-		s.offered[c.Key] = *c
-	}
-	for len(s.order) > maxOffered {
-		delete(s.offered, s.order[0])
-		s.order = s.order[1:]
-	}
-	if s.Remember != nil && len(out) > 0 {
-		keep := make(map[string]Saved, len(out))
-		for _, c := range out {
-			keep[c.Key] = savedOf(c)
-		}
-		go s.Remember(keep)
-	}
+	s.Offer(out)
 	return out, outs
 }
 

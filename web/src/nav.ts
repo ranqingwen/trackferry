@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom';
 
-export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts';
+export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts' | 'online';
 export type CatalogKind = 'artists' | 'albums';
 export type CatalogSort = 'name' | 'tracks' | 'added';
 export interface Place {
@@ -9,6 +9,12 @@ export interface Place {
   id?: string;
   catalogPage?: number;
   sort?: CatalogSort;
+  /** An online album's singer: the platforms name albums after the singer, not with an id. */
+  artist?: string;
+  /** Which online source a page shows: one singer is a different page per source. */
+  src?: string;
+  /** The platform's own album id, when the search that led here knew it. */
+  albumId?: string;
 }
 
 export function catalogSort(kind: CatalogKind, sort?: string): CatalogSort {
@@ -19,7 +25,7 @@ export function isLibraryCatalog(place: Place | null) {
   return place?.page === 'library' && (place.kind === 'artists' || place.kind === 'albums');
 }
 
-const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv', 'charts'];
+const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv', 'charts', 'online'];
 
 export function readPlace(): Place | null {
   const hash = location.hash.replace(/^#\/?/, '');
@@ -40,6 +46,18 @@ export function readPlace(): Place | null {
     const at = [kind, rest[0]].filter((x) => x && /^[a-z0-9]+$/.test(x)).join('/');
     return at ? { page, id: at } : { page };
   }
+  // An artist or an album as the online sources have it: #/online/album/<album>/<artist>/<source>
+  // and #/online/artist/<artist>/<source>. The last part is always the source.
+  if (page === 'online' && (kind === 'artist' || kind === 'album') && rest.length) {
+    try {
+      const parts = rest.map(decodeURIComponent);
+      const src = parts.length > 1 ? parts[parts.length - 1] : undefined;
+      const body = parts.length > 1 ? parts.slice(0, -1) : parts;
+      const [name, artist] = kind === 'album' ? [body[0], body[1]] : [body[0], undefined];
+      if (!name) return { page: 'search' };
+      return { page, kind, id: name, artist, src };
+    } catch { return { page: 'search' }; }
+  }
   if (page === 'library' && (kind === 'album' || kind === 'artist' || kind === 'playlist') && rest.length) {
     try { return { page, kind, id: decodeURIComponent(rest.join('/')) }; } catch { return { page }; }
   }
@@ -50,6 +68,12 @@ export function readPlace(): Place | null {
 }
 
 export function href(p: Place) {
+  if (p.page === 'online' && p.id) {
+    const parts = [encodeURIComponent(p.id)];
+    if (p.kind === 'album' && p.artist) parts.push(encodeURIComponent(p.artist));
+    if (p.src) parts.push(encodeURIComponent(p.src));
+    return `#/online/${p.kind === 'album' ? 'album' : 'artist'}/${parts.join('/')}`;
+  }
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;
   if (p.page === 'charts' && p.id) return `#/charts/${p.id}`; // 平台/榜单，都是小写字母
   if (p.page === 'library' && (p.kind === 'artists' || p.kind === 'albums')) {
