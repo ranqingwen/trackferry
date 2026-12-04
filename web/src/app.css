@@ -1109,3 +1109,7 @@ html.flat .sheet::backdrop, html.flat .sheet.srv-sheet::backdrop { background: r
 html.flat .search-top::before { background: rgb(13 20 23 / .96); }
 html.flat .bub { background: linear-gradient(160deg, rgb(255 255 255 / .08), rgb(255 255 255 / .02) 55%), rgb(14 22 26 / .92); }
 html.flat .quality { background: rgb(255 255 255 / .09); }
+
+/* ---- an artist or an album as the online sources have it: the shape of a library page ---- */
+.at-online .content { padding: 112px 0 120px; overflow-x: clip; }
+@media (max-width: 760px) { .at-online .content { padding-top: calc(env(safe-area-inset-top) + 24px); } .at-online.shell { padding-bottom: calc(var(--dock) + 70px); } }

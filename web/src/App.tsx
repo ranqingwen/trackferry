@@ -18,7 +18,7 @@ import { seedPublicURL } from './publicurl';
 const load = {
   tv: () => import('./components/TVDevices'), welcome: () => import('./pages/Onboarding'), flow: () => import('./pages/FlowPage'), say: () => import('./pages/Say'),
   search: () => import('./pages/Search'), more: () => import('./pages/More'), library: () => import('./pages/Library'), speakers: () => import('./pages/Speakers'), account: () => import('./pages/Account'),
-  charts: () => import('./pages/Charts'),
+  charts: () => import('./pages/Charts'), online: () => import('./pages/OnlineDetail'),
 };
 type Loaded = { [K in keyof typeof load]?: Awaited<ReturnType<(typeof load)[K]>> };
 const got: Loaded = {};
@@ -153,6 +153,8 @@ function Inner() {
   const onDevices = (devices: Device[], sync?: SyncInfo) =>
     setData((d) => (d ? { ...d, devices, account: sync ? { ...d.account, last_sync: sync, relink_required: sync.outcome === 'relink_required' } : d.account } : d));
   const needsAttention = data.account.relink_required || !data.account.linked;
+  // An online artist or album is a step out of the search: the search tab stays lit.
+  const at = place.page === 'online' ? 'search' : place.page;
 
   return (
     <div className={`shell at-${place.page}`}>
@@ -164,7 +166,7 @@ function Inner() {
           {(['flow', 'say', 'speakers', 'account', 'tv'] as Page[]).includes(place.page) && <button type="button" className="crumb glass" onClick={() => navigate({ page: 'more' })}><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><path d="M8.5 1.5 2 8l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>更多</button>}
           <nav className="tabs" aria-label="主导航">
             {tabs.map((t) => (
-              <a key={t.page} href={href(t)} aria-current={place.page === t.page ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate({ page: t.page }); }}>
+              <a key={t.page} href={href(t)} aria-current={at === t.page ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate({ page: t.page }); }}>
                 {t.label}{t.page === 'account' && needsAttention && <span className="dot" aria-label="需要处理" />}
               </a>
             ))}
@@ -181,6 +183,7 @@ function Inner() {
         )}
         {place.page === 'home' && <Home devices={data.devices} navigate={navigate} onRelink={relink} />}
         {place.page === 'search' && got.search && <got.search.Search devices={data.devices} navigate={navigate} />}
+        {place.page === 'online' && got.online && <got.online.OnlinePage key={`${place.kind}:${place.id}:${place.artist ?? ''}`} place={place} devices={data.devices} navigate={navigate} />}
         {place.page === 'more' && got.more && <got.more.More navigate={navigate} dot={needsAttention} />}
         {place.page === 'flow' && got.flow && <got.flow.FlowPage key={place.id ?? ''} id={place.id} devices={data.devices} />}
         {place.page === 'say' && got.say && <got.say.Say navigate={navigate} />}

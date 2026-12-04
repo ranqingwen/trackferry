@@ -19,7 +19,7 @@ const items: { page: Page; label: string; icon: ReactNode }[] = [
   { page: 'more', label: '更多', icon: draw('M5.5 5.5h4v4h-4zM14.5 5.5h4v4h-4zM5.5 14.5h4v4h-4zM14.5 14.5h4v4h-4z') },
 ];
 /** The tab a page belongs to. */
-const tabOf = (p: Page): Page => (p === 'flow' || p === 'say' || p === 'speakers' || p === 'account' || p === 'tv' ? 'more' : p);
+const tabOf = (p: Page): Page => (p === 'flow' || p === 'say' || p === 'speakers' || p === 'account' || p === 'tv' ? 'more' : p === 'online' ? 'search' : p);
 
 /** What is on, and the two buttons wanted most, on every page but 此刻. */
 function NowBar({ devices, navigate, wide }: { devices: Device[]; navigate: Nav; wide?: boolean }) {
