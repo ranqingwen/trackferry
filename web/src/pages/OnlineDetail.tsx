@@ -59,8 +59,8 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [exactRows, setExactRows] = useState<Row[] | null>(null);
   /** Which source that whole list came from: an album read from 网易云 cannot answer for 洛雪. */
   const [exactSrc, setExactSrc] = useState('');
-  /** 专辑的发行年：歌手页的专辑墙是从歌里归堆的，歌上没有年份，另问一次平台的专辑列表补上。 */
-  const [years, setYears] = useState<Record<string, number>>({});
+  /** 专辑的发行年与真实曲目数：专辑墙是从歌里归堆的，歌上没有这两样，另问一次平台的专辑列表补上。 */
+  const [facts, setFacts] = useState<Record<string, { year?: number; songs?: number }>>({});
 
   const orderScope = `${place.kind === 'album' ? 'album' : 'artist'}\u0000${name}\u0000${by}\u0000${src}`;
   const [order, setOrder] = useState<SongOrder>(() => (album ? 'track' : readOrder(orderScope)));
@@ -104,21 +104,22 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     return () => { on = false; };
   }, [album, name, by, src, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 歌手页的专辑墙要按发行年排、要有「发行 ↑↓」按钮，而归堆出来的专辑没有年份。
-  // 平台自己的专辑列表带 released_ms，问一次补上，缺的留给「专辑名」排。
+  // 歌手页的专辑墙要按发行年排、要写真实的曲目数，而归堆出来的专辑两样都没有。
+  // 平台自己的专辑列表带 released_ms 和 songs，问一次补上，缺的留给「专辑名」排。
   useEffect(() => {
-    setYears({});
+    setFacts({});
     if (album) return;
     let on = true;
     void api.onlineShelves('album', name).then((r) => {
       if (!on) return;
-      const m: Record<string, number> = {};
+      const m: Record<string, { year?: number; songs?: number }> = {};
       for (const x of r.items) {
         const year = x.released_ms ? new Date(x.released_ms).getFullYear() : 0;
-        if (year) m[albumKey(x.name, x.artist ?? '')] = year;
+        if (!year && !x.songs) continue;
+        m[albumKey(x.name, x.artist ?? '')] = { year: year || undefined, songs: x.songs };
       }
-      setYears(m);
-    }).catch(() => { /* 平台不给专辑列表：专辑墙退回按名字排 */ });
+      setFacts(m);
+    }).catch(() => { /* 平台不给专辑列表：专辑墙退回按名字排、曲目数按搜到的数 */ });
     return () => { on = false; };
   }, [album, name]);
 
@@ -178,16 +179,16 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   }, [exact, exactRows, album, scoped, name, by]);
 
   const albums = useMemo(() => {
-    const m = new Map<string, { id: string; name: string; artist: string; cover: string; tracks: number; added_ms: number; year?: number }>();
+    const m = new Map<string, { id: string; name: string; artist: string; cover: string; tracks: number; songs?: number; added_ms: number; year?: number }>();
     for (const r of scoped) {
       if (!r.album) continue;
       const k = albumKey(r.album, r.artist);
       const had = m.get(k);
       if (had) { had.tracks++; if (!had.cover && r.cover) had.cover = r.cover; continue; }
-      m.set(k, { id: k, name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, added_ms: 0, year: years[k] });
+      m.set(k, { id: k, name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, songs: facts[k]?.songs, added_ms: 0, year: facts[k]?.year });
     }
     return sortAlbums([...m.values()], albumOrder);
-  }, [scoped, albumOrder, years]);
+  }, [scoped, albumOrder, facts]);
 
   const ordered = sortSongs(songs, album && order === 'default' ? 'track' : order, 1);
   /** The source this page is speaking for: the one picked, else the one the album came from. */
@@ -328,7 +329,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
               <a key={a.id} className="tile" href={href({ page: 'online', kind: 'album', id: a.name, artist: a.artist, src: only || undefined })}
                 onClick={(e) => { e.preventDefault(); navigate({ page: 'online', kind: 'album', id: a.name, artist: a.artist, src: only || undefined }); }}>
                 <Cover cover={a.cover} title={a.name} artist={a.artist} size={600} />
-                <b>{a.name}</b><small>{a.artist}</small>
+                <b>{a.name}</b><small>{[a.artist, `${a.songs || a.tracks} 首`].filter(Boolean).join('　')}</small>
               </a>
             ))}
           </div>
