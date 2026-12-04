@@ -218,7 +218,9 @@ func (c *Catalog) ArtistSongs(ctx context.Context, source, id string) (Shelf, []
 	return Shelf{}, nil, ErrNoShelf
 }
 
-// ArtistAlbums are an artist's albums, the newest first, a page at a time.
+// ArtistAlbums are an artist's albums, the newest first, a page of size from page 1 — and how
+// many there are in all. The singer's page counts its pages back from that total to show the
+// oldest first, so a platform has to page exactly that way, and say the whole count.
 func (c *Catalog) ArtistAlbums(ctx context.Context, source, id string, page, size int) (ShelfPage, error) {
 	if sh := c.one(source); sh != nil {
 		return sh.ArtistAlbums(ctx, id, page, size)

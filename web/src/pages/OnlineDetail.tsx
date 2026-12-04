@@ -29,7 +29,7 @@ type Row = { key: string; source: OnlineSource; title: string; artist: string; a
 type Tile = { id: string; name: string; artist: string; cover: string; tracks: number; songs?: number; year?: number; source?: string; albumId?: string };
 
 /** One source's shelf of an artist: the artist entry it gave (its own face) and their albums. */
-type Wall = { shelf: OnlineShelf; items: OnlineShelf[]; more: boolean; page: number };
+type Wall = { shelf: OnlineShelf; items: OnlineShelf[]; total: number; more: boolean; page: number };
 
 const ofSong = (s: OnlineSong): Row => ({ key: s.key, source: s.source, title: s.title, artist: s.artist, album: s.album, albumId: s.album_id, cover: s.cover, duration_ms: s.duration_ms, restricted: s.restricted, dead: s.dead, note: s.note });
 const ofSaved = (s: OnlineSaved): Row => ({ key: `${s.source}:${s.id}`, source: s.source, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms || s.listed_ms, track: s.track, year: s.year });
@@ -236,13 +236,16 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         if (!pick) return;
         const p = await api.onlineArtistAlbums(pick.source, pick.id, 1);
         if (!on) return;
-        setWalls((have) => ({ ...have, [pick.source]: { shelf: pick, items: p.items, more: p.more, page: 1 } }));
+        setWalls((have) => ({ ...have, [pick.source]: { shelf: pick, items: p.items, total: p.total, more: p.more, page: 1 } }));
       } catch { /* 平台不给歌手页：这一家的专辑墙退回从歌里归堆 */ }
     }));
     return () => { on = false; };
   }, [album, name, wantKey]);
 
   const wallItems = useMemo(() => Object.values(walls).flatMap((w) => w.items), [walls]);
+
+  /** 这位歌手一共有多少张专辑：平台说的数，不是这一页看到的数 —— 每页二十张，先给最早的那些。 */
+  const wallCount = useMemo(() => Math.max(0, ...Object.values(walls).map((w) => w.total || 0)), [walls]);
 
   const moreWall = async () => {
     const grown = Object.entries(walls).filter(([, w]) => w.more);
@@ -258,7 +261,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         for (const [s, p] of pages) {
           const w = next[s];
           if (!p || !w) continue;
-          next[s] = { ...w, items: [...w.items, ...p.items], more: p.more, page: w.page + 1 };
+          next[s] = { ...w, items: [...w.items, ...p.items], total: p.total || w.total, more: p.more, page: w.page + 1 };
         }
         return next;
       });
@@ -376,6 +379,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     }
     return sortAlbums([...m.values()], albumOrder);
   }, [wallItems, facts, gathered, albumOrder]);
+
+  /** 头一行说这位歌手有多少张专辑：平台说了总数，就按总数说，哪怕这一页只摆出二十张。 */
+  const albumTotal = Math.max(albums.length, wallCount);
 
   const ordered = sortSongs(songs, album && order === 'default' ? 'track' : order, 1);
   /** The source this page is speaking for: the one picked, else the one the album came from. */
@@ -511,7 +517,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
               {[
                 speaking ? nameOf(speaking) : sources.length > 1 ? '在线源' : sources.length ? nameOf(sources[0]) : undefined,
                 !busy && songs.length ? `${songs.length} 首` : undefined,
-                albums.length ? `${albums.length} 张专辑` : undefined,
+                albumTotal ? `${albumTotal} 张专辑` : undefined,
               ].filter(Boolean).join('　')}
             </span>
             {playable.length > 0 && <Play what={{ rows: { list: listTitle, songs: playable.map(listed) }, start: 0 }} title={listTitle} devices={devices} label="播放全部" />}
@@ -525,7 +531,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       {srcChips}
 
       {albums.length > 0 && (
-        <Fold id={`online-albums\u0000${albumKey(name, by)}`} title="专辑" count={albums.length}
+        <Fold id={`online-albums\u0000${albumKey(name, by)}`} title="专辑" count={albumTotal}
           aside={<AlbumSortChips order={albumOrder} choose={chooseAlbumOrder} albums={albums} label="专辑" />}>
           <div className="album-grid">
             {albums.map((a) => (
