@@ -160,6 +160,7 @@ const (
 type Service struct {
 	log   *slog.Logger
 	probe *http.Client
+	slow  *http.Client // the same for a music server people added: it may take its time
 	mu    sync.Mutex
 	srcs  []*entry
 	sem   chan struct{}
@@ -184,7 +185,7 @@ type Service struct {
 
 // New returns a Service over sources in order of preference, all enabled.
 func New(log *slog.Logger, client *http.Client, sources ...Source) *Service {
-	s := &Service{log: log, probe: client, sem: make(chan struct{}, 4)}
+	s := &Service{log: log, probe: client, slow: SlowClient(), sem: make(chan struct{}, 4)}
 	for _, x := range sources {
 		s.srcs = append(s.srcs, &entry{src: x, enabled: true, h: Health{Source: x.Name()}})
 	}
@@ -819,7 +820,7 @@ func (s *Service) tryAt(ctx context.Context, src Source, c Candidate, q Quality)
 			return st, nil
 		}
 	}
-	return s.check(ctx, u, c.Duration)
+	return s.check(ctx, s.fetcher(src), u, c.Duration)
 }
 
 // Trusted is a platform that can vouch for an address without it being probed: a music server
@@ -829,11 +830,34 @@ type Trusted interface {
 	Trust(ctx context.Context, u string, c Candidate) (Stream, bool)
 }
 
-// check probes an address: it must answer with audio about as long as the song.
-func (s *Service) check(ctx context.Context, u string, want time.Duration) (Stream, error) {
-	body, total, ctype, err := s.fetch(ctx, u, 0)
+// Owned is a platform that is a music server the people here added. Its songs may be fetched
+// or converted as they are asked for, so it is given longer to start one than a platform whose
+// files are already at hand.
+type Owned interface {
+	Own() bool
+}
+
+// fetcher is the client a song's bytes are asked with: a server of the people's own gets
+// longer than a platform.
+func (s *Service) fetcher(src Source) *http.Client {
+	if o, ok := src.(Owned); ok && o.Own() && s.slow != nil {
+		return s.slow
+	}
+	return s.probe
+}
+
+// patient says the platform may take its time to start a song.
+func patient(src Source) bool {
+	o, ok := src.(Owned)
+	return ok && o.Own()
+}
+
+// check probes an address: it must answer with audio about as long as the song. cl is the
+// client to ask it with: a server of the people's own is given longer than a platform.
+func (s *Service) check(ctx context.Context, cl *http.Client, u string, want time.Duration) (Stream, error) {
+	body, total, ctype, err := s.fetch(ctx, cl, u, 0)
 	if err != nil {
-		return Stream{}, err
+		return Stream{}, atAddr{hostIn(u), err}
 	}
 	off := int64(0)
 	if n := audio.ID3Size(body); n > 0 {
@@ -842,8 +866,8 @@ func (s *Service) check(ctx context.Context, u string, want time.Duration) (Stre
 			if n >= total {
 				return Stream{}, ErrNoAudio
 			}
-			if body, _, _, err = s.fetch(ctx, u, n); err != nil {
-				return Stream{}, err
+			if body, _, _, err = s.fetch(ctx, cl, u, n); err != nil {
+				return Stream{}, atAddr{hostIn(u), err}
 			}
 		} else {
 			body = body[n:]
@@ -878,14 +902,14 @@ func audioType(ctype string) bool {
 	return strings.HasPrefix(ctype, "audio/") || ctype == "application/ogg" || ctype == "application/octet-stream"
 }
 
-func (s *Service) fetch(ctx context.Context, u string, from int64) (b []byte, total int64, ctype string, err error) {
+func (s *Service) fetch(ctx context.Context, cl *http.Client, u string, from int64) (b []byte, total int64, ctype string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, 0, "", ErrNoAudio
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", from, from+32<<10-1))
-	resp, err := s.probe.Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, 0, "", unaddressed(err)
 	}
@@ -989,6 +1013,11 @@ func (s *Service) OpenerFor(f *Found, p Player) func(ctx context.Context, rng st
 		}
 		return []string{u}
 	}
+	cl := s.fetcher(src)
+	wait := totalBudget
+	if patient(src) {
+		wait = 3 * totalBudget
+	}
 	return func(ctx context.Context, rng string) (*http.Response, error) {
 		for try := 0; ; try++ {
 			mu.Lock()
@@ -1002,7 +1031,7 @@ func (s *Service) OpenerFor(f *Found, p Player) func(ctx context.Context, rng st
 					continue
 				}
 				var resp *http.Response
-				if resp, err = s.open(ctx, addr, rng); err == nil {
+				if resp, err = s.open(ctx, cl, addr, rng); err == nil {
 					if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable && !chosen.CompareAndSwap(0, index) && chosen.Load() != index {
 						resp.Body.Close()
 						err = ErrNoAudio
@@ -1020,7 +1049,7 @@ func (s *Service) OpenerFor(f *Found, p Player) func(ctx context.Context, rng st
 			if try > 0 || ctx.Err() != nil || src == nil {
 				return nil, err
 			}
-			rctx, cancel := context.WithTimeout(ctx, totalBudget)
+			rctx, cancel := context.WithTimeout(ctx, wait)
 			st, rerr := s.resolveOne(rctx, src, f.Candidate)
 			cancel()
 			if rerr != nil {
@@ -1034,7 +1063,7 @@ func (s *Service) OpenerFor(f *Found, p Player) func(ctx context.Context, rng st
 }
 
 // open asks for the bytes at addr. A refusal comes back as an error.
-func (s *Service) open(ctx context.Context, addr, rng string) (*http.Response, error) {
+func (s *Service) open(ctx context.Context, cl *http.Client, addr, rng string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
 		return nil, err
@@ -1043,7 +1072,7 @@ func (s *Service) open(ctx context.Context, addr, rng string) (*http.Response, e
 	if rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	resp, err := s.probe.Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, unaddressed(err)
 	}
@@ -1077,6 +1106,26 @@ func unaddressed(err error) error {
 	return err
 }
 
+// atAddr is err with the host it happened at, for the log: which machine did not answer says
+// whether it was the server people added or the file host it handed the song to. Only the host
+// goes in — an address of a server holds its sign-in.
+type atAddr struct {
+	host string
+	err  error
+}
+
+func (e atAddr) Error() string { return e.err.Error() }
+func (e atAddr) Unwrap() error { return e.err }
+
+// hostIn is the host of a song's address, for the log. Nothing when it cannot be read: an
+// address holds a server's sign-in and must never be written out whole.
+func hostIn(u string) string {
+	if p, err := url.Parse(u); err == nil {
+		return p.Host
+	}
+	return ""
+}
+
 type httpError int
 
 func (e httpError) Error() string { return fmt.Sprintf("平台返回 HTTP %d", int(e)) }
@@ -1098,8 +1147,23 @@ func allowedHost(h string) bool {
 // Client returns the HTTP client for the platforms: it only reaches their own domains and
 // never a private address, whatever an answer or redirect says. The music servers people
 // added (AllowServer) are the one exception: exactly their host and port, private or not.
-func Client() *http.Client {
-	tr := &http.Transport{DialContext: dial(), TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
+func Client() *http.Client { return platformClient(answerWait) }
+
+// SlowClient is Client with more patience for an answer: for the songs of a music server the
+// people here added, which may go and fetch or convert one before it starts sending it.
+func SlowClient() *http.Client { return platformClient(slowWait) }
+
+const (
+	// answerWait is how long a platform may take to start answering: searching, a song, or
+	// saying no.
+	answerWait = 4 * time.Second
+	// slowWait is the same for a server of the people's own, whose songs are fetched or
+	// converted as they are asked for.
+	slowWait = 20 * time.Second
+)
+
+func platformClient(wait time.Duration) *http.Client {
+	tr := &http.Transport{DialContext: dial(), TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: wait,
 		MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute, ForceAttemptHTTP2: true}
 	return &http.Client{Transport: guard{tr, allowed}, CheckRedirect: redirects}
 }
@@ -1379,11 +1443,22 @@ func (s *Service) take(ctx context.Context, key string) (*Found, []Outcome, erro
 		if !on {
 			return nil, nil, ErrSourceOff
 		}
-		ctx, cancel := context.WithTimeout(ctx, 2*totalBudget)
+		wait := 2 * totalBudget
+		if patient(e.src) {
+			wait = 4 * totalBudget // a server of the people's own may go and fetch the song first
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
+		start := time.Now()
 		st, err := s.resolveOne(ctx, e.src, c)
 		if err != nil {
-			s.log.Warn("音源　点的歌放不了", "音源", c.Source, "原因", reason(err))
+			var at atAddr
+			host := ""
+			if errors.As(err, &at) {
+				host = at.host
+			}
+			s.log.Warn("音源　点的歌放不了", "音源", c.Source, "原因", reason(err), "地址", host,
+				"耗时", time.Since(start).Round(10*time.Millisecond).String())
 			return nil, nil, takeError{describe(err), err}
 		}
 		return &Found{Candidate: c, Stream: st}, nil, nil

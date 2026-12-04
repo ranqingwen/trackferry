@@ -161,7 +161,7 @@ func TestCheckTakesTheServersOwnFile(t *testing.T) {
 			}))
 			defer srv.Close()
 			s := &Service{log: slog.New(slog.DiscardHandler), probe: srv.Client()}
-			st, err := s.check(context.Background(), srv.URL, 4*time.Minute)
+			st, err := s.check(context.Background(), s.probe, srv.URL, 4*time.Minute)
 			if !tc.ok {
 				if !errors.Is(err, ErrNoAudio) {
 					t.Fatalf("%s: %v %+v", tc.ctype, err, st)
@@ -175,5 +175,40 @@ func TestCheckTakesTheServersOwnFile(t *testing.T) {
 				t.Fatalf("%+v", st)
 			}
 		})
+	}
+}
+
+// owned fakes a music server the people here added: one of their own, not a platform.
+type owned struct{ Source }
+
+func (owned) Own() bool { return true }
+
+// A server of the people's own may go and fetch or convert a song before it starts sending it.
+// It is given longer than a platform, whose files are at hand: the same answer that times out
+// as a platform is a song as a server.
+func TestOwnServerSongWaitsLonger(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(700 * time.Millisecond)
+		b := make([]byte, 3<<20)
+		for i := 0; i+417 <= len(b); i += 417 {
+			copy(b[i:], []byte{0xff, 0xfb, 0x90, 0})
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(b)))
+	}))
+	defer srv.Close()
+	quick := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 250 * time.Millisecond}}
+	patient := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 3 * time.Second}}
+	s := &Service{log: slog.New(slog.DiscardHandler), probe: quick, slow: patient, sem: make(chan struct{}, 4)}
+
+	if _, err := s.check(context.Background(), s.fetcher(&Kuwo{}), srv.URL, 0); err == nil {
+		t.Fatal("a platform was given longer than it should be")
+	}
+	st, err := s.check(context.Background(), s.fetcher(owned{&Kuwo{}}), srv.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.URL != srv.URL || st.Duration == 0 {
+		t.Fatalf("%+v", st)
 	}
 }

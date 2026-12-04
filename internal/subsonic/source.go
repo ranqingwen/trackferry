@@ -33,6 +33,9 @@ func (s *Source) Label() string { return s.label }
 // Kind implements online.Labeled.
 func (s *Source) Kind() string { return "subsonic" }
 
+// Own implements online.Owned: it is a music server the people here added, not a platform.
+func (s *Source) Own() bool { return true }
+
 // Brand implements online.Labeled: the server's software, as it says; "subsonic" when it
 // does not say.
 func (s *Source) Brand() string {
