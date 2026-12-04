@@ -92,6 +92,16 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const listTitle = album ? `专辑“${name}”` : `${name}的歌`;
 
   const [rows, setRows] = useState<Row[]>([]);
+  /** 首屏搜到的那批歌：专辑墙从这里归堆。往后「加载更多」只添歌，墙不再跟着长 —— 点歌的
+      加载更多，专辑一张张冒出来，看着像按错了按钮。 */
+  const [seed, setSeed] = useState<Row[]>([]);
+  /** 平台没给这位歌手的专辑名单时（洛雪对有的歌手只给歌，不给专辑），墙上只剩归堆来的
+      那些，「加载更多」也无从翻起：这时退回按名字搜他的专辑，翻一页加一页。 */
+  const [extra, setExtra] = useState<OnlineShelf[]>([]);
+  const [extraPage, setExtraPage] = useState(0);
+  const [extraMore, setExtraMore] = useState(false);
+  const [extraTried, setExtraTried] = useState(false);
+  const [extraBusy, setExtraBusy] = useState(false);
   const [busy, setBusy] = useState(true);
   const [paging, setPaging] = useState(false);
   const [more, setMore] = useState(false);
@@ -183,6 +193,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         const add = r.songs.filter((s) => !seen.has(s.key));
         if (!add.length) { hasMore.current = false; break; } // 这一页没有一首是新的：再往下也一样
         setRows((have) => [...have, ...add.map(ofSong)]);
+        if (page.current === 1) setSeed(add.map(ofSong)); // 首屏的那批，墙只认它
       }
       setMore(hasMore.current);
     } catch (e) {
@@ -198,6 +209,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     page.current = 0;
     hasMore.current = true;
     setRows([]);
+    setSeed([]);
+    setExtra([]);
+    setExtraPage(0);
+    setExtraMore(false);
+    setExtraTried(false);
     setBusy(true); setPaging(false); setMore(false); setError(null);
     void fill(FIRST);
     return () => { turn.current += 1; };
@@ -242,7 +258,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     return () => { on = false; };
   }, [album, name, wantKey]);
 
-  const wallItems = useMemo(() => Object.values(walls).flatMap((w) => w.items), [walls]);
+  const wallItems = useMemo(() => [...Object.values(walls).flatMap((w) => w.items), ...extra], [walls, extra]);
 
   /** 这位歌手一共有多少张专辑：平台说的数，不是这一页看到的数 —— 每页二十张，先给最早的那些。 */
   const wallCount = useMemo(() => Math.max(0, ...Object.values(walls).map((w) => w.total || 0)), [walls]);
@@ -269,6 +285,28 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         return next;
       });
     } catch { /* keep what is on screen */ } finally { setWallBusy(false); }
+  };
+
+  // 换了音源，按名字搜出来的那些也是那一家的：留着就成了两家的混排。
+  useEffect(() => {
+    setExtra([]);
+    setExtraPage(0);
+    setExtraMore(false);
+    setExtraTried(false);
+  }, [pick]);
+
+  /** 平台名单里没有他的专辑时（洛雪对有的歌手只给歌），按名字搜：只留署他名的那些。 */
+  const moreAlbums = async () => {
+    if (extraBusy) return;
+    setExtraBusy(true);
+    try {
+      const one = pick || (sources.length === 1 ? sources[0] : '');
+      const p = await api.onlineShelves('album', name, extraPage + 1, one);
+      const keep = p.items.filter((x) => !x.artist || holds(x.artist, name));
+      setExtra((have) => [...have, ...keep]);
+      setExtraPage(extraPage + 1);
+      setExtraMore(keep.length > 0 && p.more);
+    } catch { /* 搜不到就停在这儿 */ } finally { setExtraTried(true); setExtraBusy(false); }
   };
 
   // 平台列表缺的年份和封面，从专辑自己那里问：一次最多问几十张，问过就记着。
@@ -306,10 +344,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     return scoped.filter((r) => r.album && holds(r.album, name) && (!by || !r.artist || holds(r.artist, by)));
   }, [exact, exactRows, album, scoped, name, by]);
 
-  /** 从搜到的歌里归堆出来的那一份：封面、曲目数、平台的专辑 id 从这里补。 */
+  /** 从搜到的歌里归堆出来的那一份：封面、曲目数、平台的专辑 id 从这里补。
+      只认首屏那批歌：再往后加的只是歌单里的歌，不该顺手把专辑墙也撑大。 */
   const gathered = useMemo(() => {
     const m = new Map<string, { name: string; artist: string; cover: string; tracks: number; albumId?: string; source: string }>();
-    for (const r of scoped) {
+    for (const r of (pick ? seed.filter((x) => x.source === pick) : seed)) {
       if (!r.album) continue;
       const k = albumKey(r.album, r.artist);
       const had = m.get(k);
@@ -322,7 +361,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
       m.set(k, { name: r.album, artist: r.artist, cover: r.cover ?? '', tracks: 1, albumId: r.albumId, source: r.source });
     }
     return m;
-  }, [scoped]);
+  }, [seed, pick]);
 
   /** 需要问专辑自己的那些：没年份的（「发行 ↑↓」要用），或者连封面都没有的。
       洛雪这类服务器的名单**封面是它自己画的占位图**、年份倒是给了，就不能只看它说缺不缺。 */
@@ -441,7 +480,15 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
     </p>
   ) : null;
 
-  const albumMore = Object.values(walls).some((w) => w.more) ? moreChip(wallBusy, () => void moreWall()) : null;
+  // 专辑区的「加载更多」：平台给了名单就翻名单，名单本身分页；平台没给（洛雪对有些歌手
+  // 只给歌不给专辑）就按名字搜他的专辑 —— 无论如何都得有得翻，不能让人以为到头了。
+  const wallMore = Object.values(walls).some((w) => w.more);
+  const wallList = Object.values(walls).some((w) => w.items.length > 0);
+  const albumMore = wallMore
+    ? moreChip(wallBusy, () => void moreWall())
+    : !wallList && (!extraTried || extraMore)
+      ? moreChip(extraBusy, () => void moreAlbums())
+      : null;
   const songMore = !exact && more ? moreChip(paging, () => void fill(page.current + 1)) : null;
 
   const meta = (r: Row) => [people(r.artist).join(' / ') || '没有歌手信息', album ? length(r.duration_ms) : r.album,

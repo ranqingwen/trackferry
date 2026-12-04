@@ -63,6 +63,9 @@ func (s *Server) onlineArtistAlbums(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	case err != nil:
+		// 页面上这时只有从歌里归堆的那几张专辑，「加载更多」也就没得翻：留一行日志，才查得到
+		// 是哪家、为什么（洛雪对有的歌手不给专辑列表，或者干脆没答）。
+		s.Log.Warn("在线　歌手的专辑读不到", "音源", r.PathValue("source"), "原因", online.Describe(err))
 		writeError(w, http.StatusBadGateway, "online_failed", "在线平台这次没有回应："+online.Describe(err))
 		return
 	}
