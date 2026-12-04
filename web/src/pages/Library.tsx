@@ -6,6 +6,7 @@ import { onlineHere } from '../here';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
 import { Heart } from '../components/Heart';
+import { SortChips } from '../components/SortChips';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
 import { Play, PlaybackTarget } from '../components/Play';
@@ -15,6 +16,7 @@ import { day, length } from '../copy';
 import { Singers } from '../components/Singers';
 import { href, type Place } from '../nav';
 import { songPicture, useBackdrop } from '../stage/Stage';
+import { readOrder, sortSongs, writeOrder, type SongOrder } from '../sort';
 
 type Nav = (p: Place, from?: Element | null) => void;
 
@@ -378,13 +380,16 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
   const [album, setAlbum] = useState<Album | null>(keptAlbums.get(id) ?? null);
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [order, setOrder] = useState<SongOrder>(() => readOrder(`album:${id}`));
+  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(`album:${id}`, o); };
   useBackdrop(album ? songPicture({ title: album.name, artist: album.artist, cover: album.cover }) : undefined);
   useEffect(() => {
     api.album(id).then((r) => { setAlbum(r.album); setTracks(r.tracks); }).catch((e) => setError((e as ApiError).message));
   }, [id]);
   if (!album) return <>{error ? <><Back navigate={navigate} /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
-  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks } : undefined };
+  const ordered = sortSongs(tracks ?? [], order);
+  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks: ordered } : undefined };
   return (
     <article className="album">
       <div className="album-side">
@@ -395,7 +400,8 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
         <h1>{album.name}</h1>
         <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label="播放专辑" /></p>
         {error && <Notice tone="error" title={error} />}
-        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
+        {tracks && <SortChips order={order} choose={chooseOrder} songs={ordered} album />}
+        {tracks && <Tracks tracks={ordered.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
       </div>
     </article>
@@ -408,8 +414,11 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   const [error, setError] = useState<string | null>(null);
   const { shown, grow } = useGrow();
   const [q, setQ] = useState('');
-  const hit = within(tracks ?? [], q);
-  const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks } : undefined };
+  const [order, setOrder] = useState<SongOrder>(() => readOrder(`artist:${name}`));
+  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(`artist:${name}`, o); };
+  const ordered = sortSongs(tracks ?? [], order);
+  const hit = within(ordered, q);
+  const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks: ordered } : undefined };
   useEffect(() => {
     api.artist(name).then((r) => setTracks(r.tracks ?? [])).catch((e) => setError((e as ApiError).message));
   }, [name]);
@@ -434,7 +443,7 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
       {error && <Notice tone="error" title={error} />}
       {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="rail">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
       {tracks && tracks.length > 0 && (
-        <section className="shelf"><h2>歌曲</h2>{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
+        <section className="shelf"><h2>歌曲</h2><SortChips order={order} choose={chooseOrder} songs={ordered} />{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
           <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}
           {shown < hit.length && <More onMore={grow} />}

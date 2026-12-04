@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Device, type OnlineSong } from '../api';
 import { Cover } from '../components/Cover';
 import { Play, PlaybackTarget } from '../components/Play';
+import { SortChips } from '../components/SortChips';
 import { SourceIcon } from '../components/SourceIcon';
 import { useToast } from '../components/Toast';
 import { deviceTitle, length, singers as people } from '../copy';
@@ -12,6 +13,7 @@ import { holds, keepGathered, keptGathered, low } from '../onlineGroups';
 import { useTarget } from '../outputs';
 import { playOn } from '../playback';
 import { stopLabel } from '../route';
+import { hasTrack, readOrder, sortSongs, writeOrder, type SongOrder } from '../sort';
 import { songPicture, useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
 import { activeTV } from '../tv';
@@ -36,6 +38,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const [more, setMore] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState('');
+  const orderScope = `${kind}\u0000${name}\u0000${of ?? ''}\u0000${place.src ?? ''}`;
+  const [order, setOrder] = useState<SongOrder>(() => readOrder(orderScope));
+  const chooseOrder = (o: SongOrder) => { setOrder(o); writeOrder(orderScope, o); };
   const [toast, say] = useToast();
   const [target] = useTarget(devices);
 
@@ -109,7 +114,11 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   const where = of ?? (album ? people(mine[0]?.artist ?? '')[0] : name);
   useBackdrop(mine.length ? songPicture({ title, artist: where, cover }, album ? 1024 : 600) : undefined);
 
-  const playable = mine.filter((s) => !s.restricted);
+  // An album's natural order is its track numbers; the sources that do not give them keep
+  // the order they answered in. A person's list stays in the order the songs were found.
+  const effective: SongOrder = order === 'default' && album && hasTrack(mine) ? 'track' : order;
+  const ordered = useMemo(() => sortSongs(mine, effective), [mine, effective]);
+  const playable = ordered.filter((s) => !s.restricted);
   const albums = useMemo(() => {
     const m = new Map<string, { name: string; artist: string; source: OnlineSong['source']; cover?: string; count: number }>();
     for (const s of mine) {
@@ -161,6 +170,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
   );
 
   const found = mine.length;
+  const sortChips = found > 0 && <SortChips order={order} choose={chooseOrder} songs={mine} album={album} />;
   const playAll = found ? { online: { list: listTitle, songs: playable }, start: 0 } : null;
   const retry = <button type="button" className="btn btn-quiet btn-small" onClick={() => fill(page.current + 1)}>再试一次</button>;
   const again = more && !error
@@ -191,8 +201,9 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
           </p>
           {failed}
           {srcChips}
+          {sortChips}
           {nothing}
-          {found > 0 && <ol className="hits">{mine.map((s) => row(s))}</ol>}
+          {found > 0 && <ol className="hits">{ordered.map((s) => row(s))}</ol>}
           {found > 0 && again}
         </div>
       </article>
@@ -208,6 +219,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         </header>
         {failed}
         {srcChips}
+        {sortChips}
         {nothing}
         {albums.length > 0 && (
           <section className="shelf"><h2>专辑</h2>
@@ -218,7 +230,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
                 return (
                   <a key={a.name} className="tile" href={href(to)} onClick={(e) => { e.preventDefault(); keepGathered(g); navigate(to, e.currentTarget.querySelector('img')); }}>
                     <Cover cover={a.cover} title={a.name} artist={a.artist} size={600} />
-                    <b>{a.name}</b><small>{a.count} 首</small>
+                    <b>{a.name}</b><small>搜到 {a.count} 首</small>
                   </a>
                 );
               })}
@@ -227,7 +239,7 @@ export function OnlinePage({ place, devices, navigate }: { place: Place; devices
         )}
         {found > 0 && (
           <section className="shelf"><h2>歌曲</h2>
-            <ol className="hits">{mine.map((s) => row(s))}</ol>
+            <ol className="hits">{ordered.map((s) => row(s))}</ol>
             {again}
           </section>
         )}

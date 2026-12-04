@@ -48,6 +48,8 @@ type Candidate struct {
 	Note       string        `json:"note,omitempty"`
 	Why        string        `json:"why,omitempty"` // not the song asked for
 	Album      string        `json:"album,omitempty"`
+	Track      int           `json:"track,omitempty"` // track number on the album, when the source says
+	Year       int           `json:"year,omitempty"`  // release year, when the source says
 	Cover      string        `json:"cover,omitempty"` // NetCover ID of the platform's picture
 	Format     string        `json:"-"`               // the file as kept, when a Shaper says: flac, mp3, alac…
 	lyric      string        // where the platform keeps the lyrics, when the search says

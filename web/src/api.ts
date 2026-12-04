@@ -34,7 +34,7 @@ export interface CommentsPrefs { on: boolean; covers: boolean }
 export type ServerSource = `subsonic-${string}`;
 export type OnlineSource = 'kuwo' | 'kugou' | 'migu' | 'netease' | ServerSource;
 
-export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string }
+export interface OnlineSong { key: string; source: OnlineSource; title: string; artist: string; album?: string; track?: number; year?: number; cover?: string; duration_ms: number; restricted: boolean; note?: string }
 /** Covers found online for the library: how far it is. */
 export interface FillStatus { on: boolean; running: boolean; left: number; asked: number; found: number; last_ms?: number; missing: number }
 export interface OnlineOutcome { source: string; state: string; detail?: string }

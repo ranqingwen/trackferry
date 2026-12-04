@@ -56,7 +56,7 @@ func (s *Source) Search(ctx context.Context, q string) ([]online.Candidate, erro
 		}
 		d := Seconds(x.Duration)
 		out = append(out, online.Candidate{Source: s.name, ID: x.ID, Title: x.Title, Artist: x.Artist, Album: x.Album,
-			Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x),
+			Track: x.Track, Year: x.Year, Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x),
 			Cover: coverID(strings.TrimPrefix(s.name, Prefix), x.CoverArt)})
 	}
 	return out, nil
