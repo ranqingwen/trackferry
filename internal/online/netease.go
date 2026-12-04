@@ -130,8 +130,11 @@ func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie
 	// path of its own, the question goes there instead.
 	if api := n.APIServer(); api != "" {
 		if p, q, ok := n.ncmAsk(path, form); ok {
-			_, err := n.ncm(ctx, api, p, q, cookie, v)
-			return nil, err
+			if _, err := n.ncm(ctx, api, p, q, cookie, v); err == nil {
+				return nil, nil
+			}
+			// 自建接口这次没答上来（没起、版本里没有这条路、地址换了）：同一个问题再问网易云
+			// 自己。少一层话，总比一整页空着强 —— 专辑页原来就是这样什么也读不出来的。
 		}
 	}
 	base := n.Base

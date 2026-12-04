@@ -50,12 +50,18 @@ export function readPlace(): Place | null {
   // and #/online/artist/<artist>/<source>. The last part is always the source.
   if (page === 'online' && (kind === 'artist' || kind === 'album') && rest.length) {
     try {
-      const parts = rest.map(decodeURIComponent);
+      // 专辑页还会带上平台自己的 ID（?id=）：没有它，页一刷新就只剩歌名可猜，
+      // 而网易云和洛雪的《JJ陆》不是同一张，猜错就翻出别人家的曲目。
+      const last = rest[rest.length - 1];
+      const cut = last.indexOf('?');
+      const tail = cut >= 0 ? last.slice(0, cut) : last;
+      const albumId = cut >= 0 ? new URLSearchParams(last.slice(cut + 1)).get('id') ?? undefined : undefined;
+      const parts = [...rest.slice(0, -1), tail].map(decodeURIComponent);
       const src = parts.length > 1 ? parts[parts.length - 1] : undefined;
       const body = parts.length > 1 ? parts.slice(0, -1) : parts;
       const [name, artist] = kind === 'album' ? [body[0], body[1]] : [body[0], undefined];
       if (!name) return { page: 'search' };
-      return { page, kind, id: name, artist, src };
+      return { page, kind, id: name, artist, src, albumId };
     } catch { return { page: 'search' }; }
   }
   if (page === 'library' && (kind === 'album' || kind === 'artist' || kind === 'playlist') && rest.length) {
@@ -71,7 +77,8 @@ export function href(p: Place) {
   if (p.page === 'online' && p.id) {
     const parts = [encodeURIComponent(p.id)];
     if (p.kind === 'album' && p.artist) parts.push(encodeURIComponent(p.artist));
-    if (p.src) parts.push(encodeURIComponent(p.src));
+    if (p.src) parts.push(encodeURIComponent(p.src) + (p.albumId ? `?id=${encodeURIComponent(p.albumId)}` : ''));
+    else if (p.albumId) parts.push(`?id=${encodeURIComponent(p.albumId)}`);
     return `#/online/${p.kind === 'album' ? 'album' : 'artist'}/${parts.join('/')}`;
   }
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;

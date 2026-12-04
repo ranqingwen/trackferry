@@ -45,6 +45,13 @@ export function lookFor(w: string) { keptQ = keptAsked = w; keptSide = 'online';
 
 const low = (s: string) => s.toLowerCase().replace(/\s+/g, '');
 
+/** 出现最多的那张封面：一个人的头像该是他自己的专辑，而不是某张合辑的封面。 */
+const commonest = (covers: Map<string, number>) => {
+  let best = '', most = 0;
+  for (const [cover, n] of covers) if (n > most) { best = cover; most = n; }
+  return best || undefined;
+};
+
 /** An artist or an album among the results, wherever it is from: a tap opens its page, the button plays all of it. */
 type Group = { key: string; kind: 'artist' | 'album'; name: string; sub: string; cover?: string; artist?: string; to: Place; play?: Collection; playName: string };
 const playIcon = <svg viewBox="0 0 12 14" width="11" height="13" aria-hidden="true"><path d="M1 1l10 6-10 6z" fill="currentColor" /></svg>;
@@ -183,18 +190,22 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   // 名字也得和搜的词对得上：搜「周杰伦」时，结果里的翻唱、合唱、DJ 版的人不算歌手。
   const terms = key.split(/\s+/).map(low).filter(Boolean);
   const onlineSingers = (() => {
+    type Hit = { name: string; covers: Map<string, number>; sources: OnlineSong['source'][]; songs: number };
     const group = (keep: (a: string) => boolean) => {
-      const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
+      const m = new Map<string, Hit>();
       for (const s of pool) {
         for (const a of people(s.artist)) {
           const k = low(a);
           if (!k || !keep(a)) continue;
-          const had = m.get(k);
-          if (had) had.songs++;
-          else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
+          let had = m.get(k);
+          if (!had) m.set(k, had = { name: a, covers: new Map(), sources: [], songs: 0 });
+          had.songs++;
+          if (!had.sources.includes(s.source)) had.sources.push(s.source);
+          if (s.cover) had.covers.set(s.cover, (had.covers.get(s.cover) ?? 0) + 1);
         }
       }
-      return [...m.values()];
+      // 头像用登场最多的那张封面：一首合辑里的歌不该决定这个人长什么样。
+      return [...m.values()].map((h) => ({ name: h.name, songs: h.songs, sources: h.sources, cover: commonest(h.covers) }));
     };
     // 先要每个词都在名字里；对不上再放宽到有一个词在；搜的是歌名（歌手名完全对不上）时，
     // 退回这些歌的主唱 —— 搜「稻香」也该给出周杰伦。
@@ -202,21 +213,23 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     if (strict.length) return strict;
     const loose = group((a) => { const t = low(a); return !!t && terms.some((w) => t.includes(w)); });
     if (loose.length) return loose;
-    const m = new Map<string, { name: string; cover?: string; src: string; songs: number }>();
+    const m = new Map<string, { name: string; songs: number; sources: OnlineSong['source'][]; covers: Map<string, number> }>();
     for (const s of pool) {
       if (!terms.some((w) => low(s.title).includes(w))) continue;
       const a = people(s.artist)[0];
       const k = low(a ?? '');
       if (!k) continue;
-      const had = m.get(k);
-      if (had) had.songs++;
-      else m.set(k, { name: a, cover: s.cover, src: s.source, songs: 1 });
+      let had = m.get(k);
+      if (!had) m.set(k, had = { name: a, covers: new Map(), sources: [], songs: 0 });
+      had.songs++;
+      if (!had.sources.includes(s.source)) had.sources.push(s.source);
+      if (s.cover) had.covers.set(s.cover, (had.covers.get(s.cover) ?? 0) + 1);
     }
-    return [...m.values()];
+    return [...m.values()].map((h) => ({ name: h.name, songs: h.songs, sources: h.sources, cover: commonest(h.covers) }));
   })();
   // 两边同一套：歌手、专辑是能点开的卡片，歌是一行行；只是数据从哪来不一样。
   const groupsOf = { artist: here ? singers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: a.tracks ? `歌手　${a.tracks} 首` : '歌手', cover: a.cover, to: { page: 'library', kind: 'artist', id: a.name }, play: { source: 'artist', name: a.name }, playName: `${a.name}的歌` }))
-      : onlineSingers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: ['歌手', stopLabel[a.src as OnlineSong['source']], a.songs ? `${a.songs} 首` : ''].filter(Boolean).join('　'), cover: a.cover, to: { page: 'online', kind: 'artist', id: a.name, src: a.src }, playName: `${a.name}的歌` })),
+      : onlineSingers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: ['歌手', a.sources.map((s) => stopLabel[s]).join('、'), a.songs ? `${a.songs} 首` : ''].filter(Boolean).join('　'), cover: a.cover, to: { page: 'online', kind: 'artist', id: a.name }, playName: `${a.name}的歌` })),
     album: here ? albums.map((a): Group => ({ key: a.id, kind: 'album', name: a.name, sub: `专辑　${a.artist}`, cover: a.cover, artist: a.artist, to: { page: 'library', kind: 'album', id: a.id }, play: { source: 'album', id: a.id }, playName: `专辑“${a.name}”` }))
       : ((albumsOnline.res?.items ?? []).filter((x) => !only || x.source === only)).map(shelfGroup) };
   const totalOf = { artist: here ? singers.length : onlineSingers.length, album: here ? albums.length : albumsOnline.res?.total ?? 0 };
