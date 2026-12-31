@@ -24,6 +24,44 @@ import UIKit
 /// 异步任务（封面、歌词）回来时用 `MainActor.run` 落到主线程。
 ///
 /// Info.plist 里要声明 `UIBackgroundModes: [audio]`，否则后台起不来。
+/// 播放模式。名字和服务端播放会话的 `mode` 一致（`order` / `loop` / `shuffle` / `one`）。
+enum RepeatMode: String, CaseIterable, Identifiable {
+    case order
+    case loop
+    case shuffle
+    case one
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .order: return "顺序播放"
+        case .loop: return "列表循环"
+        case .shuffle: return "随机播放"
+        case .one: return "单曲循环"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .order: return "arrow.right.to.line"
+        case .loop: return "repeat"
+        case .shuffle: return "shuffle"
+        case .one: return "repeat.1"
+        }
+    }
+
+    /// 下一个模式：顺序 → 列表循环 → 随机 → 单曲循环 → 顺序。
+    var next: RepeatMode {
+        switch self {
+        case .order: return .loop
+        case .loop: return .shuffle
+        case .shuffle: return .one
+        case .one: return .order
+        }
+    }
+}
+
 final class AudioPlayerManager: ObservableObject {
 
     static let shared = AudioPlayerManager()
@@ -46,6 +84,19 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var error: String?
     /// 音质档位，默认原文件。改了之后要重新 `play` 才会生效。
     @Published var quality: StreamQuality = .original
+
+    /// 播放模式。改了立刻生效，下次自动接歌按新模式走。
+    @Published var repeatMode: RepeatMode {
+        didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: Self.repeatKey) }
+    }
+
+    /// 当前这首如果是线上音源，这里是它的 key（`online:<key>` 里的 key）。
+    @Published private(set) var currentOnlineKey: String?
+
+    private static let repeatKey = "tf.repeatMode"
+
+    /// 线上歌在队列里用的假 id → 真实 key。播放、歌词都靠它认。
+    private var onlineKeys: [Int64: String] = [:]
 
     // MARK: 内部
 
@@ -73,6 +124,7 @@ final class AudioPlayerManager: ObservableObject {
     private var lastReportedPosition: Double = -1
 
     private init() {
+        repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: Self.repeatKey) ?? "") ?? .order
         observePlayer()
         observeSessionNotifications()
         addTimeObserver()
@@ -88,8 +140,39 @@ final class AudioPlayerManager: ObservableObject {
         } else if !self.queue.contains(where: { $0.id == song.id }) {
             self.queue = [song]
         }
+        start(song)
+    }
 
-        guard let url = try? api.streamURL(ref: APIClient.ref(for: song), quality: quality) else {
+    /// 播一条线上音源。队列里放的是按 key 造出来的 `Song`，真实身份记在 `onlineKeys` 里。
+    func play(online candidate: OnlineCandidate, queue: [OnlineCandidate]? = nil) {
+        let list = (queue?.isEmpty == false) ? queue! : [candidate]
+        let songs: [Song] = list.compactMap { item in
+            guard let key = item.key else { return nil }
+            let id = Self.stableID(for: key)
+            onlineKeys[id] = key
+            return Song(online: item, id: id)
+        }
+        guard let first = songs.first else {
+            error = "这条没有可播的地址"
+            return
+        }
+        self.queue = songs
+        start(first)
+    }
+
+    /// 按 key 算一个稳定的负数 id，只用来在队列里认出这一首。
+    private static func stableID(for key: String) -> Int64 {
+        var hash: UInt64 = 5381
+        for byte in key.utf8 { hash = hash &* 33 &+ UInt64(byte) }
+        return -Int64(hash % 9_000_000_000_000) - 1
+    }
+
+    /// 真正起播：拼地址、换 item、刷锁屏、拉封面和歌词。
+    private func start(_ song: Song) {
+        let onlineKey = onlineKeys[song.id]
+        let ref = onlineKey.map { APIClient.ref(online: $0) } ?? APIClient.ref(for: song)
+
+        guard let url = try? api.streamURL(ref: ref, quality: quality) else {
             error = "拼不出播放地址"
             return
         }
@@ -108,6 +191,7 @@ final class AudioPlayerManager: ObservableObject {
         player.replaceCurrentItem(with: item)
 
         current = song
+        currentOnlineKey = onlineKey
         position = 0
         duration = 0
         lastReportedPosition = -1
@@ -163,6 +247,7 @@ final class AudioPlayerManager: ObservableObject {
         artwork = nil
 
         current = nil
+        currentOnlineKey = nil
         isPlaying = false
         isBuffering = false
         position = 0
@@ -186,6 +271,7 @@ final class AudioPlayerManager: ObservableObject {
 
     var hasNext: Bool {
         guard let index = currentIndex else { return false }
+        if repeatMode == .loop || repeatMode == .shuffle { return queue.count > 1 }
         return index + 1 < queue.count
     }
 
@@ -194,14 +280,36 @@ final class AudioPlayerManager: ObservableObject {
         return index > 0
     }
 
+    /// 「下一首」键和用户点按钮：单曲循环时也照常换歌。
     func next() {
-        guard let index = currentIndex, index + 1 < queue.count else {
+        guard let index = currentIndex else { return }
+        if repeatMode == .shuffle, queue.count > 1 {
+            var pick = index
+            while pick == index { pick = Int.random(in: 0..<queue.count) }
+            play(queue[pick])
+            return
+        }
+        guard index + 1 < queue.count else {
+            if repeatMode == .loop, !queue.isEmpty {
+                play(queue[0])
+                return
+            }
             // 队尾了：停在末尾，位置归零，等用户再点。
             player.pause()
             seek(to: 0)
             return
         }
         play(queue[index + 1])
+    }
+
+    /// 一首放完自动接：单曲循环就从头再放这一首，其余按「下一首」的规矩走。
+    private func advanceAtEnd() {
+        if repeatMode == .one, current != nil {
+            seek(to: 0)
+            resume()
+            return
+        }
+        next()
     }
 
     /// 上一首。播了超过 3 秒就先回到本曲开头 —— 和系统播放器的手感一致。
@@ -326,7 +434,7 @@ final class AudioPlayerManager: ObservableObject {
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.next()
+                self?.advanceAtEnd()
             }
             .store(in: &itemCancellables)
     }
@@ -351,9 +459,15 @@ final class AudioPlayerManager: ObservableObject {
 
     private func loadLyrics(for song: Song) {
         lyricsTask?.cancel()
+        let onlineKey = onlineKeys[song.id]
         lyricsTask = Task { [weak self] in
             guard let self else { return }
-            let lines = (try? await self.api.lyrics(trackID: song.id)) ?? []
+            let lines: [LyricLine]
+            if let onlineKey {
+                lines = (try? await self.api.lyrics(online: onlineKey)) ?? []
+            } else {
+                lines = (try? await self.api.lyrics(trackID: song.id)) ?? []
+            }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 // 歌已经换了就别把上一首的词盖上来。

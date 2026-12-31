@@ -321,6 +321,67 @@ final class APIClient {
         )
     }
 
+    // MARK: 榜单
+
+    /// 支持哪些平台、每个平台有哪些榜。
+    func charts() async throws -> ChartsOverview {
+        try await send(request(try url("charts")), as: ChartsOverview.self)
+    }
+
+    /// 一个平台的全部榜单，带曲库命中摘要（不含歌）。
+    func charts(platform: String) async throws -> [ChartView] {
+        struct Wrapper: Decodable { let charts: [ChartView] }
+        let wrapper: Wrapper = try await send(
+            request(try url("charts/\(encodePathComponent(platform))")),
+            as: Wrapper.self
+        )
+        return wrapper.charts
+    }
+
+    /// 一张榜的名次明细。
+    func chart(platform: String, key: String) async throws -> ChartDetail {
+        try await send(
+            request(try url("charts/\(encodePathComponent(platform))/\(encodePathComponent(key))")),
+            as: ChartDetail.self
+        )
+    }
+
+    // MARK: 网页端接口
+
+    /// `/api/...` 这套网页端接口，设备令牌同样认（服务端 `resolvePrincipal` 第二条），
+    /// 而且设备令牌不走 CSRF。所以「怎么说」和 AI 模式这类只有网页端才有的功能，
+    /// 原生端也能直接调，不用改服务端。
+    private func webURL(_ path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard let base = config?.baseURL else { throw APIError.notConfigured }
+        guard let url = URL(string: base + "/api/" + path) else { throw APIError.badURL(path) }
+        guard !query.isEmpty else { return url }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw APIError.badURL(path)
+        }
+        components.queryItems = query
+        guard let resolved = components.url else { throw APIError.badURL(path) }
+        return resolved
+    }
+
+    func webGet<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try await send(request(try webURL(path, query: query)), as: T.self)
+    }
+
+    func webPost<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        var req = request(try webURL(path), method: "POST")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: T.self)
+    }
+
+    /// 不关心返回体的 POST（比如保存设置）。
+    func webPostVoid<B: Encodable>(_ path: String, body: B) async throws {
+        var req = request(try webURL(path), method: "POST")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try await sendVoid(req)
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
@@ -384,6 +445,29 @@ final class APIClient {
             return try decoder.decode(T.self, from: data)
         } catch {
             throw APIError.decoding(String(describing: type))
+        }
+    }
+
+    /// 只看状态码、不解返回体。有些接口成功时压根不返回 JSON。
+    private func sendVoid(_ req: URLRequest, tokenExpiredOn401: Bool = true) async throws {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("不是 HTTP 响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 && tokenExpiredOn401 { throw APIError.unauthorized }
+            let body = try? decoder.decode(APIErrorResponse.self, from: data)
+            throw APIError.http(
+                status: http.statusCode,
+                code: body?.error ?? "http_\(http.statusCode)",
+                message: body?.message ?? "服务端返回 \(http.statusCode)"
+            )
         }
     }
 

@@ -128,6 +128,18 @@ struct HomeView: View {
     private var controls: some View {
         HStack(spacing: 0) {
             Spacer()
+
+            Button {
+                player.repeatMode = player.repeatMode.next
+            } label: {
+                Image(systemName: player.repeatMode.icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(player.repeatMode == .order ? TF.ink3 : TF.stone)
+                    .frame(width: 44, height: 52)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.repeatMode.title)
+
             Button {
                 player.previous()
             } label: {

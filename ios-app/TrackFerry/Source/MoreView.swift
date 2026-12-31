@@ -3,14 +3,10 @@ import SwiftUI
 /// 「更多」页：卡片列表 + 底部的「传声」光球。
 struct MoreView: View {
 
-    @State private var opened: MoreEntry?
+    @State private var opened: MoreRoute?
 
-    private let entries: [MoreEntry] = [
-        MoreEntry(icon: "hifispeaker", title: "音箱", note: "接管、音量、压住小爱的方式", done: false),
-        MoreEntry(icon: "tv", title: "电视和投放", note: "配对电视，投放给 DLNA、Chromecast", done: false),
-        MoreEntry(icon: "text.bubble", title: "怎么说", note: "能听懂的口令", done: false),
-        MoreEntry(icon: "arrow.triangle.branch", title: "流转", note: "每一次点歌怎么走的", done: false),
-        MoreEntry(icon: "slider.horizontal.3", title: "设置", note: "账号、曲库、音源、更新", done: true),
+    private let entries: [MoreRoute] = [
+        .charts, .online, .speakers, .tv, .say, .flow, .ai, .settings
     ]
 
     var body: some View {
@@ -81,11 +77,12 @@ struct MoreView: View {
             .padding(.top, 8)
             .padding(.bottom, 150)
         }
-        .sheet(item: $opened) { entry in
-            if entry.title == "设置" {
-                SettingsView()
-            } else {
-                MorePlaceholderView(entry: entry)
+        .sheet(item: $opened) { route in
+            switch route {
+            case .charts: ChartsView()
+            case .online: OnlineView()
+            case .settings: SettingsView()
+            default: MorePlaceholderView(route: route)
             }
         }
     }
@@ -121,30 +118,73 @@ struct MoreView: View {
     }
 }
 
-struct MoreEntry: Identifiable, Hashable {
-    let icon: String
-    let title: String
-    let note: String
-    /// 已经做完、能真用的入口。
-    let done: Bool
+/// 「更多」里的入口。文案跟安卓端 `MoreScreen.kt` 的 `moreRows` 对齐。
+enum MoreRoute: String, Identifiable, Hashable {
+    case charts
+    case online
+    case speakers
+    case tv
+    case say
+    case flow
+    case ai
+    case settings
 
-    var id: String { title }
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .charts: return "榜单"
+        case .online: return "在线音源"
+        case .speakers: return "音箱"
+        case .tv: return "电视和投放"
+        case .say: return "怎么说"
+        case .flow: return "流转"
+        case .ai: return "AI 模式"
+        case .settings: return "设置"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .charts: return "网易云、酷我、酷狗、QQ 的榜"
+        case .online: return "不用入库也能听的歌"
+        case .speakers: return "接管、音量、压住小爱的方式"
+        case .tv: return "配对电视，投放给 DLNA、Chromecast"
+        case .say: return "能听懂的口令"
+        case .flow: return "每一次点歌怎么走的"
+        case .ai: return "让 AI 帮你选歌、放歌"
+        case .settings: return "账号、曲库、音源、更新"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .charts: return "list.number"
+        case .online: return "cloud"
+        case .speakers: return "hifispeaker"
+        case .tv: return "tv"
+        case .say: return "text.bubble"
+        case .flow: return "arrow.triangle.branch"
+        case .ai: return "sparkles"
+        case .settings: return "slider.horizontal.3"
+        }
+    }
 }
 
 /// 还没接上的入口：如实说明，不做假界面。
 struct MorePlaceholderView: View {
 
-    let entry: MoreEntry
+    let route: MoreRoute
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 14) {
-                Image(systemName: entry.icon)
+                Image(systemName: route.icon)
                     .font(.system(size: 40, weight: .light))
                     .foregroundStyle(TF.ink2)
-                Text(entry.title)
+                Text(route.title)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(TF.ink)
                 Text("这一块还在排期里，等服务端接口对好再上。")
