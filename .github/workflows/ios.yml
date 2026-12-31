@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    paths: ["ios-app/**", "ios-app-shell/**"]
+    paths: ["ios-app/**"]
   schedule:
     - cron: "0 18 * * *"
 
@@ -33,20 +33,12 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 2
-      # 一次排队出三个包：
-      #   main  —— 主应用（桌面名 TrackFerry），裸包，给 Sideloadly 签（已有身份，点歌名可用）
-      #   troll —— 同一个应用、换了 bundle id 并**写入应用身份**（桌面名 TrackFerryT），
-      #            可以直接用 TrollStore 装，用来验证「不用真实证书、只靠 entitlements 是否也能点开」
-      #   probe —— 媒体探针（桌面名 TF探针），只有原生播放、没有 WebView
+      # 只出一个包：TrollStore 直接能装的原生客户端（桌面名 TrackFerryT）。
+      # 锁屏卡片上「点歌名/歌手打开应用」要靠 entitlements 里的应用身份，所以必须写身份 + ad-hoc 签名。
       matrix:
         include:
-          - name: main
-            dir: ios-app
-            scheme: TrackFerry
-            bundle: app.trackferry.ios
-            product: TrackFerry
-            cond: TF_NPS_OFF
-            ent: "0"
+          # 只出 TrollStore 能直接装的包：写入 TROLLTROLL 应用身份 + ad-hoc 签名。
+          # 以前还有 main（Sideloadly 裸包）和 probe（旧壳探针），现在都不需要了。
           - name: troll
             dir: ios-app
             scheme: TrackFerry
@@ -54,13 +46,6 @@ jobs:
             product: TrackFerryT
             cond: TF_NPS_OFF
             ent: "1"
-          - name: probe
-            dir: ios-app-shell
-            scheme: Probe
-            bundle: app.trackferry.probe
-            product: TFProbe
-            cond: TF_NPS_OFF
-            ent: "0"
     steps:
       - uses: actions/checkout@v4
 
