@@ -758,6 +758,70 @@ final class APIClient {
         return result.changed ?? false
     }
 
+    // MARK: 音质、收藏、热评（网页端接口）
+
+    /// 这首歌实际按什么规格在放。曲库歌给 `trackID`，线上歌给 `online` key。
+    ///
+    /// `kbps` 只对曲库歌有意义：传了就是「按这个码率转码之后会是什么规格」。
+    func tech(trackID: Int64?, online key: String?, kbps: Int? = nil) async throws -> SongTech {
+        var query: [URLQueryItem] = []
+        if let trackID {
+            query.append(URLQueryItem(name: "track", value: String(trackID)))
+        } else if let key, !key.isEmpty {
+            query.append(URLQueryItem(name: "online", value: key))
+        }
+        if let kbps, kbps > 0 {
+            query.append(URLQueryItem(name: "kbps", value: String(kbps)))
+            query.append(URLQueryItem(name: "codec", value: "aac"))
+        }
+        return try await webGet("tech", query: query)
+    }
+
+    /// 曲库歌有没有被收藏。
+    func isFavorite(trackID: Int64) async throws -> Bool {
+        let state: FavoriteState = try await webGet("library/tracks/\(trackID)/favorite")
+        return state.favorite ?? false
+    }
+
+    /// 收藏 / 取消收藏一首曲库歌。返回收藏后的状态。
+    @discardableResult
+    func setFavorite(trackID: Int64, on: Bool) async throws -> Bool {
+        struct Body: Encodable { let on: Bool }
+        let result: FavoriteWrite = try await webPut("library/tracks/\(trackID)/favorite", body: Body(on: on))
+        return result.favorite ?? on
+    }
+
+    /// 线上歌有没有被收藏。
+    func isFavorite(online key: String) async throws -> Bool {
+        let state: FavoriteState = try await webGet(
+            "library/online/favorite",
+            query: [URLQueryItem(name: "key", value: key)]
+        )
+        return state.favorite ?? false
+    }
+
+    @discardableResult
+    func setFavorite(online key: String, on: Bool) async throws -> Bool {
+        struct Body: Encodable {
+            let key: String
+            let on: Bool
+        }
+        let result: FavoriteWrite = try await webPut("library/online/favorite", body: Body(key: key, on: on))
+        return result.favorite ?? on
+    }
+
+    /// 一首歌的热评 / 最新评论。服务端取不到就返回空页，不会报错。
+    func comments(title: String, artist: String, online key: String?, tab: String = "hot", offset: Int = 0) async throws -> CommentsPage {
+        var query = [
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "artist", value: artist),
+            URLQueryItem(name: "tab", value: tab)
+        ]
+        if let key, !key.isEmpty { query.append(URLQueryItem(name: "online", value: key)) }
+        if offset > 0 { query.append(URLQueryItem(name: "offset", value: String(offset))) }
+        return try await webGet("comments", query: query)
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

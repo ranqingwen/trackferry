@@ -2,39 +2,68 @@ import SwiftUI
 
 /// 「此刻」：首页，也是播放页。
 ///
-/// 没歌时是那张戴耳机的小猫 + 「从曲库或搜索里选一首 / 在本机上听 / 去找歌」；
-/// 有歌时换成封面 + 歌名歌手。下面是传输控制、输出设备与音量/均衡器/定时。
+/// 版式照安卓原生端 `ui/HomeScreen.kt` 的**手机竖屏**那一套来（用户 PWA 上看到的也是这一版）：
+///
+/// - **没歌时**：水上的小猫（带倒影）→「从曲库或搜索里选一首」→「在本机上听」→「去找歌」，
+///   底下照样摆着播控行和输出行，只是按不动；
+/// - **有歌时**：左上 76pt 封面（点一下切大封面模式）+ 右侧歌名 / 歌手专辑 / 音质胶囊与收藏、
+///   加歌单；中间是歌词舞台；再往下是小鱼进度条、主播控行、底部输出行。
 struct HomeView: View {
 
     var onFindSongs: () -> Void
     var onOpenSearch: () -> Void
 
     @ObservedObject private var player = AudioPlayerManager.shared
+
+    /// 大封面模式：点封面切换。
+    @State private var largeCover = false
     @State private var showQueue = false
+    @State private var showAddToList = false
+    @State private var showOutputs = false
+    @State private var showComments = false
+    @State private var showLyricTools = false
+
+    /// 歌词字号：小 / 中 / 大。
+    @State private var lyricFont: CGFloat = 17
+
+    @State private var favorite = false
+    @State private var favoriteBusy = false
+    @State private var tech: SongTech?
+    @State private var comments: [CommentItem] = []
+    @State private var toast: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                header
 
-            Spacer(minLength: 8)
-
-            if let song = player.current {
-                playing(song)
-            } else {
-                idle
+                if let song = player.current {
+                    playing(song)
+                } else {
+                    idle(size: geo.size)
+                }
             }
-
-            Spacer(minLength: 8)
-
-            controls
-                .padding(.top, 18)
-
-            foot
-                .padding(.top, 18)
-                .padding(.bottom, 132)
+            .padding(.horizontal, 18)
+            // 底下给 Dock 让位。
+            .padding(.bottom, 132)
         }
-        .padding(.horizontal, 24)
+        .task(id: player.current?.id) { await refreshMeta() }
         .sheet(isPresented: $showQueue) { QueueSheet() }
+        .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
+        .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
+        .sheet(isPresented: $showComments) { CommentsSheet(items: comments) }
+        .overlay(alignment: .top) {
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 13))
+                    .foregroundStyle(TF.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .tfGlass(corner: 18, stroke: 0.18)
+                    .padding(.top, 56)
+                    .transition(.opacity)
+            }
+        }
     }
 
     // MARK: 顶栏
@@ -54,173 +83,706 @@ struct HomeView: View {
 
     // MARK: 没歌
 
-    private var idle: some View {
-        VStack(spacing: 0) {
-            BrandImage("kitten")
-                .frame(width: 240, height: 240)
+    private func idle(size: CGSize) -> some View {
+        // 小鱼取 62vw 和 27svh 里小的，矮屏再小一号（安卓 `HomeScreen` 空态那段）。
+        let low = size.height <= 720
+        let raft = min(size.width * (low ? 0.50 : 0.62), size.height * (low ? 0.20 : 0.27), 247)
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: 8)
+
+            HeroOnWater(size: raft)
+
+            Spacer().frame(height: low ? 14 : 22)
 
             Text("从曲库或搜索里选一首")
-                .font(.system(size: 14))
+                .font(.system(size: 15))
                 .foregroundStyle(TF.ink2)
-                .padding(.top, 18)
+
+            Spacer().frame(height: 8)
 
             Text("在本机上听")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(TF.ink)
-                .padding(.top, 6)
+                .font(.system(size: 38, weight: .medium))
+                .foregroundStyle(TF.inkBright)
+
+            Spacer().frame(height: 16)
 
             Button(action: onFindSongs) {
                 Text("去找歌")
-                    .font(.system(size: 15))
-                    .foregroundStyle(TF.ink)
-                    .padding(.top, 14)
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(TF.ink.opacity(0.5))
-                            .frame(height: 1)
-                            .offset(y: 3)
-                    }
+                    .font(.system(size: 17))
+                    .foregroundStyle(TF.ink2)
+                    .underline()
+                    .padding(.vertical, 4)
             }
             .buttonStyle(.plain)
-            .padding(.top, 4)
+
+            Spacer(minLength: 8)
+
+            transport
+                .padding(.top, 10)
+            foot
+                .padding(.top, 6)
         }
     }
 
     // MARK: 有歌
 
     private func playing(_ song: Song) -> some View {
-        VStack(spacing: 18) {
-            CoverImage(id: song.cover ?? song.albumId, size: .large, corner: 18)
-                .frame(width: 280, height: 280)
-                .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+        VStack(spacing: 0) {
+            head(song)
+                .padding(.top, 5)
 
-            VStack(spacing: 6) {
+            stage(song)
+                .frame(maxHeight: .infinity)
+
+            FishProgressBar(
+                position: player.position,
+                duration: player.duration,
+                isWaiting: player.isBuffering
+            ) { seconds in
+                player.seek(to: seconds)
+            }
+            .padding(.top, 4)
+
+            transport
+                .padding(.top, 5)
+
+            foot
+                .padding(.top, 6)
+        }
+    }
+
+    /// 左上封面 + 右侧歌名、歌手专辑、音质胶囊与收藏 / 加歌单。
+    private func head(_ song: Song) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            ReflectedCover(
+                id: song.cover ?? song.albumId,
+                find: (song.title, song.artist),
+                size: 76
+            )
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.24)) { largeCover.toggle() }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
                 Text(song.title)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(TF.ink)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(TF.inkBright)
                     .lineLimit(1)
-                Text([song.artist, song.album].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 14))
+
+                Text(artistAlbum(song))
+                    .font(.system(size: 15))
+                    .foregroundStyle(TF.ink2)
+                    .lineLimit(1)
+
+                metaRow
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    /// 音质胶囊 + 收藏 + 加歌单。
+    private var metaRow: some View {
+        HStack(spacing: 4) {
+            if !sourceLabel.isEmpty || !(tech?.shortText ?? "").isEmpty {
+                techPill
+                    .layoutPriority(1)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                Task { await toggleFavorite() }
+            } label: {
+                Image(systemName: favorite ? "heart.fill" : "heart")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(favorite ? TF.heart : TF.ink2)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .disabled(favoriteBusy)
+            .accessibilityLabel(favorite ? "取消收藏" : "收藏")
+
+            Button {
+                showAddToList = true
+            } label: {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("加入歌单")
+        }
+    }
+
+    /// 来源徽标 | 竖分隔线 | 音质文字。
+    private var techPill: some View {
+        let from = sourceLabel
+        let text = tech?.shortText ?? ""
+        return HStack(spacing: 6) {
+            if !from.isEmpty {
+                SourceIconView(platform: sourcePlatform, size: 14)
+                Text(from)
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TF.ink2)
                     .lineLimit(1)
             }
-
-            progress
-        }
-    }
-
-    private var progress: some View {
-        VStack(spacing: 6) {
-            ProgressView(value: player.duration > 0 ? player.position / player.duration : 0)
-                .tint(TF.ink)
-            HStack {
-                Text(time(player.position))
-                Spacer()
-                Text(time(player.duration))
+            if !from.isEmpty && !text.isEmpty {
+                Rectangle()
+                    .fill(TF.ink.opacity(0.16))
+                    .frame(width: 1, height: 10)
             }
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(TF.ink3)
+            if !text.isEmpty {
+                Text(text)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            Capsule().fill(
+                (tech?.isLossless == true ? TF.stone : TF.ink).opacity(tech?.isLossless == true ? 0.14 : 0.08)
+            )
+        )
+    }
+
+    // MARK: 中间舞台：歌词 ↔ 大封面
+
+    private func stage(_ song: Song) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if largeCover {
+                VStack(spacing: 16) {
+                    CoverImage(
+                        id: song.cover ?? song.albumId,
+                        size: .large,
+                        corner: 22,
+                        find: (song.title, song.artist)
+                    )
+                    .frame(width: 248, height: 248)
+                    .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+
+                    Text(currentLine(song))
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.24)) { largeCover = false }
+                }
+            } else if player.lyrics.isEmpty {
+                VStack(spacing: 8) {
+                    Text("这首歌还没有歌词")
+                        .font(.system(size: 15))
+                        .foregroundStyle(TF.ink3)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LyricsStage(
+                    lyrics: player.lyrics,
+                    active: player.currentLineIndex,
+                    font: lyricFont
+                ) { line in
+                    player.seek(to: Double(line.at) / 1000)
+                }
+            }
+
+            if !largeCover {
+                lyricTools
+            }
         }
     }
 
-    // MARK: 控制
+    /// 右下角「调整歌词」：展开后是字号 小 / 中 / 大。
+    private var lyricTools: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if showLyricTools {
+                HStack(spacing: 2) {
+                    ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
+                        Button {
+                            lyricFont = size
+                        } label: {
+                            Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(lyricFont == size ? TF.ink : TF.ink2)
+                                .frame(width: 40, height: 32)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(lyricFont == size ? TF.ink.opacity(0.16) : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .tfGlass(corner: 18, stroke: 0.16)
+                .transition(.opacity)
+            }
 
-    private var controls: some View {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { showLyricTools.toggle() }
+            } label: {
+                Image(systemName: showLyricTools ? "xmark" : "textformat.size")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .frame(width: 40, height: 40)
+                    .tfGlass(corner: 20, stroke: 0.16)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("调整歌词")
+        }
+    }
+
+    // MARK: 主播控行
+
+    private var transport: some View {
         HStack(spacing: 0) {
-            Spacer()
-
             Button {
                 player.repeatMode = player.repeatMode.next
             } label: {
                 Image(systemName: player.repeatMode.icon)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(player.repeatMode == .order ? TF.ink3 : TF.stone)
-                    .frame(width: 44, height: 52)
+                    .frame(width: 48, height: 48)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(player.repeatMode.title)
+            .accessibilityLabel("播放方式：\(player.repeatMode.title)")
+
+            Spacer(minLength: 0)
 
             Button {
                 player.previous()
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(player.hasPrevious ? TF.ink : TF.ink3)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
             }
             .buttonStyle(.plain)
             .disabled(!player.hasPrevious)
             .accessibilityLabel("上一首")
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Button {
                 player.togglePlayPause()
             } label: {
                 ZStack {
+                    Circle().fill(TF.ink.opacity(0.12))
                     if player.isBuffering {
                         ProgressView().tint(TF.ink)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .medium))
+                            .font(.system(size: 26, weight: .medium))
                             .foregroundStyle(TF.ink)
                     }
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: 60, height: 60)
             }
             .buttonStyle(.plain)
+            .disabled(player.queue.isEmpty)
+            .opacity(player.queue.isEmpty ? 0.5 : 1)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Button {
                 player.next()
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(player.hasNext ? TF.ink : TF.ink3)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
             }
             .buttonStyle(.plain)
             .disabled(!player.hasNext)
             .accessibilityLabel("下一首")
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Button {
                 showQueue = true
             } label: {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(TF.ink2)
-                    .frame(width: 52, height: 52)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 48, height: 48)
+
+                    if player.queue.count > 1 {
+                        Text(player.queue.count > 999 ? "999+" : String(player.queue.count))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(TF.ink)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(TF.elevated2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .padding(.top, 4)
+                            .padding(.trailing, 2)
+                    }
+                }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("播放队列")
-
-            Spacer()
+            .accessibilityLabel(player.queue.isEmpty ? "播放列表" : "播放列表，\(player.queue.count) 首")
         }
     }
+
+    // MARK: 底部操作行
 
     private var foot: some View {
-        HStack(spacing: 18) {
-            TFPill(icon: "display", label: "播放到", value: "本机")
-            Spacer(minLength: 0)
-            // 音量 / 均衡器 / 定时：先占位，阶段 4 接输出设备与播放设置时再接上。
-            Image(systemName: "speaker.wave.2")
-            Image(systemName: "slider.horizontal.3")
-            Image(systemName: "timer")
+        HStack(spacing: 4) {
+            Button {
+                showOutputs = true
+            } label: {
+                HStack(spacing: 8) {
+                    if player.isPlaying {
+                        MiniWave()
+                    } else {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(TF.ink2)
+                    }
+                    Text("本机")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(TF.ink3)
+                }
+                .frame(height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("播放设备：本机")
+
+            Spacer(minLength: 8)
+
+            if player.current != nil {
+                Button {
+                    showOutputs = true
+                } label: {
+                    Image(systemName: "airplayaudio")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换输出")
+
+                Button {
+                    showComments = true
+                } label: {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(comments.isEmpty ? TF.ink3 : TF.ink2)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
+            }
         }
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(TF.ink3)
     }
 
-    private func time(_ seconds: Double) -> String {
+    // MARK: 数据
+
+    /// 换歌之后把音质、收藏、热评都重新问一遍。
+    private func refreshMeta() async {
+        tech = nil
+        favorite = false
+        comments = []
+        showLyricTools = false
+        guard let song = player.current else { return }
+
+        let key = player.currentOnlineKey
+
+        if let key {
+            favorite = (try? await APIClient.shared.isFavorite(online: key)) ?? false
+        } else {
+            favorite = (try? await APIClient.shared.isFavorite(trackID: song.id)) ?? false
+        }
+
+        let kbps: Int? = (key == nil && player.quality != .original) ? Int(player.quality.rawValue) : nil
+        tech = try? await APIClient.shared.tech(trackID: key == nil ? song.id : nil, online: key, kbps: kbps)
+
+        if let page = try? await APIClient.shared.comments(title: song.title, artist: song.artist, online: key) {
+            comments = page.items ?? []
+        }
+    }
+
+    private func toggleFavorite() async {
+        guard let song = player.current, !favoriteBusy else { return }
+        favoriteBusy = true
+        defer { favoriteBusy = false }
+        let want = !favorite
+        do {
+            if let key = player.currentOnlineKey {
+                favorite = try await APIClient.shared.setFavorite(online: key, on: want)
+            } else {
+                favorite = try await APIClient.shared.setFavorite(trackID: song.id, on: want)
+            }
+            say(favorite ? "已收藏" : "已取消收藏")
+        } catch {
+            say("收藏没成功：\(error.localizedDescription)")
+        }
+    }
+
+    private func say(_ text: String) {
+        withAnimation(.easeOut(duration: 0.18)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if toast == text {
+                withAnimation(.easeIn(duration: 0.18)) { toast = nil }
+            }
+        }
+    }
+
+    // MARK: 小工具
+
+    private var isOnline: Bool { player.currentOnlineKey != nil }
+
+    /// 线上歌的 key 形如 `netease:123`，冒号前就是平台。
+    private var sourcePlatform: String? {
+        guard let key = player.currentOnlineKey else { return nil }
+        let head = key.split(separator: ":").first.map(String.init) ?? key
+        return head.isEmpty ? nil : head
+    }
+
+    private var sourceLabel: String {
+        if isOnline {
+            if let played = tech?.source, !played.isEmpty {
+                return SourceIcon.displayName(for: played)
+            }
+            return SourceIcon.displayName(for: sourcePlatform)
+        }
+        if let name = tech?.originName, !name.isEmpty { return name }
+        if tech?.origin == "folder" { return "音乐文件夹" }
+        return "曲库"
+    }
+
+    private func artistAlbum(_ song: Song) -> String {
+        guard let album = song.album, !album.isEmpty else { return song.artist }
+        return "\(song.artist)\u{3000}\(album)"
+    }
+
+    private func currentLine(_ song: Song) -> String {
+        if player.lyrics.isEmpty { return "纯音乐 · 静心聆听" }
+        if let index = player.currentLineIndex, player.lyrics.indices.contains(index) {
+            let text = player.lyrics[index].text
+            if !text.isEmpty { return text }
+        }
+        return song.title
+    }
+}
+
+// MARK: - 水上的小猫
+
+/// 品牌主图 + 水面倒影（倒影是同一张图上下翻转、压到 20% 透明度）。
+private struct HeroOnWater: View {
+    let size: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            BrandImage("kitten")
+                .frame(width: size, height: size)
+
+            BrandImage("kitten")
+                .frame(width: size, height: size)
+                .scaleEffect(y: -1)
+                .frame(width: size, height: size * 0.5, alignment: .top)
+                .clipped()
+                .opacity(0.2)
+                .mask(
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+        }
+    }
+}
+
+/// 播放页左上角的小封面，也带一点水面倒影。
+private struct ReflectedCover: View {
+    let id: String?
+    let find: (title: String, artist: String)
+    let size: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CoverImage(id: id, size: .medium, corner: 10, find: find)
+                .frame(width: size, height: size)
+
+            CoverImage(id: id, size: .medium, corner: 10, find: find)
+                .frame(width: size, height: size)
+                .scaleEffect(y: -1)
+                .frame(width: size, height: size * 0.34, alignment: .top)
+                .clipped()
+                .opacity(0.22)
+                .mask(
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+        }
+    }
+}
+
+// MARK: - 歌词舞台
+
+/// 滚动歌词：当前行高亮，点哪一行就跳到哪一行。
+private struct LyricsStage: View {
+
+    let lyrics: [LyricLine]
+    let active: Int?
+    let font: CGFloat
+    let onTap: (LyricLine) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(lyrics) { line in
+                        Text(line.text.isEmpty ? " " : line.text)
+                            .font(.system(size: font, weight: line.id == active ? .semibold : .regular))
+                            .foregroundStyle(line.id == active ? TF.inkBright : TF.ink3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTap(line) }
+                            .id(line.id)
+                    }
+                }
+                .padding(.vertical, 28)
+            }
+            .onChange(of: active) { index in
+                guard let index else { return }
+                withAnimation(.easeOut(duration: 0.3)) {
+                    proxy.scrollTo(index, anchor: .center)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 小鱼进度条
+
+/// 左右各 36pt 时间，中间 3pt 细轨道 + 青→蜜桃已播段，头上顶一条小鱼。
+private struct FishProgressBar: View {
+
+    let position: Double
+    let duration: Double
+    let isWaiting: Bool
+    let onSeek: (Double) -> Void
+
+    /// 正在拖的时候用手指位置算比例，松手才真正跳。
+    @State private var dragFraction: Double?
+
+    private var fraction: Double {
+        if let dragFraction { return dragFraction }
+        guard duration > 0 else { return 0 }
+        return min(max(position / duration, 0), 1)
+    }
+
+    private var shownPosition: Double {
+        if let dragFraction, duration > 0 { return dragFraction * duration }
+        return position
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(clock(shownPosition))
+                .font(.system(size: 13).monospacedDigit())
+                .foregroundStyle(TF.ink2)
+                .frame(width: 36, alignment: .leading)
+
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(TF.line)
+                        .frame(height: 3)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [TF.teal, TF.peach],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: width * fraction, height: 3)
+
+                    BrandImage("fish-mark")
+                        .frame(width: 22, height: 22)
+                        .opacity(isWaiting ? 0.55 : 1)
+                        .offset(x: max(0, width * fraction - 11))
+                }
+                .frame(height: 30)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            dragFraction = min(max(value.location.x / width, 0), 1)
+                        }
+                        .onEnded { value in
+                            let target = min(max(value.location.x / width, 0), 1)
+                            dragFraction = nil
+                            guard duration > 0 else { return }
+                            onSeek(target * duration)
+                        }
+                )
+            }
+            .frame(height: 30)
+
+            Text(clock(duration))
+                .font(.system(size: 13).monospacedDigit())
+                .foregroundStyle(TF.ink2)
+                .frame(width: 36, alignment: .trailing)
+        }
+    }
+
+    private func clock(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds)
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
+
+// MARK: - 输出设备行的小动画
+
+/// 播放中那三根小水波；暂停时停在矮矮的一排。
+private struct MiniWave: View {
+    @State private var up = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2.4) {
+            Capsule()
+                .frame(width: 2.2, height: 13)
+                .scaleEffect(y: up ? 1 : 0.35, anchor: .bottom)
+            Capsule()
+                .frame(width: 2.2, height: 13)
+                .scaleEffect(y: up ? 0.25 : 0.85, anchor: .bottom)
+            Capsule()
+                .frame(width: 2.2, height: 13)
+                .scaleEffect(y: up ? 0.95 : 0.45, anchor: .bottom)
+        }
+        .foregroundStyle(TF.ink2)
+        .frame(width: 14, height: 13)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
+                up = true
+            }
+        }
+    }
+}
+
+// MARK: - 播放队列
 
 /// 播放队列：点一行直接跳过去。
 struct QueueSheet: View {
@@ -239,6 +801,246 @@ struct QueueSheet: View {
             }
             .listStyle(.plain)
             .navigationTitle("播放队列")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - 加入歌单
+
+/// 挑一张能写的歌单，把正在放的这首加进去。
+struct AddToPlaylistSheet: View {
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var lists: [PlaylistInfo] = []
+    @State private var errorText: String?
+    @State private var busy: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                ForEach(lists) { row in
+                    Button {
+                        Task { await add(to: row) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            CoverImage(id: row.coverId, size: .small, corner: 8)
+                                .frame(width: 40, height: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                    .lineLimit(1)
+                                Text("\(row.trackCount) 首")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                            Spacer(minLength: 0)
+                            if busy == row.id {
+                                ProgressView().tint(TF.ink)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy != nil)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("加入歌单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func load() async {
+        do {
+            let response = try await APIClient.shared.playlistsWeb()
+            // 同步来的和榜单存下来的歌单只能看，不能往里加。
+            lists = response.playlists.filter { $0.readOnly != true && $0.kind == nil }
+            errorText = nil
+        } catch {
+            errorText = "歌单没取到：\(error.localizedDescription)"
+        }
+    }
+
+    private func add(to row: PlaylistInfo) async {
+        guard let song = player.current else { return }
+        busy = row.id
+        defer { busy = nil }
+        do {
+            _ = try await APIClient.shared.addToList(
+                id: row.id,
+                trackId: player.currentOnlineKey == nil ? song.id : nil,
+                online: player.currentOnlineKey,
+                title: song.title,
+                artist: song.artist
+            )
+            dismiss()
+        } catch {
+            errorText = "没加进去：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - 切换输出
+
+/// 把正在放的这一队交给一台音箱或电视接着放。
+struct OutputPickerSheet: View {
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var devices: [OutputDevice] = []
+    @State private var errorText: String?
+    @State private var busy: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+
+                HStack(spacing: 10) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.stone)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本机")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                        Text("现在就在这台设备上放")
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink3)
+                    }
+                }
+
+                ForEach(devices) { device in
+                    Button {
+                        Task { await hand(to: device) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: device.isSpeaker ? "hifispeaker" : "tv")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(device.online ? TF.ink2 : TF.ink3)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(device.online ? TF.ink : TF.ink3)
+                                    .lineLimit(1)
+                                Text(device.nowPlayingLine ?? device.statusLine)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            if busy == device.id {
+                                ProgressView().tint(TF.ink)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy != nil || !device.online || player.current == nil)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("播放到")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func load() async {
+        do {
+            devices = try await APIClient.shared.outputs().all
+            errorText = nil
+        } catch {
+            errorText = "设备没取到：\(error.localizedDescription)"
+        }
+    }
+
+    private func hand(to device: OutputDevice) async {
+        guard let body = player.handoffRequest(to: device) else {
+            errorText = "现在没有歌可以交过去"
+            return
+        }
+        busy = device.id
+        defer { busy = nil }
+        do {
+            _ = try await APIClient.shared.handoff(body)
+            dismiss()
+        } catch {
+            errorText = "没交过去：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - 热评
+
+/// 这首歌的热评。取不到就是空页，不算错误。
+struct CommentsSheet: View {
+
+    let items: [CommentItem]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if items.isEmpty {
+                    Text("这首歌暂无热评")
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink3)
+                }
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.text)
+                            .font(.system(size: 15))
+                            .foregroundStyle(TF.ink)
+                        HStack(spacing: 8) {
+                            Text(item.user)
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                            if let likes = item.likes, likes > 0 {
+                                Text("赞 \(likes)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("热评")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

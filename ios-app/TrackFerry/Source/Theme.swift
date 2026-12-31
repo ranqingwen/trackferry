@@ -30,6 +30,8 @@ enum TF {
     static let stoneHi = Color(hex: 0xF8D781)
     static let stoneDeep = Color(hex: 0xB99342)
     static let teal = Color(hex: 0x8FD3D6)
+    /// 进度条已播段的尾巴颜色（青 → 蜜桃）。
+    static let peach = Color(hex: 0xFFC2A4)
     static let ok = Color(hex: 0x9FE0B4)
     static let bad = Color(hex: 0xFF8D78)
     static let heart = Color(hex: 0xEC6A5C)
