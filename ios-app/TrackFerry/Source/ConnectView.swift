@@ -1,85 +1,184 @@
 import SwiftUI
+import UIKit
 
-/**
- * 第一次打开时问一句服务器在哪，之后就再也不出现。
- *
- * 只有一台自己的服务，没有账号也没有注册，所以这里只做一件事：确认地址通，然后交出去。
- * 与安卓端的 `ConnectActivity.kt` 一致。
- */
+/// 连接页：先填服务器地址探活，再输密码换设备令牌。
+///
+/// 两步走是因为 `ping` 不需要任何凭据 —— 先确认「地址对不对、是不是同一台机器」，
+/// 再让用户输密码；服务端有家庭成员时（`multi_user`）登录页才显示用户名框。
 struct ConnectView: View {
-    @ObservedObject var shell: Shell
-    @State private var input = ""
-    @State private var checking = false
-    @State private var status = ""
-    @FocusState private var focused: Bool
 
-    private let failedText = "连不上。确认地址、端口，以及手机和它在同一个网络里。"
+    /// 登录成功后的回调，交给入口去切到曲库。
+    let onConnected: () -> Void
+
+    private enum Step { case address, login }
+
+    @State private var step: Step = .address
+    @State private var address = ""
+    @State private var username = ""
+    @State private var password = ""
+    /// 服务端已添加家庭成员，登录必须带用户名。
+    @State private var needsUsername = false
+    @State private var serverName = ""
+    @State private var serverVersion = ""
+    @State private var isWorking = false
+    @State private var errorText: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 48)
-            Text("连接你的 TrackFerry")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(INK)
-            TextField("例如 10.10.1.18:18561", text: $input)
-                .font(.system(size: 17))
-                .foregroundStyle(INK)
-                .keyboardType(.URL)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.go)
-                .focused($focused)
-                .onSubmit { attempt() }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(INK.opacity(0.25), lineWidth: 1)
-                )
-                .padding(.top, 16)
-            Button {
-                attempt()
-            } label: {
-                Text("连接")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(PAGE)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(INK.clipShape(RoundedRectangle(cornerRadius: 12)))
-            }
-            .padding(.top, 16)
-            .disabled(checking)
-            HStack(spacing: 10) {
-                if checking {
-                    ProgressView().tint(INK)
+        NavigationStack {
+            VStack(spacing: 24) {
+                header
+
+                if step == .address {
+                    addressForm
+                } else {
+                    loginForm
                 }
-                Text(status)
-                    .font(.system(size: 13))
-                    .foregroundStyle(INK.opacity(0.7))
+
+                if let errorText {
+                    Text(errorText)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+
+                Spacer()
             }
-            .padding(.top, 10)
-            Spacer()
+            .padding(24)
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .padding(.horizontal, 32)
-        .padding(.bottom, 32)
-        .background(PAGE.ignoresSafeArea())
-        .onAppear { focused = true }
     }
 
-    private func attempt() {
-        guard !checking else { return }
-        guard let base = Server.normalize(input) else {
-            status = failedText
-            return
+    // MARK: - 组件
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "ferry.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(Color.accentColor)
+            Text("TrackFerry")
+                .font(.title2.weight(.semibold))
+            Text(step == .address ? "先告诉它你的服务器在哪" : serverName)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
-        checking = true
-        status = "正在连接…"
-        Task { @MainActor in
-            let ok = await Server.reachable(base)
-            checking = false
-            if ok {
-                shell.connect(base)
-            } else {
-                status = failedText
+        .padding(.top, 32)
+    }
+
+    private var addressForm: some View {
+        VStack(spacing: 16) {
+            TextField("10.10.1.18:18561", text: $address)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .padding(14)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Button {
+                Task { await probe() }
+            } label: {
+                if isWorking {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    Text("下一步").frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || isWorking)
+        }
+    }
+
+    private var loginForm: some View {
+        VStack(spacing: 16) {
+            if needsUsername {
+                TextField("用户名", text: $username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.username)
+                    .padding(14)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+
+            SecureField("密码", text: $password)
+                .textContentType(.password)
+                .padding(14)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Button {
+                Task { await signIn() }
+            } label: {
+                if isWorking {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    Text("登录").frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(password.isEmpty || isWorking)
+
+            Button("换个地址") {
+                step = .address
+                password = ""
+                errorText = nil
+            }
+            .font(.footnote)
+
+            if !serverVersion.isEmpty {
+                Text("服务端 \(serverVersion)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
         }
     }
+
+    // MARK: - 动作
+
+    /// 第一步：规整地址 → 探活。
+    private func probe() async {
+        isWorking = true
+        errorText = nil
+        do {
+            try APIClient.shared.setBaseURL(address)
+            let ping = try await APIClient.shared.ping()
+            serverName = ping.name
+            serverVersion = ping.version
+            needsUsername = ping.multiUser == true
+            // 已有令牌且还是同一台机器：不用再输密码。
+            if APIClient.shared.isAuthenticated {
+                isWorking = false
+                onConnected()
+                return
+            }
+            step = .login
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isWorking = false
+    }
+
+    /// 第二步：用户名密码换设备令牌。
+    private func signIn() async {
+        isWorking = true
+        errorText = nil
+        do {
+            try await APIClient.shared.login(
+                username: needsUsername ? username : nil,
+                password: password,
+                deviceName: UIDevice.current.name,
+                osVersion: "iOS \(UIDevice.current.systemVersion)",
+                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+            )
+            password = ""
+            onConnected()
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isWorking = false
+    }
+}
+
+#Preview {
+    ConnectView(onConnected: {})
 }

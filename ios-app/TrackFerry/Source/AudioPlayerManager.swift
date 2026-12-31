@@ -1,0 +1,512 @@
+import AVFoundation
+import Combine
+import MediaPlayer
+import UIKit
+
+/// 播放器总管：AVPlayer + 锁屏/灵动岛/耳机线控 + 歌词行跟随。
+///
+/// 专门补 PWA 在 iOS 上补不上的那几件事：
+/// 1. **后台持续播放** —— `AVAudioSession(.playback, policy: .longFormAudio)`，
+///    熄屏、切后台歌不停（PWA 在 Safari 里会被策略掐掉）；
+/// 2. **锁屏封面与进度** —— `MPNowPlayingInfoCenter`；iOS 16.1 的 WebKit 锁屏封面是灰块，
+///    这里用原生层带着鉴权头去取，任何系统版本都显示；
+/// 3. **耳机 / 灵动岛切歌与暂停** —— `MPRemoteCommandCenter`；
+/// 4. **音频中断恢复** —— 来电、闹钟、切到别的 App 之后自己接回去。
+///
+/// 用法：
+/// ```swift
+/// AudioPlayerManager.shared.play(song, queue: songs)   // 播一首，队列跟着给
+/// AudioPlayerManager.shared.togglePlayPause()
+/// ```
+///
+/// 约定：**所有 `@Published` 状态只在主线程写**。播放器自己的观察全部
+/// `receive(on: DispatchQueue.main)`，定时观察器也挂在 `.main` 队列上，
+/// 异步任务（封面、歌词）回来时用 `MainActor.run` 落到主线程。
+///
+/// Info.plist 里要声明 `UIBackgroundModes: [audio]`，否则后台起不来。
+final class AudioPlayerManager: ObservableObject {
+
+    static let shared = AudioPlayerManager()
+
+    // MARK: 对外状态
+
+    @Published private(set) var current: Song?
+    @Published private(set) var isPlaying = false
+    /// 正在缓冲：转圈的时候用。
+    @Published private(set) var isBuffering = false
+    /// 当前播放位置，秒。
+    @Published private(set) var position: Double = 0
+    /// 这首歌多长，秒。还没读到时长之前是 0。
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var queue: [Song] = []
+    @Published private(set) var lyrics: [LyricLine] = []
+    /// 当前唱到第几行；没歌词或还没到第一句时是 nil。
+    @Published private(set) var currentLineIndex: Int?
+    /// 出错时给用户看的一句话；播下一首成功后清掉。
+    @Published private(set) var error: String?
+    /// 音质档位，默认原文件。改了之后要重新 `play` 才会生效。
+    @Published var quality: StreamQuality = .original
+
+    // MARK: 内部
+
+    private let player = AVPlayer()
+    private let api = APIClient.shared
+
+    private var timeObserver: Any?
+    /// 跟当前 `AVPlayerItem` 绑定的观察，换歌时整体取消。
+    private var itemCancellables = Set<AnyCancellable>()
+    /// 跟播放器本身绑定的观察（timeControlStatus）。
+    private var playerCancellables = Set<AnyCancellable>()
+    /// 全局通知（中断、路由变化）。
+    private var notificationCancellables = Set<AnyCancellable>()
+
+    private var remoteCommandsInstalled = false
+    private var remoteTargets: [Any] = []
+
+    private var artworkTask: Task<Void, Never>?
+    private var lyricsTask: Task<Void, Never>?
+    private var artwork: MPMediaItemArtwork?
+
+    /// 中断（来电等）之前是不是在放 —— 决定中断结束后要不要自己接回去。
+    private var wasPlayingBeforeInterruption = false
+    /// 锁屏信息上一次写进去的位置；状态变了要强制重写，位置只挪了一点就不写。
+    private var lastReportedPosition: Double = -1
+
+    private init() {
+        observePlayer()
+        observeSessionNotifications()
+        addTimeObserver()
+        installRemoteCommands()
+    }
+
+    // MARK: - 播放控制
+
+    /// 播一首歌。给了 `queue` 就把它当播放队列，播完自动接下一首。
+    func play(_ song: Song, queue: [Song]? = nil) {
+        if let queue {
+            self.queue = queue
+        } else if !self.queue.contains(where: { $0.id == song.id }) {
+            self.queue = [song]
+        }
+
+        guard let url = try? api.streamURL(ref: APIClient.ref(for: song), quality: quality) else {
+            error = "拼不出播放地址"
+            return
+        }
+
+        activateSession()
+
+        // ⚠ 关键：播放流要 Bearer 令牌，而 AVPlayer 不会自己带请求头。
+        // 不包这一层，服务端一律 401。
+        let asset = AVURLAsset(
+            url: url,
+            options: ["AVURLAssetHTTPHeaderFieldsKey": api.authHeaders]
+        )
+        let item = AVPlayerItem(asset: asset)
+
+        observe(item)
+        player.replaceCurrentItem(with: item)
+
+        current = song
+        position = 0
+        duration = 0
+        lastReportedPosition = -1
+        lyrics = []
+        currentLineIndex = nil
+        error = nil
+
+        player.play()
+        refreshNowPlaying(force: true)
+        updateRemoteCommandAvailability()
+        loadArtwork(for: song)
+        loadLyrics(for: song)
+    }
+
+    func pause() {
+        player.pause()
+        refreshNowPlaying(force: true)
+    }
+
+    func resume() {
+        guard player.currentItem != nil else { return }
+        activateSession()
+        player.play()
+        refreshNowPlaying(force: true)
+    }
+
+    func togglePlayPause() {
+        isPlaying ? pause() : resume()
+    }
+
+    /// 跳到某个位置，秒。
+    func seek(to seconds: Double) {
+        guard player.currentItem != nil else { return }
+        let target = max(0, min(seconds, duration > 0 ? duration : seconds))
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) { [weak self] _ in
+            // completion 不在主线程上。
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.position = target
+                self.updateCurrentLine()
+                self.refreshNowPlaying(force: true)
+            }
+        }
+    }
+
+    /// 停止并清空：锁屏、灵动岛、远端命令全部收掉，音频会话也放掉，不白占。
+    func stop() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        itemCancellables.removeAll()
+        artworkTask?.cancel()
+        lyricsTask?.cancel()
+        artwork = nil
+
+        current = nil
+        isPlaying = false
+        isBuffering = false
+        position = 0
+        duration = 0
+        lyrics = []
+        currentLineIndex = nil
+        lastReportedPosition = -1
+
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        updateRemoteCommandAvailability()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // MARK: - 队列
+
+    /// 队列里当前这首歌的下标。
+    var currentIndex: Int? {
+        guard let current else { return nil }
+        return queue.firstIndex { $0.id == current.id }
+    }
+
+    var hasNext: Bool {
+        guard let index = currentIndex else { return false }
+        return index + 1 < queue.count
+    }
+
+    var hasPrevious: Bool {
+        guard let index = currentIndex else { return false }
+        return index > 0
+    }
+
+    func next() {
+        guard let index = currentIndex, index + 1 < queue.count else {
+            // 队尾了：停在末尾，位置归零，等用户再点。
+            player.pause()
+            seek(to: 0)
+            return
+        }
+        play(queue[index + 1])
+    }
+
+    /// 上一首。播了超过 3 秒就先回到本曲开头 —— 和系统播放器的手感一致。
+    func previous() {
+        if position > 3 {
+            seek(to: 0)
+            return
+        }
+        guard let index = currentIndex, index > 0 else {
+            seek(to: 0)
+            return
+        }
+        play(queue[index - 1])
+    }
+
+    // MARK: - 音频会话（后台播放）
+
+    /// `.longFormAudio` 是长音频（音乐、有声书）专用策略，配合
+    /// `UIBackgroundModes: audio` 才能在熄屏后继续放。
+    private func activateSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try session.setActive(true)
+        } catch {
+            self.error = "音频会话起不来：\(error.localizedDescription)"
+        }
+    }
+
+    private func observeSessionNotifications() {
+        let center = NotificationCenter.default
+
+        // 来电、闹钟、另一个 App 抢走了音频。
+        center.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                self?.handleInterruption(note)
+            }
+            .store(in: &notificationCancellables)
+
+        // 耳机拔掉、切到别的输出设备。
+        center.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                self?.handleRouteChange(note)
+            }
+            .store(in: &notificationCancellables)
+    }
+
+    private func handleInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+
+        switch type {
+        case .began:
+            // 系统已经替我们停了，这里只要记下「本来在放」。
+            wasPlayingBeforeInterruption = isPlaying
+            player.pause()
+            refreshNowPlaying(force: true)
+
+        case .ended:
+            let raw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: raw)
+            // 只有系统说「可以恢复」且中断前确实在放，才接回去。
+            guard options.contains(.shouldResume), wasPlayingBeforeInterruption else { return }
+            wasPlayingBeforeInterruption = false
+            resume()
+
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        // 耳机被拔掉：不该从扬声器继续吵人，暂停。
+        if reason == .oldDeviceUnavailable {
+            pause()
+        }
+    }
+
+    // MARK: - 观察
+
+    private func observePlayer() {
+        player.publisher(for: \.timeControlStatus)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self else { return }
+                self.isPlaying = status == .playing
+                self.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                // 播放/暂停变了，锁屏上的「在放/停着」必须立刻跟上，不能被进度节流吃掉。
+                self.refreshNowPlaying(force: true)
+            }
+            .store(in: &playerCancellables)
+    }
+
+    private func observe(_ item: AVPlayerItem) {
+        itemCancellables.removeAll()
+
+        item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self else { return }
+                if status == .failed {
+                    self.error = item.error?.localizedDescription ?? "这首歌放不出来"
+                    self.isBuffering = false
+                }
+            }
+            .store(in: &itemCancellables)
+
+        item.publisher(for: \.duration)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] time in
+                guard let self, time.isNumeric, time.seconds.isFinite else { return }
+                self.duration = time.seconds
+                self.refreshNowPlaying(force: true)
+            }
+            .store(in: &itemCancellables)
+
+        // 播完了接下一首。
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.next()
+            }
+            .store(in: &itemCancellables)
+    }
+
+    /// 每 0.5 秒回来一次：更新进度、歌词行，顺带按需刷新锁屏。
+    private func addTimeObserver() {
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            guard let self, self.player.currentItem != nil else { return }
+            let seconds = time.seconds
+            guard seconds.isFinite, seconds >= 0 else { return }
+            self.position = seconds
+            self.updateCurrentLine()
+            // 锁屏进度一秒写一次就够，写太勤白白耗电。
+            if abs(seconds - self.lastReportedPosition) >= 1 {
+                self.refreshNowPlaying()
+            }
+        }
+    }
+
+    // MARK: - 歌词
+
+    private func loadLyrics(for song: Song) {
+        lyricsTask?.cancel()
+        lyricsTask = Task { [weak self] in
+            guard let self else { return }
+            let lines = (try? await self.api.lyrics(trackID: song.id)) ?? []
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                // 歌已经换了就别把上一首的词盖上来。
+                guard self.current?.id == song.id else { return }
+                self.lyrics = lines
+                self.updateCurrentLine()
+            }
+        }
+    }
+
+    /// 找到「最后一个开始时间 ≤ 当前时刻」的那一行。二分，歌词长也不卡。
+    private func updateCurrentLine() {
+        guard !lyrics.isEmpty else {
+            currentLineIndex = nil
+            return
+        }
+        let now = Int(position * 1000)
+        var low = 0
+        var high = lyrics.count - 1
+        var found: Int?
+
+        while low <= high {
+            let mid = (low + high) / 2
+            if lyrics[mid].at <= now {
+                found = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+
+        if found != currentLineIndex {
+            currentLineIndex = found
+        }
+    }
+
+    // MARK: - 锁屏 / 灵动岛
+
+    /// - Parameter force: 播放状态、时长、封面变了必须立刻重写；
+    ///   只是位置挪了一点点就可以按一秒一档节流。
+    private func refreshNowPlaying(force: Bool = false) {
+        guard let song = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        if !force && lastReportedPosition >= 0 && abs(position - lastReportedPosition) < 1 {
+            return
+        }
+        lastReportedPosition = position
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: song.title,
+            MPMediaItemPropertyArtist: song.artist,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
+        ]
+        if let album = song.album {
+            info[MPMediaItemPropertyAlbumTitle] = album
+        }
+        if duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // 「上一首」键在播过 3 秒之后才可用，位置每秒都在变，顺手跟着刷新。
+        updateRemoteCommandAvailability()
+    }
+
+    /// 封面要带鉴权头去取，取到就写进 Now Playing —— iOS 16.1 的 WebKit 锁屏封面是灰块，
+    /// 原生层兜这一下，任何系统版本都显示。
+    private func loadArtwork(for song: Song) {
+        artworkTask?.cancel()
+        artwork = nil
+
+        guard let id = song.cover ?? song.albumId,
+              let url = try? api.coverURL(id: id, size: .medium) else { return }
+
+        artworkTask = Task { [weak self] in
+            guard let self else { return }
+            var request = URLRequest(url: url)
+            for (field, value) in self.api.authHeaders {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+            guard let (data, _) = try? await URLSession.shared.data(for: request),
+                  !Task.isCancelled,
+                  let image = UIImage(data: data) else { return }
+
+            let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            await MainActor.run {
+                guard self.current?.id == song.id else { return }
+                self.artwork = art
+                self.refreshNowPlaying(force: true)
+            }
+        }
+    }
+
+    // MARK: - 远端命令（耳机线控 / 灵动岛 / 控制中心）
+
+    /// 只装一次。
+    private func installRemoteCommands() {
+        guard !remoteCommandsInstalled else { return }
+        remoteCommandsInstalled = true
+
+        let center = MPRemoteCommandCenter.shared()
+
+        remoteTargets.append(center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        })
+        remoteTargets.append(center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        })
+        remoteTargets.append(center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        })
+        remoteTargets.append(center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.next() }
+            return .success
+        })
+        remoteTargets.append(center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.previous() }
+            return .success
+        })
+        remoteTargets.append(center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in self?.seek(to: event.positionTime) }
+            return .success
+        })
+
+        // 拖进度条由 changePlaybackPositionCommand 负责，这两个按着不用。
+        center.seekForwardCommand.isEnabled = false
+        center.seekBackwardCommand.isEnabled = false
+
+        updateRemoteCommandAvailability()
+    }
+
+    private func updateRemoteCommandAvailability() {
+        guard remoteCommandsInstalled else { return }
+        let center = MPRemoteCommandCenter.shared()
+        let hasSong = current != nil
+        center.playCommand.isEnabled = hasSong
+        center.pauseCommand.isEnabled = hasSong
+        center.togglePlayPauseCommand.isEnabled = hasSong
+        center.changePlaybackPositionCommand.isEnabled = hasSong
+        center.nextTrackCommand.isEnabled = hasNext
+        // 播了 3 秒以上，「上一首」键是「回到开头」，所以也是可用的。
+        center.previousTrackCommand.isEnabled = hasPrevious || position > 3
+    }
+}

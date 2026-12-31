@@ -1,0 +1,426 @@
+import Foundation
+import Security
+
+// MARK: - 枚举
+
+/// 音质档位。`original` 是原文件，其余三档服务端会转码。
+enum StreamQuality: String, CaseIterable {
+    case original
+    case q320 = "320"
+    case q192 = "192"
+    case q128 = "128"
+}
+
+/// 转码目标。省略时保持原格式。
+enum StreamCodec: String {
+    case mp3
+    case aac
+}
+
+/// 封面尺寸。
+enum CoverSize: String {
+    case small = "160"
+    case medium = "600"
+    case large = "1024"
+}
+
+/// 一次全量同步拼出来的完整镜像。
+struct LibrarySnapshot {
+    /// 这份镜像覆盖到的曲库版本号，下次增量同步当 `since` 用。
+    var version: Int64
+    var tracks: [Song]
+    var albums: [Album]
+    var artists: [Artist]
+    var playlists: [Playlist]
+}
+
+// MARK: - 客户端
+
+/// TrackFerry 原生客户端通道（`/api/client/v1`）的唯一出入口。
+///
+/// 鉴权方式是**设备专属 Bearer Token**：登录一次换一枚长期令牌，之后每个请求带
+/// `Authorization: Bearer <token>`。令牌服务端只存哈希、也只在颁发时返回一次，
+/// 所以拿到就写进钥匙串。
+///
+/// 播放流和封面走同一个鉴权，但 `AVPlayer` 不会自己带请求头 —— 用 `authHeaders`
+/// 配 `AVURLAsset(url:options:["AVURLAssetHTTPHeaderFieldsKey": …])` 包一层。
+final class APIClient {
+
+    static let shared = APIClient()
+
+    private enum Keys {
+        static let baseURL = "trackferry.baseURL"
+        static let serverId = "trackferry.serverId"
+        static let token = "trackferry.token"
+    }
+
+    /// 原生客户端通道的固定前缀，挂在主端口 18561 上。
+    private static let apiPrefix = "api/client/v1"
+
+    private let session: URLSession
+    private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
+
+    /// 当前连接配置。改了之后所有方法都用新地址。
+    private(set) var config: ServerConfig?
+
+    /// 是否已经拿到令牌、可以调需要鉴权的接口。
+    var isAuthenticated: Bool { config?.token?.isEmpty == false }
+
+    private init() {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 15
+        configuration.waitsForConnectivity = true
+        session = URLSession(configuration: configuration)
+
+        decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+
+        // 启动时把上次存的地址和令牌捞回来。
+        if let base = UserDefaults.standard.string(forKey: Keys.baseURL), !base.isEmpty {
+            config = ServerConfig(
+                baseURL: base,
+                token: Keychain.read(Keys.token),
+                serverId: UserDefaults.standard.string(forKey: Keys.serverId)
+            )
+        }
+    }
+
+    // MARK: 地址
+
+    /// 把用户敲进来的东西理成一个 base：允许只填主机、允许带端口、允许已经粘了整条网址，
+    /// 也允许漏掉协议 —— 局域网里没有证书是常态，一律补成 http。
+    ///
+    /// 与安卓端的 `Server.kt` 和旧套壳版 `Server.swift` 的 `normalize` 规则一致。
+    static func normalizeBase(_ raw: String) -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.lowercased().hasPrefix("http://") && !text.lowercased().hasPrefix("https://") {
+            text = "http://" + text
+        }
+        guard let url = URL(string: text), let host = url.host, !host.isEmpty else { return nil }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return "\(url.scheme ?? "http")://\(host)\(port)"
+    }
+
+    /// 换服务器地址。令牌先留着，等 `ping` 核对完 `server_id` 再决定要不要清。
+    func setBaseURL(_ base: String) throws {
+        guard let normalized = Self.normalizeBase(base) else { throw APIError.badURL(base) }
+        config = ServerConfig(baseURL: normalized, token: config?.token, serverId: config?.serverId)
+        UserDefaults.standard.set(normalized, forKey: Keys.baseURL)
+    }
+
+    // MARK: 探活与登录
+
+    /// 免登录探活，顺带做防串服校验。**不用**带令牌。
+    ///
+    /// `multiUser` 为 true 时说明服务端有家庭成员，登录页要显示用户名框。
+    func ping() async throws -> PingResponse {
+        let response: PingResponse = try await send(request(try url("ping")), as: PingResponse.self)
+
+        // 换了机器就把旧令牌和旧 server_id 作废，不然会把 A 机的令牌发给 B 机。
+        if let known = config?.serverId, known != response.serverId {
+            clearToken()
+        }
+        config?.serverId = response.serverId
+        UserDefaults.standard.set(response.serverId, forKey: Keys.serverId)
+        return response
+    }
+
+    /// 用用户名和密码换一枚设备专属令牌，并立刻落盘。
+    ///
+    /// - Parameter username: 只有管理员时可省略；有家庭成员后服务端会返回 400。
+    @discardableResult
+    func login(
+        username: String? = nil,
+        password: String,
+        deviceName: String,
+        osVersion: String? = nil,
+        appVersion: String? = nil
+    ) async throws -> AuthTokenResponse {
+
+        struct Body: Encodable {
+            let username: String?
+            let password: String
+            let deviceName: String
+            let platform: String
+            let osVersion: String?
+            let appVersion: String?
+        }
+
+        let body = Body(
+            username: username?.isEmpty == true ? nil : username,
+            password: password,
+            deviceName: deviceName,
+            platform: "phone",
+            osVersion: osVersion,
+            appVersion: appVersion
+        )
+        var req = try request(try url("auth"), method: "POST")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let response: AuthTokenResponse = try await send(req, as: AuthTokenResponse.self, tokenExpiredOn401: false)
+
+        guard var current = config else { throw APIError.notConfigured }
+        current.token = response.token
+        current.serverId = response.serverId
+        config = current
+        Keychain.save(response.token, for: Keys.token)
+        UserDefaults.standard.set(response.serverId, forKey: Keys.serverId)
+        return response
+    }
+
+    /// 当前设备所属的用户身份与权限。
+    func me() async throws -> ClientMeResponse {
+        try await send(request(try url("me")), as: ClientMeResponse.self)
+    }
+
+    /// 丢掉令牌。地址保留，下次要重新登录。
+    func logout() {
+        clearToken()
+    }
+
+    // MARK: 曲库
+
+    /// 按曲库版本号增量或全量同步。
+    ///
+    /// - Parameters:
+    ///   - since: 本机持有的版本号。传 0 会得到一次全量同步。
+    ///   - cursor: 全量同步的分页游标，第一页传 0。
+    func syncLibrary(since: Int64 = 0, limit: Int = 500, cursor: Int64 = 0) async throws -> LibrarySyncResponse {
+        let endpoint = try url("library/sync", query: [
+            URLQueryItem(name: "since", value: String(since)),
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 1000))),
+            URLQueryItem(name: "cursor", value: String(cursor)),
+        ])
+        return try await send(request(endpoint), as: LibrarySyncResponse.self)
+    }
+
+    /// 把整座曲库拉全：翻完所有分页，拼成一份完整镜像。
+    ///
+    /// `albums` 和 `artists` 服务端只在**全量第一页**给出，所以只取第一页的，别累加。
+    func fetchFullLibrary(limit: Int = 500) async throws -> LibrarySnapshot {
+        var snapshot = LibrarySnapshot(version: 0, tracks: [], albums: [], artists: [], playlists: [])
+        var cursor: Int64 = 0
+        var isFirstPage = true
+
+        while true {
+            let page = try await syncLibrary(since: 0, limit: limit, cursor: cursor)
+            snapshot.tracks += page.tracks
+            snapshot.playlists += page.playlists
+            snapshot.version = page.version
+
+            if isFirstPage {
+                snapshot.albums = page.albums
+                snapshot.artists = page.artists
+                isFirstPage = false
+            }
+
+            guard page.hasMore else { break }
+            // 游标没往前走就是服务端不想让我们再翻了，停下来，别死循环。
+            guard page.nextCursor > cursor else { break }
+            cursor = page.nextCursor
+        }
+        return snapshot
+    }
+
+    // MARK: 歌单
+
+    /// 歌单列表。字段形状是 `PlaylistInfo`（`guid` / `trackCount`），
+    /// 和同步接口里的 `Playlist`（`id` / `count`）不是一套，别混。
+    func playlists() async throws -> [PlaylistInfo] {
+        struct Response: Decodable { let playlists: [PlaylistInfo] }
+        let response: Response = try await send(request(try url("playlists")), as: Response.self)
+        return response.playlists
+    }
+
+    /// 歌单详情。要按原顺序播就用返回的 `entries`，`tracks` 只有曲库歌。
+    func playlist(id: String) async throws -> PlaylistDetail {
+        try await send(
+            request(try url("playlists/\(encodePathComponent(id))")),
+            as: PlaylistDetail.self
+        )
+    }
+
+    // MARK: 播放流与封面
+
+    /// 曲目引用：曲库歌是 `track:42`，线上歌是 `online:<key>`。
+    static func ref(for song: Song) -> String { "track:\(song.id)" }
+    static func ref(online key: String) -> String { "online:\(key)" }
+
+    /// 在线播放流的地址。带 `Range`、ETag 和转码支持。
+    ///
+    /// **这个地址不能直接喂给 `AVPlayer`**，得先包一层带上鉴权头：
+    ///
+    /// ```swift
+    /// let asset = AVURLAsset(
+    ///     url: try APIClient.shared.streamURL(ref: ref),
+    ///     options: ["AVURLAssetHTTPHeaderFieldsKey": APIClient.shared.authHeaders]
+    /// )
+    /// player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+    /// ```
+    func streamURL(ref: String, quality: StreamQuality = .original, codec: StreamCodec? = nil) throws -> URL {
+        var query = [URLQueryItem(name: "quality", value: quality.rawValue)]
+        if let codec { query.append(URLQueryItem(name: "codec", value: codec.rawValue)) }
+        return try url("stream/\(encodePathComponent(ref))", query: query)
+    }
+
+    /// 离线下载的地址。参数和播放流一样，响应多一个 `Content-Disposition`。
+    func downloadURL(ref: String, quality: StreamQuality = .original, codec: StreamCodec? = nil) throws -> URL {
+        var query = [URLQueryItem(name: "quality", value: quality.rawValue)]
+        if let codec { query.append(URLQueryItem(name: "codec", value: codec.rawValue)) }
+        return try url("download/\(encodePathComponent(ref))", query: query)
+    }
+
+    /// 封面地址。`id` 取自 `Song.cover` / `Album.cover` / `PlaylistInfo.coverId`。
+    /// 拉图时同样要带 `authHeaders`。
+    func coverURL(id: String, size: CoverSize = .medium) throws -> URL {
+        try url("cover/\(encodePathComponent(id))", query: [URLQueryItem(name: "size", value: size.rawValue)])
+    }
+
+    /// 鉴权请求头。给 `AVURLAsset` 和 `URLRequest` 用。
+    var authHeaders: [String: String] {
+        guard let token = config?.token, !token.isEmpty else { return [:] }
+        return ["Authorization": "Bearer \(token)"]
+    }
+
+    // MARK: 歌词
+
+    /// 曲库歌曲的歌词，已解析成按时间排好的行。
+    func lyrics(trackID: Int64) async throws -> [LyricLine] {
+        let payload: LyricsPayload = try await send(
+            request(try url("tracks/\(trackID)/lyrics")),
+            as: LyricsPayload.self
+        )
+        return LRCParser.parse(payload.lyrics, offsetMs: payload.offsetMs ?? 0)
+    }
+
+    /// 线上歌曲的歌词。
+    func lyrics(online key: String) async throws -> [LyricLine] {
+        let payload: LyricsPayload = try await send(
+            request(try url("lyrics", query: [URLQueryItem(name: "online", value: key)])),
+            as: LyricsPayload.self
+        )
+        return LRCParser.parse(payload.lyrics, offsetMs: payload.offsetMs ?? 0)
+    }
+
+    // MARK: - 内部
+
+    /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
+    private func url(_ path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard let base = config?.baseURL else { throw APIError.notConfigured }
+        guard let url = URL(string: base + "/" + Self.apiPrefix + "/" + path) else {
+            throw APIError.badURL(path)
+        }
+        guard !query.isEmpty else { return url }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw APIError.badURL(path)
+        }
+        components.queryItems = query
+        guard let resolved = components.url else { throw APIError.badURL(path) }
+        return resolved
+    }
+
+    /// 路径片段里可能带 `:`（`online:<key>`）和 `/`（线上 key 常是 base64），
+    /// 单独编码一次。`urlPathAllowed` 本身是放行 `/` 的，这里得把它摘掉，
+    /// 不然片段里的斜杠会被当成路径分隔符，服务端就取不到完整的 ref。
+    private func encodePathComponent(_ raw: String) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+    }
+
+    private func request(_ url: URL, method: String = "GET") -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        for (field, value) in authHeaders {
+            req.setValue(value, forHTTPHeaderField: field)
+        }
+        return req
+    }
+
+    /// - Parameter tokenExpiredOn401: 平时 401 就是「令牌失效」，回登录页重换；
+    ///   但登录接口本身的 401 是「密码不对」，得让服务端那句中文原样透出来。
+    private func send<T: Decodable>(_ req: URLRequest, as type: T.Type, tokenExpiredOn401: Bool = true) async throws -> T {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("不是 HTTP 响应")
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 && tokenExpiredOn401 { throw APIError.unauthorized }
+            let body = try? decoder.decode(APIErrorResponse.self, from: data)
+            throw APIError.http(
+                status: http.statusCode,
+                code: body?.error ?? "http_\(http.statusCode)",
+                message: body?.message ?? "服务端返回 \(http.statusCode)"
+            )
+        }
+
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding(String(describing: type))
+        }
+    }
+
+    private func clearToken() {
+        config?.token = nil
+        config?.serverId = nil
+        Keychain.delete(Keys.token)
+        UserDefaults.standard.removeObject(forKey: Keys.serverId)
+    }
+}
+
+// MARK: - 钥匙串
+
+/// 令牌只往钥匙串放，不进 UserDefaults。
+enum Keychain {
+
+    private static let service = "trackferry.client"
+
+    static func save(_ value: String, for account: String) {
+        guard let data = value.data(using: .utf8) else { return }
+        delete(account)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func read(_ account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete(_ account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}

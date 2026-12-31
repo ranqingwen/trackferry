@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    paths: ["ios-app/**"]
+    paths: ["ios-app/**", "ios-app-shell/**"]
   schedule:
     - cron: "0 18 * * *"
 
@@ -41,18 +41,21 @@ jobs:
       matrix:
         include:
           - name: main
+            dir: ios-app
             scheme: TrackFerry
             bundle: app.trackferry.ios
             product: TrackFerry
             cond: TF_NPS_OFF
             ent: "0"
           - name: troll
+            dir: ios-app
             scheme: TrackFerry
             bundle: app.trackferry.ios.t
             product: TrackFerryT
             cond: TF_NPS_OFF
             ent: "1"
           - name: probe
+            dir: ios-app-shell
             scheme: Probe
             bundle: app.trackferry.probe
             product: TFProbe
@@ -72,11 +75,11 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
           brew install xcodegen || brew link --overwrite xcodegen
-          cd ios-app && xcodegen
+          cd ${{ matrix.dir }} && xcodegen
 
       - name: 构建（免签名）
         run: |
-          cd ios-app
+          cd ${{ matrix.dir }}
           xcodebuild -project TrackFerry.xcodeproj \
             -scheme '${{ matrix.scheme }}' \
             -configuration Release \
@@ -96,7 +99,7 @@ jobs:
       - name: 写入应用身份（ad-hoc 签名）
         if: matrix.ent == '1'
         run: |
-          cd ios-app
+          cd ${{ matrix.dir }}
           APP="build/Build/Products/Release-iphoneos/${{ matrix.product }}.app"
           cat > ent.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -116,9 +119,9 @@ jobs:
 
       - name: 打成 ipa
         run: |
-          mkdir -p ios-app/Payload
-          cp -R "ios-app/build/Build/Products/Release-iphoneos/${{ matrix.product }}.app" ios-app/Payload/
-          cd ios-app
+          mkdir -p ${{ matrix.dir }}/Payload
+          cp -R "${{ matrix.dir }}/build/Build/Products/Release-iphoneos/${{ matrix.product }}.app" ${{ matrix.dir }}/Payload/
+          cd ${{ matrix.dir }}
           rm -rf build
           # 写了身份的包保留 _CodeSignature，TrollStore 会在此基础上重签；裸包不需要。
           if [ "${{ matrix.ent }}" != "1" ]; then rm -rf Payload/_CodeSignature; fi
@@ -127,5 +130,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: TrackFerry-ipa-${{ matrix.name }}
-          path: ios-app/${{ matrix.product }}-unsigned.ipa
+          path: ${{ matrix.dir }}/${{ matrix.product }}-unsigned.ipa
           if-no-files-found: error
