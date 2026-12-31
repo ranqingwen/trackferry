@@ -6,7 +6,7 @@ struct MoreView: View {
     @State private var opened: MoreRoute?
 
     private let entries: [MoreRoute] = [
-        .charts, .online, .speakers, .tv, .say, .flow, .ai, .settings
+        .charts, .online, .speakers, .tv, .say, .flow, .announce, .ai, .settings
     ]
 
     var body: some View {
@@ -81,6 +81,11 @@ struct MoreView: View {
             switch route {
             case .charts: ChartsView()
             case .online: OnlineView()
+            case .speakers: SpeakersView()
+            case .tv: TvCastView()
+            case .say: SayView()
+            case .flow: FlowView()
+            case .announce: AnnounceView()
             case .settings: SettingsView()
             default: MorePlaceholderView(route: route)
             }
@@ -88,33 +93,38 @@ struct MoreView: View {
     }
 
     private var voiceOrb: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(
-                        AngularGradient(
-                            colors: [TF.teal, TF.stone, TF.heart, TF.teal],
-                            center: .center
+        Button {
+            opened = .announce
+        } label: {
+            VStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            AngularGradient(
+                                colors: [TF.teal, TF.stone, TF.heart, TF.teal],
+                                center: .center
+                            )
                         )
-                    )
-                    .frame(width: 74, height: 74)
-                    .blur(radius: 14)
-                Circle()
-                    .fill(TF.bg.opacity(0.35))
-                    .frame(width: 60, height: 60)
-                Image(systemName: "waveform")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(TF.ink)
-            }
-            .frame(width: 96, height: 96)
+                        .frame(width: 74, height: 74)
+                        .blur(radius: 14)
+                    Circle()
+                        .fill(TF.bg.opacity(0.35))
+                        .frame(width: 60, height: 60)
+                    Image(systemName: "waveform")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                }
+                .frame(width: 96, height: 96)
 
-            Text("传声")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(TF.ink)
-            Text("说一句话，在家里的音箱上播出来")
-                .font(.system(size: 14))
-                .foregroundStyle(TF.ink2)
+                Text("传声")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                Text("说一句话，在家里的音箱上播出来")
+                    .font(.system(size: 14))
+                    .foregroundStyle(TF.ink2)
+            }
         }
+        .buttonStyle(.plain)
     }
 }
 
@@ -126,6 +136,7 @@ enum MoreRoute: String, Identifiable, Hashable {
     case tv
     case say
     case flow
+    case announce
     case ai
     case settings
 
@@ -139,6 +150,7 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .tv: return "电视和投放"
         case .say: return "怎么说"
         case .flow: return "流转"
+        case .announce: return "传声"
         case .ai: return "AI 模式"
         case .settings: return "设置"
         }
@@ -152,6 +164,7 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .tv: return "配对电视，投放给 DLNA、Chromecast"
         case .say: return "能听懂的口令"
         case .flow: return "每一次点歌怎么走的"
+        case .announce: return "说一句话，在音箱上播出来"
         case .ai: return "让 AI 帮你选歌、放歌"
         case .settings: return "账号、曲库、音源、更新"
         }
@@ -165,6 +178,7 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .tv: return "tv"
         case .say: return "text.bubble"
         case .flow: return "arrow.triangle.branch"
+        case .announce: return "waveform"
         case .ai: return "sparkles"
         case .settings: return "slider.horizontal.3"
         }

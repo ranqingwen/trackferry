@@ -206,6 +206,35 @@ final class AudioPlayerManager: ObservableObject {
         return -Int64(hash % 9_000_000_000_000) - 1
     }
 
+    /// 队列里这一首对应的线上 key；曲库歌是 nil。接力到音箱或电视时要用。
+    func onlineKey(for song: Song) -> String? { onlineKeys[song.id] }
+
+    /// 把当前队列和进度整成一次接力请求。
+    ///
+    /// 没有在放的歌就返回 nil —— 没东西可接力。
+    func handoffRequest(to target: OutputDevice) -> HandoffRequest? {
+        guard let index = currentIndex, queue.indices.contains(index) else { return nil }
+        let items = queue.map { song -> TVRef in
+            if let key = onlineKeys[song.id] {
+                return TVRef(id: nil, online: key, title: song.title, artist: song.artist)
+            }
+            return TVRef(id: song.id, online: nil, title: song.title, artist: song.artist)
+        }
+        return HandoffRequest(
+            targetType: target.isSpeaker ? "speaker" : "tv",
+            targetId: target.id,
+            waitForConfirmation: true,
+            items: items,
+            index: index,
+            positionMs: Int64(max(0, position) * 1000),
+            drift: nil,
+            mode: repeatMode.rawValue,
+            list: nil,
+            playlistId: nil,
+            sessionMs: nil
+        )
+    }
+
     /// 真正起播：拼地址、换 item、刷锁屏、拉封面和歌词。
     private func start(_ song: Song) {
         let onlineKey = onlineKeys[song.id]

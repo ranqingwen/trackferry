@@ -408,6 +408,184 @@ final class APIClient {
         return result.tasks?.first?.status == "existed" ? "existed" : "queued"
     }
 
+    func webPut<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        var req = request(try webURL(path), method: "PUT")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: T.self)
+    }
+
+    // MARK: 输出设备、遥控与接力
+
+    /// 音箱与电视/投屏设备。
+    func outputs() async throws -> OutputsResponse {
+        try await send(request(try url("outputs")), as: OutputsResponse.self)
+    }
+
+    /// 一台电视/投屏设备正在放的队列。`relay` 为 true 时只要正在放的那一首。
+    func outputSnapshot(id: String, relay: Bool = false) async throws -> OutputSnapshot {
+        var query = [URLQueryItem]()
+        if relay { query.append(URLQueryItem(name: "relay", value: "1")) }
+        return try await send(
+            request(try url("outputs/\(encodePathComponent(id))/snapshot", query: query)),
+            as: OutputSnapshot.self
+        )
+    }
+
+    /// 给电视/投屏设备发一条指令，并等它确认。
+    @discardableResult
+    func outputCommand(id: String, _ body: TVCommandBody) async throws -> TVCommandResult {
+        var req = request(try url("outputs/\(encodePathComponent(id))/commands"), method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try encoder.encode(body)
+        req.timeoutInterval = 30
+        return try await send(req, as: TVCommandResult.self)
+    }
+
+    /// 把手机当前的队列和进度交给一台设备接着放。
+    ///
+    /// `wait_for_confirmation` 打开时，音箱要真的响起来才返回；没确认服务端会自己撤回，
+    /// 手机这边继续放，所以这里不用额外兜底。
+    @discardableResult
+    func handoff(_ body: HandoffRequest) async throws -> HandoffResult {
+        var req = request(try url("handoff"), method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try encoder.encode(body)
+        req.timeoutInterval = 30
+        return try await send(req, as: HandoffResult.self)
+    }
+
+    // MARK: 传声
+
+    /// 能传声的音箱，以及现在传不了的原因。
+    func announceTargets() async throws -> AnnounceTargets {
+        try await send(request(try url("announce")), as: AnnounceTargets.self)
+    }
+
+    /// 把一段 WAV 播到选中的音箱上。`volume` 传 nil 或 0 表示用音箱自己的音量。
+    func announce(wav: Data, devices: [String], volume: Int?, chime: Bool = true) async throws -> AnnounceJob {
+        var query = devices.map { URLQueryItem(name: "device", value: $0) }
+        if let volume, volume > 0 { query.append(URLQueryItem(name: "volume", value: String(volume))) }
+        if !chime { query.append(URLQueryItem(name: "chime", value: "0")) }
+        var req = request(try url("announce", query: query), method: "POST")
+        req.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        req.httpBody = wav
+        // 一分钟的话在慢网络上传不完，别按普通请求的 15 秒掐掉。
+        req.timeoutInterval = 150
+        return try await send(req, as: AnnounceJob.self)
+    }
+
+    /// 这次传声在每台音箱上的进度。
+    func announceState(id: String) async throws -> AnnounceJob {
+        try await send(request(try url("announce/\(encodePathComponent(id))")), as: AnnounceJob.self)
+    }
+
+    /// 中途停下还在播的传声。
+    @discardableResult
+    func announceStop(id: String) async throws -> AnnounceJob {
+        try await send(request(try url("announce/\(encodePathComponent(id))"), method: "DELETE"), as: AnnounceJob.self)
+    }
+
+    // MARK: 怎么说（网页端接口）
+
+    /// 识别器认得的所有说法。
+    func intentGuide() async throws -> IntentGuide {
+        try await webGet("intent")
+    }
+
+    /// 一句话会被怎么理解、为什么。
+    func intentExplain(_ text: String) async throws -> IntentReading {
+        struct Body: Encodable { let text: String }
+        return try await webPost("intent", body: Body(text: text))
+    }
+
+    /// 试一句：只走一遍找歌的路，不出声。
+    func routeTry(_ text: String) async throws -> RouteDecision {
+        struct Body: Encodable { let text: String }
+        let response: RouteTryResponse = try await webPost("route/try", body: Body(text: text))
+        return response.route
+    }
+
+    // MARK: 流转（网页端接口）
+
+    /// 最近的点歌记录：谁在哪台音箱上说了什么、最后放了什么。
+    func flowCommands(limit: Int = 50) async throws -> [FlowCommand] {
+        let response: FlowCommandsResponse = try await webGet(
+            "commands",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return response.commands
+    }
+
+    // MARK: 音箱（网页端接口）
+
+    /// 从小米账号重新同步音箱列表。需要管理员。
+    func syncSpeakers() async throws {
+        struct Empty: Encodable {}
+        try await webPostVoid("devices/sync", body: Empty())
+    }
+
+    /// 立体声组合。
+    func stereoPairs() async throws -> StereoPairsResponse {
+        try await webGet("stereo")
+    }
+
+    /// 音乐闹钟。
+    func alarms() async throws -> [AlarmItem] {
+        let response: AlarmsResponse = try await webGet("alarms")
+        return response.alarms
+    }
+
+    /// 让一个闹钟现在就响一次（试铃）。
+    func alarmTest(id: Int64) async throws {
+        struct Empty: Encodable {}
+        try await webPostVoid("alarms/\(id)/test", body: Empty())
+    }
+
+    /// 把正在响的闹钟停掉。
+    func alarmStop(id: Int64) async throws {
+        struct Empty: Encodable {}
+        try await webPostVoid("alarms/\(id)/stop", body: Empty())
+    }
+
+    // MARK: 电视与投放（网页端接口）
+
+    /// 已经配对的电视。
+    func pairedTVs() async throws -> [PairedTV] {
+        let response: PairedTVsResponse = try await webGet("tv/devices")
+        return response.devices
+    }
+
+    /// 用电视屏幕上的配对码配对一台电视。`password` 是管理员密码。
+    @discardableResult
+    func pairTV(code: String, password: String) async throws -> PairedTV {
+        struct Body: Encodable { let code: String; let password: String }
+        return try await webPost("tv/devices", body: Body(code: code, password: password))
+    }
+
+    /// 取消配对。
+    func revokeTV(id: String) async throws {
+        try await sendVoid(request(try webURL("tv/devices/\(encodePathComponent(id))"), method: "DELETE"))
+    }
+
+    /// 局域网里找到的 DLNA / Chromecast 设备。
+    func castListing() async throws -> CastListing {
+        try await webGet("cast")
+    }
+
+    /// 重新搜一遍。
+    func rescanCast() async throws -> CastListing {
+        struct Empty: Encodable {}
+        return try await webPost("cast/scan", body: Empty())
+    }
+
+    /// 把一台投放设备打开或关掉；打开后它才出现在输出设备里。
+    @discardableResult
+    func setCast(id: String, on: Bool) async throws -> CastListing {
+        struct Body: Encodable { let on: Bool }
+        return try await webPut("cast/\(encodePathComponent(id))", body: Body(on: on))
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
