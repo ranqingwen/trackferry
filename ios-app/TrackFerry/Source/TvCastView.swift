@@ -474,7 +474,7 @@ struct TvRemoteView: View {
                         nowPlaying(playback)
                         controls(playback)
                         if let items = snapshot?.items, !items.isEmpty {
-                            queue(playback, items)
+                            queue(playback, items: items)
                         }
                     } else if errorText == nil {
                         ProgressView("正在读电视…")

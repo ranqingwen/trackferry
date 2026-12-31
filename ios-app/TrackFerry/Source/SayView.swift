@@ -355,21 +355,21 @@ struct SayView: View {
         }
     }
 
-    private struct Group {
+    private struct ExampleGroup {
         let key: String
         let name: String
         let pick: (IntentExample) -> Bool
         let no: Bool
     }
 
-    private var groups: [Group] {
+    private var groups: [ExampleGroup] {
         [
-            Group(key: "song", name: "点一首", pick: { $0.kind == "song" }, no: false),
-            Group(key: "more", name: "歌手、随便听", pick: { $0.kind == "artist" || $0.kind == "random" }, no: false),
-            Group(key: "version", name: "换版本", pick: { $0.kind == "version" }, no: false),
-            Group(key: "list", name: "收藏和歌单连播", pick: { $0.kind == "list" }, no: false),
-            Group(key: "favorite", name: "加收藏、加歌单", pick: { $0.kind == "favorite" }, no: false),
-            Group(key: "no", name: "不算点歌", pick: { _ in true }, no: true),
+            ExampleGroup(key: "song", name: "点一首", pick: { $0.kind == "song" }, no: false),
+            ExampleGroup(key: "more", name: "歌手、随便听", pick: { $0.kind == "artist" || $0.kind == "random" }, no: false),
+            ExampleGroup(key: "version", name: "换版本", pick: { $0.kind == "version" }, no: false),
+            ExampleGroup(key: "list", name: "收藏和歌单连播", pick: { $0.kind == "list" }, no: false),
+            ExampleGroup(key: "favorite", name: "加收藏、加歌单", pick: { $0.kind == "favorite" }, no: false),
+            ExampleGroup(key: "no", name: "不算点歌", pick: { _ in true }, no: true),
         ]
     }
 
