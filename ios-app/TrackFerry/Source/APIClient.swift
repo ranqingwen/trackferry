@@ -158,7 +158,7 @@ final class APIClient {
             osVersion: osVersion,
             appVersion: appVersion
         )
-        var req = try request(try url("auth"), method: "POST")
+        var req = request(try url("auth"), method: "POST")
         req.httpBody = try encoder.encode(body)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 

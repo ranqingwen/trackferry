@@ -19,6 +19,12 @@ struct BrandImage: View {
     let name: String
     var contentMode: ContentMode = .fit
 
+    /// 位置参数写法：`BrandImage("kitten")`。
+    init(_ name: String, contentMode: ContentMode = .fit) {
+        self.name = name
+        self.contentMode = contentMode
+    }
+
     var body: some View {
         if let ui = Brand.image(name) {
             Image(uiImage: ui)
