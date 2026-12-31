@@ -159,6 +159,8 @@ struct Song: Codable, Identifiable, Hashable {
     let addedMs: Int64?
     let trackNo: Int?
     let discNo: Int?
+    /// 文件标签里的发行年份；没有就是 nil。
+    let year: Int?
     /// `files` / `feiniu` / `navidrome` / `jellyfin` / `emby`。
     let sourceKind: String?
     /// 剥掉宿主机前缀的相对目录路径，供离线搭文件夹树。
@@ -174,6 +176,8 @@ struct Album: Codable, Identifiable, Hashable {
     /// 这张专辑有几首。
     let tracks: Int
     let addedMs: Int64?
+    /// 发行年份；标签里没有就是 nil。
+    let year: Int?
 }
 
 /// 歌手摘要。合唱按人拆开。
@@ -195,7 +199,7 @@ struct Playlist: Codable, Identifiable, Hashable {
     let canManage: Bool?
 }
 
-/// `GET /api/client/v1/playlists` 给的歌单列表项。
+/// `GET /api/client/v1/playlists`（和 `/api/library/playlists` 是同一套）给的歌单列表项。
 struct PlaylistInfo: Codable, Identifiable, Hashable {
     /// 歌单的唯一编号，详情接口用它。
     let guid: String
@@ -212,6 +216,13 @@ struct PlaylistInfo: Codable, Identifiable, Hashable {
     let liked: Bool?
     let deletable: Bool?
     let canManage: Bool?
+    let managers: [ListManager]?
+    /// 同步来的歌单上次同步的时间，毫秒。
+    let syncedMs: Int64?
+    /// 上次同步没成功的理由。
+    let syncError: String?
+    /// 曲库里有几首；服务端知道时才给。
+    let library: Int?
 
     var id: String { guid }
 }
@@ -234,19 +245,55 @@ struct PlaylistEntry: Decodable, Hashable {
     /// 线上歌的 key，播它要用 `online:<key>`。
     let key: String?
     let source: String?
+    /// Subsonic 条目的来源分类标识。
+    let origin: String?
+    /// 它自己的平台放不了（QQ，或者关掉的那家），轮到它时按歌名到开着的音源上找。
+    let byName: Bool?
+    /// 刚试过放不了的原因；放的时候会自动跳过。
+    let why: String?
+    /// 哪些合集里有它。
+    let locations: [PlaylistSource]?
+
+    /// 这一行能不能直接点播放。
+    var isPlayable: Bool { state == "library" || state == "online" }
+
+    /// 右侧那格状态文字，跟 PWA 的 `stateWord` 一致。
+    var stateWord: String {
+        if why?.isEmpty == false { return "放不了" }
+        switch state {
+        case "library": return "曲库"
+        case "online": return byName == true ? "按歌名找" : ""
+        default: return "没找到"
+        }
+    }
 }
 
+/// `GET /api/library/playlists/{guid}` 的返回。
+///
+/// ⚠ 别和 `/api/client/v1/playlists/{id}` 混：后者把同一份数据包在 `list` 里，
+/// 顶层没有 `name` / `local` 这些键，直接解会整批失败。
 struct PlaylistDetail: Decodable {
     let name: String
     let coverId: String?
-    let local: Bool
+    let local: Bool?
     let from: String?
     let deletable: Bool?
     let tracks: [Song]
     let entries: [PlaylistEntry]
-    let total: Int
+    let total: Int?
     let readOnly: Bool?
+    let randomExcluded: Bool?
+    let listening: PlaylistListening?
+    let resume: PlaylistResume?
     let canManage: Bool?
+    let managers: [ListManager]?
+    let about: ListAbout?
+
+    /// 详情里到底有几首。服务端没给就按条目数算。
+    var count: Int { total ?? entries.count }
+
+    /// 这一张是不是存在这台机器上、能在这儿改。
+    var isLocal: Bool { local == true }
 }
 
 /// `GET /api/client/v1/library/sync` 的返回。

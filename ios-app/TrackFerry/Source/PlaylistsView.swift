@@ -1,94 +1,257 @@
 import SwiftUI
 
-/// 「歌单」页：封面网格 + 来源筛选 + 找歌单。
+/// 点开一张歌单时要带走的东西：编号、名字、封面。
+struct OpenedList: Identifiable, Hashable {
+    let id: String
+    let name: String
+    /// 封面：本地歌单是编号，网易云歌单可能是平台给的一整条地址。
+    let cover: String?
+}
+
+/// 歌单页看哪一边：全部、网易云账号里的、留在这边的本地歌单。
+enum ListsPick: String, CaseIterable, Hashable {
+    case all
+    case netease
+    case local
+
+    var label: String {
+        switch self {
+        case .all: return "全部歌单"
+        case .netease: return "网易云歌单"
+        case .local: return "本地歌单"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .all: return "网易云账号里的歌单，和留在这边的本地歌单，点开就是它的曲目。"
+        case .netease: return "网易云账号里的歌单，点开就是它的曲目。"
+        case .local: return "留在这台机器上的歌单，点开就是它的曲目。"
+        }
+    }
+
+    var empty: String {
+        switch self {
+        case .all: return "还没有歌单。"
+        case .netease: return "这个账号还没有歌单。"
+        case .local: return "还没有本地歌单。在曲库或播放页把歌加入歌单时，可以新建一张。"
+        }
+    }
+}
+
+/// 「歌单」页。
 ///
-/// 版式跟 PWA 手机端一致：大标题带数量、副标题、筛选胶囊、「找歌单」搜索框、
-/// 三列封面网格（名称 + 「N 首 已同步」）。
+/// 版式跟 PWA 手机端的 `PlaylistsPage` 一致：播放到胶囊 → 大标题带数量 → 一句说明
+/// → 三个页签（全部 / 网易云 / 本地）+ 右边的刷新或新建 → 找歌单 → 三列封面网格。
 struct PlaylistsView: View {
 
-    @ObservedObject private var player = AudioPlayerManager.shared
-
-    @State private var lists: [PlaylistInfo] = []
-    @State private var isLoading = false
-    @State private var errorText: String?
-    @State private var filter: PlaylistFilter = .all
+    @State private var pick: ListsPick = .all
+    @State private var mine: [NeteaseMineList] = []
+    @State private var mineError: String?
+    @State private var mineLoaded = false
+    @State private var local: [PlaylistInfo] = []
+    @State private var localError: String?
+    @State private var localLoaded = false
+    @State private var busy = ""
     @State private var keyword = ""
-    @State private var opened: PlaylistInfo?
+    @State private var shown = 24
+    @State private var opened: OpenedList?
 
-    enum PlaylistFilter: String, CaseIterable {
-        case all = "全部歌单"
-        case netease = "网易云歌单"
-        case local = "本地歌单"
+    @State private var showNew = false
+    @State private var newName = ""
+    @State private var newError: String?
+    @State private var isCreating = false
+
+    /// 网格里的一格。
+    private struct Row: Identifiable {
+        let id: String
+        let name: String
+        let count: Int
+        let cover: String?
+        /// 数量后面那一截：「　网易云」/「　已同步」/「　本地」/「　网易云副本」。
+        let note: String
+        /// 网易云账号里的那张的编号；本地歌单是 nil。
+        let mineID: String?
+        /// 网易云那张的「我喜欢的音乐」标记。
+        let liked: Bool
+        /// 已经同步到本机后的本地编号。
+        let followed: String?
+        /// 本地歌单的编号；网易云那张是 nil。
+        let guid: String?
     }
 
-    private var visible: [PlaylistInfo] {
-        let byFilter = lists.filter { item in
-            switch filter {
-            case .all: return true
-            case .local: return item.local == true
-            case .netease: return item.source == "netease"
+    // MARK: 取数与拼行
+
+    private var mineRows: [Row] {
+        mine.map { item in
+            Row(
+                id: "n:\(item.id)",
+                name: item.displayName,
+                count: item.count,
+                cover: item.cover,
+                note: pick == .all ? "　网易云" : (item.followed?.isEmpty == false ? "　已同步" : ""),
+                mineID: item.id,
+                liked: item.liked == true,
+                followed: item.followed,
+                guid: nil
+            )
+        }
+    }
+
+    private var localRows: [Row] {
+        local.map { item in
+            Row(
+                id: "h:\(item.guid)",
+                name: item.name,
+                count: item.trackCount,
+                cover: item.coverId,
+                note: pick == .all ? "　本地" : (item.kind == "mirror" ? "　网易云副本" : ""),
+                mineID: nil,
+                liked: false,
+                followed: nil,
+                guid: item.guid
+            )
+        }
+    }
+
+    /// 「全部」里同一个歌单不摆两遍：已经同步到本机的，上面那张账号里的歌单就是它。
+    private var rows: [Row] {
+        let key = keyword.trimmingCharacters(in: .whitespaces).lowercased()
+        let base: [Row]
+        switch pick {
+        case .netease:
+            base = mineRows
+        case .local:
+            base = localRows
+        case .all:
+            let synced = Set(mine.compactMap { $0.followed })
+            base = mineRows + localRows.filter { row in
+                guard let guid = row.guid else { return true }
+                return !synced.contains(guid)
             }
         }
-        let trimmed = keyword.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return byFilter }
-        return byFilter.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        guard !key.isEmpty else { return base }
+        return base.filter { $0.name.lowercased().contains(key) }
     }
+
+    private var total: Int? {
+        switch pick {
+        case .netease: return mineLoaded ? mine.count : nil
+        case .local: return localLoaded ? local.count : nil
+        case .all:
+            guard mineLoaded, localLoaded else { return nil }
+            let synced = Set(mine.compactMap { $0.followed })
+            return mine.count + localRows.filter { row in
+                guard let guid = row.guid else { return true }
+                return !synced.contains(guid)
+            }.count
+        }
+    }
+
+    private var ready: Bool {
+        switch pick {
+        case .netease: return mineLoaded
+        case .local: return localLoaded
+        case .all: return mineLoaded && localLoaded
+        }
+    }
+
+    private var failed: Bool {
+        switch pick {
+        case .netease: return mineError != nil
+        case .local: return localError != nil
+        case .all: return mineError != nil || localError != nil
+        }
+    }
+
+    // MARK: 版面
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 TFPill(icon: "display", label: "播放到", value: "本机")
 
-                TFPageTitle(text: "歌单", count: lists.isEmpty ? nil : "\(lists.count) 个")
+                TFPageTitle(text: "歌单", count: (total ?? 0) > 0 ? "\(total ?? 0) 个" : nil)
 
-                Text("点开就是它的曲目。")
+                Text(pick.hint)
                     .font(.system(size: 14))
                     .foregroundStyle(TF.ink2)
 
-                filterRow
+                bar
 
-                TFSearchField(placeholder: "找歌单", text: $keyword)
-
-                if let errorText {
-                    Text(errorText)
+                if pick != .local, let mineError {
+                    Text(mineError)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                if pick != .netease, let localError {
+                    Text(localError)
                         .font(.system(size: 13))
                         .foregroundStyle(TF.bad)
                 }
 
-                if isLoading && lists.isEmpty {
+                if (total ?? 0) > 12 {
+                    TFSearchField(placeholder: "找歌单", text: $keyword)
+                }
+
+                if !ready && !failed {
                     ProgressView("正在读取歌单…")
                         .tint(TF.ink)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
+                } else if rows.isEmpty {
+                    Text(keyword.trimmingCharacters(in: .whitespaces).isEmpty ? pick.empty : "没有叫这个名字的歌单。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
                 } else {
                     grid
+                    if rows.count > shown {
+                        Button {
+                            shown += 24
+                        } label: {
+                            Text("更多")
+                                .font(.system(size: 14))
+                                .foregroundStyle(TF.ink2)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 150)
         }
-        .task {
-            if lists.isEmpty { await load() }
-        }
+        .task { await load() }
         .refreshable { await load() }
         .sheet(item: $opened) { item in
-            PlaylistDetailView(info: item)
+            PlaylistDetailView(opened: item)
+        }
+        .alert("新建歌单", isPresented: $showNew) {
+            TextField("歌单名称", text: $newName)
+            Button("取消", role: .cancel) {}
+            Button("新建") { Task { await create() } }
+        } message: {
+            Text(newError ?? "留在这台机器上，全家共用。")
         }
     }
 
-    private var filterRow: some View {
+    private var bar: some View {
         HStack(spacing: 18) {
-            ForEach(PlaylistFilter.allCases, id: \.self) { item in
+            ForEach(ListsPick.allCases, id: \.self) { item in
                 Button {
-                    filter = item
+                    guard item != pick else { return }
+                    pick = item
+                    keyword = ""
+                    shown = 24
                 } label: {
                     VStack(spacing: 6) {
-                        Text(item.rawValue)
-                            .font(.system(size: 15, weight: filter == item ? .semibold : .regular))
-                            .foregroundStyle(filter == item ? TF.stone : TF.ink2)
+                        Text(item.label)
+                            .font(.system(size: 15, weight: pick == item ? .semibold : .regular))
+                            .foregroundStyle(pick == item ? TF.stone : TF.ink2)
                         Rectangle()
-                            .fill(filter == item ? TF.stone : Color.clear)
+                            .fill(pick == item ? TF.stone : Color.clear)
                             .frame(height: 2)
                     }
                 }
@@ -97,15 +260,32 @@ struct PlaylistsView: View {
 
             Spacer(minLength: 0)
 
-            Button {
-                Task { await load() }
-            } label: {
-                Text("刷新")
-                    .font(.system(size: 15))
-                    .foregroundStyle(TF.ink2)
+            if pick == .local {
+                Button {
+                    newName = ""
+                    newError = nil
+                    showNew = true
+                } label: {
+                    Text("新建歌单")
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink2)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    Task { await loadMine() }
+                } label: {
+                    if busy == "refresh" {
+                        ProgressView().tint(TF.ink).frame(width: 16, height: 16)
+                    } else {
+                        Text("刷新")
+                            .font(.system(size: 14))
+                            .foregroundStyle(TF.ink2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!busy.isEmpty)
             }
-            .buttonStyle(.plain)
-            .disabled(isLoading)
         }
     }
 
@@ -114,109 +294,266 @@ struct PlaylistsView: View {
             columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
             spacing: 20
         ) {
-            ForEach(visible) { item in
+            ForEach(Array(rows.prefix(shown))) { row in
                 Button {
-                    opened = item
+                    Task { await open(row) }
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        CoverImage(id: item.coverId, size: .medium, corner: 10)
+                        CoverImage(id: row.cover, size: .medium, corner: 10)
                             .aspectRatio(1, contentMode: .fit)
-                        Text(item.name)
+                        Text(busy == row.id ? "正在同步…" : row.name)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(TF.ink)
                             .lineLimit(1)
-                        Text("\(item.trackCount) 首　已同步")
+                        Text("\(tfCount(row.count)) 首\(row.note)")
                             .font(.system(size: 12))
                             .foregroundStyle(TF.ink3)
                             .lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
+                .disabled(!busy.isEmpty)
             }
         }
     }
 
+    // MARK: 动作
+
     private func load() async {
-        isLoading = true
-        errorText = nil
+        async let a: Void = loadMine()
+        async let b: Void = loadLocal()
+        _ = await (a, b)
+    }
+
+    /// 刷新只重读网易云那边的列表，本地那一栏不用动。
+    private func loadMine() async {
+        busy = "refresh"
         do {
-            lists = try await APIClient.shared.playlists()
+            mine = try await APIClient.shared.neteaseMine()
+            mineError = nil
         } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            if let apiError = error as? APIError, case .unauthorized = apiError {
-                APIClient.shared.logout()
-                NotificationCenter.default.post(name: .trackFerrySignedOut, object: nil)
-            }
+            mine = []
+            mineError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        isLoading = false
+        mineLoaded = true
+        busy = ""
+    }
+
+    private func loadLocal() async {
+        do {
+            let response = try await APIClient.shared.playlistsWeb()
+            local = response.playlists
+            localError = nil
+        } catch {
+            local = []
+            localError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        localLoaded = true
+    }
+
+    /// 点开一张网易云的：同步过就直接看，没同步过的先拿一份再进去。
+    private func open(_ row: Row) async {
+        if let guid = row.guid {
+            opened = OpenedList(id: guid, name: row.name, cover: row.cover)
+            return
+        }
+        guard let mineID = row.mineID else { return }
+        if let followed = row.followed, !followed.isEmpty {
+            opened = OpenedList(id: followed, name: row.name, cover: row.cover)
+            return
+        }
+        busy = row.id
+        mineError = nil
+        do {
+            // 「我喜欢的音乐」没有歌单编号，走单独的开关。
+            let made = row.liked
+                ? try await APIClient.shared.neteaseFollowLiked()
+                : try await APIClient.shared.neteaseFollow(link: mineID)
+            await loadMine()
+            opened = OpenedList(id: made.guid, name: made.name, cover: made.coverId ?? row.cover)
+        } catch {
+            mineError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        busy = ""
+    }
+
+    private func create() async {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        isCreating = true
+        do {
+            _ = try await APIClient.shared.createList(name: name)
+            await loadLocal()
+            newError = nil
+        } catch {
+            newError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            showNew = true
+        }
+        isCreating = false
     }
 }
 
 /// 歌单详情：按歌单自己的顺序列出来。
 ///
-/// `entries` 保留了顺序，也保留了线上和暂不可播的条目；只有曲库里的能直接播。
+/// `entries` 保留了顺序，也保留了线上和暂不可播的条目；只有曲库里的和线上的能直接播。
 struct PlaylistDetailView: View {
 
-    let info: PlaylistInfo
+    let opened: OpenedList
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var detail: PlaylistDetail?
     @State private var errorText: String?
+    @State private var keyword = ""
+    @State private var shown = 50
+    @State private var pressed = ""
 
-    private var playable: [Song] {
-        (detail?.entries ?? []).compactMap { $0.state == "library" ? $0.track : nil }
+    @State private var showRename = false
+    @State private var newName = ""
+    @State private var showDelete = false
+    @State private var editError: String?
+    @State private var isSaving = false
+
+    /// 能播的条目，连着它在歌单里的位次和引用，点哪一首就从哪一首起放。
+    private struct Playable: Identifiable {
+        let offset: Int
+        let ref: String
+        let item: PlayItem
+        var id: String { "\(offset)#\(ref)" }
+    }
+
+    /// 列表里的一行。带上位次是为了让 `ForEach` 有稳定的 id（同一首歌可能在歌单里出现两次）。
+    private struct Line: Identifiable {
+        let offset: Int
+        let entry: PlaylistEntry
+        var id: String { "\(offset)#\(entry.ref)" }
+    }
+
+    private var playable: [Playable] {
+        Array((detail?.entries ?? []).enumerated()).compactMap { pair in
+            let entry = pair.element
+            if entry.state == "library", let track = entry.track {
+                return Playable(offset: pair.offset, ref: entry.ref, item: .library(track))
+            }
+            if entry.state == "online", let candidate = OnlineCandidate(entry: entry) {
+                return Playable(offset: pair.offset, ref: entry.ref, item: .online(candidate))
+            }
+            return nil
+        }
+    }
+
+    private var mixed: [Line] {
+        let all = Array((detail?.entries ?? []).enumerated()).map { Line(offset: $0.offset, entry: $0.element) }
+        let key = keyword.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !key.isEmpty else { return all }
+        return all.filter {
+            $0.entry.title.lowercased().contains(key)
+                || $0.entry.artist.lowercased().contains(key)
+                || ($0.entry.album?.lowercased().contains(key) ?? false)
+        }
+    }
+
+    private var shownLines: [Line] { Array(mixed.prefix(shown)) }
+
+    private var canManage: Bool {
+        guard let detail else { return false }
+        return detail.canManage != false
+    }
+
+    private var whyCount: Int {
+        (detail?.entries ?? []).filter { $0.why?.isEmpty == false }.count
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let detail {
-                    Section {
-                        HStack(spacing: 14) {
-                            CoverImage(id: detail.coverId ?? info.coverId, size: .medium, corner: 12)
-                                .frame(width: 84, height: 84)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(detail.name)
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(TF.ink)
-                                    .lineLimit(2)
-                                Text("\(detail.total) 首")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(TF.ink3)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let detail {
+                        header(detail)
+                        ListAboutView(about: detail.about)
+                            .padding(.horizontal, 16)
+
+                        if let resume = detail.resume {
+                            resumeLine(resume)
+                        }
+
+                        acts(detail)
+
+                        if let editError, !showRename {
+                            Text(editError)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                                .padding(.horizontal, 16)
+                        }
+
+                        if whyCount > 0 {
+                            Text("有 \(whyCount) 首刚试过放不了，放的时候会自动跳过")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink2)
+                                .padding(.horizontal, 16)
+                        }
+
+                        if detail.count > 30 {
+                            TFSearchField(placeholder: "在这个歌单里找", text: $keyword)
+                                .padding(.horizontal, 16)
+                        }
+
+                        LazyVStack(spacing: 0) {
+                            ForEach(shownLines) { line in
+                                EntryRow(
+                                    entry: line.entry,
+                                    isCurrent: isCurrent(line.entry),
+                                    isBusy: pressed == line.id
+                                ) {
+                                    Task { await play(line) }
+                                }
                             }
                         }
-                        .padding(.vertical, 4)
 
-                        if !playable.isEmpty {
+                        if !keyword.trimmingCharacters(in: .whitespaces).isEmpty && mixed.isEmpty {
+                            Text("这个歌单里没有找到。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                                .padding(.horizontal, 16)
+                        }
+
+                        if shown < mixed.count {
                             Button {
-                                player.play(playable[0], queue: playable)
+                                shown += 50
                             } label: {
-                                Label("播放全部", systemImage: "play.fill")
-                                    .foregroundStyle(TF.stone)
+                                Text("更多")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(TF.ink2)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
                             }
+                            .buttonStyle(.plain)
                         }
-                    }
 
-                    Section {
-                        ForEach(Array((detail.entries).enumerated()), id: \.offset) { _, entry in
-                            row(entry)
+                        if detail.count == 0 {
+                            Text("这个歌单还是空的。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                                .padding(.horizontal, 16)
                         }
-                    }
-                } else if let errorText {
-                    Text(errorText)
-                        .foregroundStyle(TF.bad)
-                } else {
-                    HStack {
-                        Spacer()
-                        ProgressView().tint(TF.ink)
-                        Spacer()
+                    } else if let errorText {
+                        Text(errorText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.bad)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 20)
+                    } else {
+                        ProgressView("正在读取歌单…")
+                            .tint(TF.ink)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 60)
                     }
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 40)
             }
-            .listStyle(.plain)
-            .navigationTitle(info.name)
+            .navigationTitle(opened.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -225,43 +562,191 @@ struct PlaylistDetailView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task {
-            do {
-                detail = try await APIClient.shared.playlist(id: info.guid)
-            } catch {
-                errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
+        .task { await load() }
+        .refreshable { await load() }
+        .alert("重命名歌单", isPresented: $showRename) {
+            TextField("歌单名称", text: $newName)
+            Button("取消", role: .cancel) {}
+            Button("保存名称") { Task { await rename() } }
+        } message: {
+            Text(editError ?? "")
         }
+        .confirmationDialog(
+            detail?.isLocal == true ? "删除本地歌单" : "在\(detail?.from ?? "曲库服务器")上删除歌单",
+            isPresented: $showDelete,
+            titleVisibility: .visible
+        ) {
+            Button("确认删除", role: .destructive) { Task { await remove() } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(detail?.isLocal == true
+                 ? "删除「\(opened.name)」？里面的歌曲会留在曲库和收藏中。"
+                 : "在\(detail?.from ?? "曲库服务器")上删除「\(opened.name)」？那边的 App 里也会一起消失，里面的歌曲会留在曲库和收藏中。")
+        }
+    }
+
+    private func header(_ detail: PlaylistDetail) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            CoverImage(id: detail.coverId ?? opened.cover, size: .medium, corner: 12)
+                .frame(width: 96, height: 96)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(detail.isLocal ? "TrackFerry 本地歌单" : (detail.from ?? "曲库歌单"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+                Text(detail.name)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                    .lineLimit(2)
+                Text("\(tfCount(detail.count)) 首")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+                if detail.count > 0 {
+                    Button {
+                        Task { await playAll() }
+                    } label: {
+                        Label(detail.resume == nil ? "播放歌单" : "继续播放", systemImage: "play.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(TF.stone)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func resumeLine(_ resume: PlaylistResume) -> some View {
+        HStack(spacing: 10) {
+            Text("上次听到第 \(resume.index + 1) 首 · \(resume.title) · \(tfClock(Double(resume.positionMs) / 1000))")
+                .font(.system(size: 12))
+                .foregroundStyle(TF.ink3)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button {
+                Task { await playFromStart() }
+            } label: {
+                Text("从头播放")
+                    .font(.system(size: 13))
+                    .foregroundStyle(TF.stone)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
-    private func row(_ entry: PlaylistEntry) -> some View {
-        if let song = entry.track, entry.state == "library" {
-            SongRow(song: song, isCurrent: player.current?.id == song.id) {
-                player.play(song, queue: playable)
-            }
-        } else {
-            HStack(spacing: 12) {
-                CoverImage(id: entry.cover, size: .small, corner: 8)
-                    .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title)
-                        .font(.system(size: 15))
-                        .foregroundStyle(TF.ink3)
-                        .lineLimit(1)
-                    Text(subtitle(entry))
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.ink3)
-                        .lineLimit(1)
+    private func acts(_ detail: PlaylistDetail) -> some View {
+        HStack(spacing: 14) {
+            if detail.isLocal, canManage {
+                Button {
+                    newName = detail.name
+                    editError = nil
+                    showRename = true
+                } label: {
+                    Text("重命名")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink2)
                 }
-                Spacer(minLength: 8)
+                .buttonStyle(.plain)
             }
-            .padding(.vertical, 8)
+            if (detail.isLocal || detail.deletable == true), canManage {
+                Button {
+                    editError = nil
+                    showDelete = true
+                } label: {
+                    Text("删除歌单")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                .buttonStyle(.plain)
+            }
+            if let managers = detail.managers, !managers.isEmpty {
+                Text("由 \(managers.map(\.name).joined(separator: "、")) 管理")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: 播放
+
+    private func isCurrent(_ entry: PlaylistEntry) -> Bool {
+        guard let current = player.current else { return false }
+        if let track = entry.track, track.id == current.id { return true }
+        if let key = entry.key, player.currentOnlineKey == key { return true }
+        return false
+    }
+
+    private func play(_ line: Line) async {
+        guard line.entry.isPlayable else { return }
+        guard let index = playable.firstIndex(where: { $0.offset == line.offset }) else { return }
+        pressed = line.id
+        player.play(playable.map(\.item), startAt: index)
+        pressed = ""
+    }
+
+    private func playAll() async {
+        guard !playable.isEmpty else { return }
+        if let resume = detail?.resume, let index = playable.firstIndex(where: { $0.ref == resume.ref }) {
+            player.play(playable.map(\.item), startAt: index)
+            // 进度等播放器把这一首装上再跳，不然会被起播时的归零盖掉。
+            let seconds = Double(resume.positionMs) / 1000
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if seconds > 0 { player.seek(to: seconds) }
+        } else {
+            player.play(playable.map(\.item), startAt: 0)
         }
     }
 
-    private func subtitle(_ entry: PlaylistEntry) -> String {
-        let tail = entry.state == "online" ? "线上音源" : "暂不可播"
-        return [entry.artist, tail].filter { !$0.isEmpty }.joined(separator: " · ")
+    private func playFromStart() async {
+        guard !playable.isEmpty else { return }
+        player.play(playable.map(\.item), startAt: 0)
+    }
+
+    // MARK: 增删改
+
+    private func load() async {
+        do {
+            detail = try await APIClient.shared.playlist(id: opened.id)
+            errorText = nil
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            if let apiError = error as? APIError, case .unauthorized = apiError {
+                APIClient.shared.logout()
+                NotificationCenter.default.post(name: .trackFerrySignedOut, object: nil)
+            }
+        }
+    }
+
+    private func rename() async {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !isSaving else { return }
+        isSaving = true
+        do {
+            try await APIClient.shared.renameList(id: opened.id, name: name)
+            await load()
+            editError = nil
+        } catch {
+            editError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            showRename = true
+        }
+        isSaving = false
+    }
+
+    private func remove() async {
+        guard !isSaving else { return }
+        isSaving = true
+        do {
+            try await APIClient.shared.deleteList(id: opened.id)
+            dismiss()
+        } catch {
+            editError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isSaving = false
     }
 }

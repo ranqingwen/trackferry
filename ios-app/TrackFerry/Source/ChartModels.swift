@@ -152,6 +152,7 @@ extension Song {
             addedMs: nil,
             trackNo: nil,
             discNo: nil,
+            year: nil,
             sourceKind: nil,
             folderRel: nil
         )
@@ -177,6 +178,7 @@ extension Song {
             addedMs: nil,
             trackNo: nil,
             discNo: nil,
+            year: nil,
             sourceKind: candidate.source,
             folderRel: nil
         )

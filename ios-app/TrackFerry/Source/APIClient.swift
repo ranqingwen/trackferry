@@ -238,11 +238,16 @@ final class APIClient {
     }
 
     /// 歌单详情。要按原顺序播就用返回的 `entries`，`tracks` 只有曲库歌。
+    ///
+    /// 走网页端的 `/api/library/playlists/{guid}`：它把歌单自己的字段摊在顶层，
+    /// 和 `PlaylistDetail` 对得上。原生通道的 `/playlists/{id}` 把同一份数据包在 `list` 里。
     func playlist(id: String) async throws -> PlaylistDetail {
-        try await send(
-            request(try url("playlists/\(encodePathComponent(id))")),
-            as: PlaylistDetail.self
-        )
+        try await webGet("library/playlists/\(encodePathComponent(id))")
+    }
+
+    /// 歌单列表（网页端那一套，多带 `linked` / `writable`）。
+    func playlistsWeb() async throws -> PlaylistsResponse {
+        try await webGet("library/playlists")
     }
 
     // MARK: 播放流与封面
@@ -277,8 +282,36 @@ final class APIClient {
 
     /// 封面地址。`id` 取自 `Song.cover` / `Album.cover` / `PlaylistInfo.coverId`。
     /// 拉图时同样要带 `authHeaders`。
+    ///
+    /// 平台（网易云歌单就是）常把封面给成一整条 http 地址；服务端不直接放行图床，
+    /// 要先编成 `net-<base64url>` 让它代取 —— 和 PWA 的 `coverURL` 同一套规则。
     func coverURL(id: String, size: CoverSize = .medium) throws -> URL {
-        try url("cover/\(encodePathComponent(id))", query: [URLQueryItem(name: "size", value: size.rawValue)])
+        try url("cover/\(encodePathComponent(Self.normalizedCoverID(id)))", query: [URLQueryItem(name: "size", value: size.rawValue)])
+    }
+
+    /// 把平台给的封面整理成 `/cover/{id}` 认的编号。普通编号原样返回。
+    static func normalizedCoverID(_ raw: String) -> String {
+        let lowered = raw.lowercased()
+        guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://") else { return raw }
+        let encoded = Data(raw.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return "net-" + encoded
+    }
+
+    /// 自己没有封面的歌，让服务端给一张：先看曲库里的同一首，再看以前找到过的，
+    /// `quick` 时不去线上现找（列表里一屏几十首，不能每首都去问平台）。
+    func coverFindURL(title: String, artist: String, album: String? = nil, size: CoverSize = .medium, quick: Bool = true) throws -> URL {
+        var query = [
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "artist", value: artist),
+            URLQueryItem(name: "size", value: size.rawValue),
+        ]
+        if let album, !album.isEmpty { query.append(URLQueryItem(name: "album", value: album)) }
+        if quick { query.append(URLQueryItem(name: "quick", value: "1")) }
+        return try webURL("cover/find", query: query)
     }
 
     /// 鉴权请求头。给 `AVURLAsset` 和 `URLRequest` 用。
@@ -586,6 +619,145 @@ final class APIClient {
         return try await webPut("cast/\(encodePathComponent(id))", body: Body(on: on))
     }
 
+    // MARK: 曲库首页、目录与详情（网页端接口）
+
+    /// 曲库现在的状态和来源。
+    func libraryStatus() async throws -> LibraryStatusResponse {
+        try await webGet("library")
+    }
+
+    /// 首页书架。`seed` / `from` 是「随手翻到」那一轮的位置，不给就只看专辑和歌手。
+    func shelf(seed: Int? = nil, from: Int = 0) async throws -> Shelf {
+        var query = [URLQueryItem]()
+        if let seed {
+            query.append(URLQueryItem(name: "seed", value: String(seed)))
+            query.append(URLQueryItem(name: "from", value: String(from)))
+        }
+        return try await webGet("library/shelf", query: query)
+    }
+
+    /// 只重抽那面专辑墙。
+    func wall() async throws -> [Album] {
+        let response: WallResponse = try await webGet("library/wall")
+        return response.wall
+    }
+
+    /// 缺歌清单：最近在线放过、曲库还没有的歌。
+    func missingSongs() async throws -> [MissingSong] {
+        let response: MissingResponse = try await webGet("library/missing")
+        return response.songs
+    }
+
+    /// 一页歌手。
+    func catalogArtists(page: Int, sort: CatalogSort) async throws -> CatalogPage<Artist> {
+        try await webGet("library/artists", query: [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "sort", value: sort.rawValue),
+        ])
+    }
+
+    /// 一页专辑。
+    func catalogAlbums(page: Int, sort: CatalogSort) async throws -> CatalogPage<Album> {
+        try await webGet("library/albums", query: [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "sort", value: sort.rawValue),
+        ])
+    }
+
+    /// 一页全部歌曲，每页 50 首。
+    func catalogTracks(page: Int, sort: CatalogSort) async throws -> CatalogPage<Song> {
+        try await webGet("library/tracks", query: [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "sort", value: sort.rawValue),
+        ])
+    }
+
+    /// 一张专辑和它的歌，按专辑自己的曲序。
+    func albumDetail(id: String) async throws -> AlbumDetailResponse {
+        try await webGet("library/albums/\(encodePathComponent(id))")
+    }
+
+    /// 一位歌手的歌。
+    func artistDetail(name: String) async throws -> ArtistDetailResponse {
+        try await webGet("library/artist", query: [URLQueryItem(name: "name", value: name)])
+    }
+
+    // MARK: 歌单的增删改（网页端接口）
+
+    /// 网易云账号里的歌单。
+    func neteaseMine() async throws -> [NeteaseMineList] {
+        let response: NeteaseMineResponse = try await webGet("lists/netease/mine")
+        return response.lists
+    }
+
+    /// 把一张网易云歌单同步过来（或者「我喜欢的音乐」）。需要管理员。
+    @discardableResult
+    func neteaseFollow(link: String) async throws -> PlaylistInfo {
+        struct Body: Encodable { let link: String }
+        return try await webPost("lists/netease", body: Body(link: link))
+    }
+
+    /// 把网易云的「我喜欢的音乐」同步过来。需要管理员。
+    @discardableResult
+    func neteaseFollowLiked() async throws -> PlaylistInfo {
+        struct Body: Encodable { let liked: Bool }
+        return try await webPost("lists/netease", body: Body(liked: true))
+    }
+
+    /// 在本机新建一张歌单。
+    @discardableResult
+    func createList(name: String) async throws -> PlaylistInfo {
+        struct Body: Encodable { let name: String; let source: String }
+        return try await webPost("lists", body: Body(name: name, source: "local"))
+    }
+
+    /// 给一张同步来的歌单立刻刷新一次。
+    @discardableResult
+    func syncList(id: String) async throws -> PlaylistInfo {
+        struct Empty: Encodable {}
+        return try await webPost("lists/\(encodePathComponent(id))/sync", body: Empty())
+    }
+
+    /// 改歌单名。
+    func renameList(id: String, name: String) async throws {
+        struct Body: Encodable { let name: String }
+        var req = request(try webURL("lists/\(encodePathComponent(id))"), method: "PATCH")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try await sendVoid(req)
+    }
+
+    /// 删掉一张歌单。里面的歌留在曲库和收藏里。
+    func deleteList(id: String) async throws {
+        try await sendVoid(request(try webURL("lists/\(encodePathComponent(id))"), method: "DELETE"))
+    }
+
+    /// 从歌单里拿掉一首。
+    func removeFromList(id: String, ref: String) async throws {
+        struct Body: Encodable { let ref: String }
+        var req = request(try webURL("lists/\(encodePathComponent(id))/items"), method: "DELETE")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try await sendVoid(req)
+    }
+
+    /// 把一首歌加进歌单。曲库歌给 `trackId`，线上歌给 `online`（key）。
+    @discardableResult
+    func addToList(id: String, trackId: Int64?, online: String?, title: String?, artist: String?) async throws -> Bool {
+        struct Body: Encodable {
+            let trackId: Int64?
+            let key: String?
+            let title: String?
+            let artist: String?
+        }
+        struct Result: Decodable { let changed: Bool? }
+        let result: Result = try await webPost(
+            "library/playlists/\(encodePathComponent(id))/tracks",
+            body: Body(trackId: trackId, key: online, title: title, artist: artist)
+        )
+        return result.changed ?? false
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
@@ -648,7 +820,9 @@ final class APIClient {
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
-            throw APIError.decoding(String(describing: type))
+            // 把解码器原话带上：哪个类型、哪个键对不上，一眼能看出来，
+            // 不然只会得到一句「读不懂服务端返回的数据」。
+            throw APIError.decoding("\(String(describing: type))：\(String(describing: error))")
         }
     }
 
