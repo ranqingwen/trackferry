@@ -307,6 +307,20 @@ final class APIClient {
         return LRCParser.parse(payload.lyrics, offsetMs: payload.offsetMs ?? 0)
     }
 
+    // MARK: 搜索
+
+    /// 搜索。`scope` 决定只搜曲库、只搜线上音源，还是两边都搜。
+    /// 返回里 `tracks`/`artists`/`albums` 是曲库命中，`online` 是线上候选。
+    func search(_ query: String, scope: SearchScope = .library) async throws -> SearchResponse {
+        try await send(
+            request(try url("search", query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "scope", value: scope.rawValue)
+            ])),
+            as: SearchResponse.self
+        )
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

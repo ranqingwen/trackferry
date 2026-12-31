@@ -18,6 +18,10 @@ targets:
       - path: TrackFerry
         excludes:
           - "Info.plist"
+          - "Brand"
+      # 品牌插画是 webp，XcodeGen 认不出类型，显式丢进 Resources。
+      - path: TrackFerry/Brand
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.ios
