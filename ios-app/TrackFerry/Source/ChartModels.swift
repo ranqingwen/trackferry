@@ -213,3 +213,41 @@ extension OnlineCandidate {
         return nil
     }
 }
+
+// MARK: - 存成歌单与转存
+
+/// `POST /api/charts/{platform}/{key}/save` 的返回。
+struct ChartSaveResult: Decodable {
+    let added: Int?
+    let list: SavedList?
+}
+
+struct SavedList: Decodable {
+    let guid: String?
+    let name: String?
+}
+
+/// `GET /api/acquire` 的返回（只关心能不能转存）。
+struct AcquireOverview: Decodable {
+    let status: AcquireStatus?
+}
+
+struct AcquireStatus: Decodable {
+    let ready: Bool?
+}
+
+/// 送去转存的一条线上歌。
+struct AcquireSong: Encodable {
+    let key: String
+    let title: String
+    let artist: String
+    let album: String?
+}
+
+struct AcquireResult: Decodable {
+    let tasks: [AcquireTask]?
+}
+
+struct AcquireTask: Decodable {
+    let status: String?
+}

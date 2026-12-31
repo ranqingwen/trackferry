@@ -62,6 +62,12 @@ enum RepeatMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// 队列里的一首：曲库里的歌，或者线上音源。
+enum PlayItem {
+    case library(Song)
+    case online(OnlineCandidate)
+}
+
 final class AudioPlayerManager: ObservableObject {
 
     static let shared = AudioPlayerManager()
@@ -146,18 +152,51 @@ final class AudioPlayerManager: ObservableObject {
     /// 播一条线上音源。队列里放的是按 key 造出来的 `Song`，真实身份记在 `onlineKeys` 里。
     func play(online candidate: OnlineCandidate, queue: [OnlineCandidate]? = nil) {
         let list = (queue?.isEmpty == false) ? queue! : [candidate]
-        let songs: [Song] = list.compactMap { item in
-            guard let key = item.key else { return nil }
-            let id = Self.stableID(for: key)
-            onlineKeys[id] = key
-            return Song(online: item, id: id)
+        play(list.map { PlayItem.online($0) })
+    }
+
+    /// 播一串混合来源的条目（榜单就是这种：曲库的和线上的混在一起）。
+    func play(_ items: [PlayItem], startAt index: Int = 0) {
+        let songs: [Song] = items.compactMap { item in
+            switch item {
+            case .library(let song):
+                return song
+            case .online(let candidate):
+                guard let key = candidate.key else { return nil }
+                let id = Self.stableID(for: key)
+                onlineKeys[id] = key
+                return Song(online: candidate, id: id)
+            }
         }
-        guard let first = songs.first else {
-            error = "这条没有可播的地址"
+        guard !songs.isEmpty else {
+            error = "这里没有能播的歌"
             return
         }
-        self.queue = songs
-        start(first)
+        queue = songs
+        start(songs[min(max(index, 0), songs.count - 1)])
+    }
+
+    /// 插到当前这首的后面，下一首就放它。
+    func enqueueNext(_ item: PlayItem) {
+        let song: Song
+        switch item {
+        case .library(let value):
+            song = value
+        case .online(let candidate):
+            guard let key = candidate.key else { return }
+            let id = Self.stableID(for: key)
+            onlineKeys[id] = key
+            song = Song(online: candidate, id: id)
+        }
+        guard let index = currentIndex else {
+            play(song)
+            return
+        }
+        var list = queue
+        list.removeAll { $0.id == song.id }
+        list.insert(song, at: min(index + 1, list.count))
+        queue = list
+        updateRemoteCommandAvailability()
     }
 
     /// 按 key 算一个稳定的负数 id，只用来在队列里认出这一首。

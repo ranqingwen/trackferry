@@ -382,6 +382,32 @@ final class APIClient {
         try await sendVoid(req)
     }
 
+    // MARK: 榜单（网页端接口）
+
+    /// 把榜单存成一份本地歌单。`name` 留空就用榜单自己的名字。
+    func saveChart(platform: String, key: String, name: String?) async throws -> ChartSaveResult {
+        struct Body: Encodable { let name: String? }
+        return try await webPost(
+            "charts/\(encodePathComponent(platform))/\(encodePathComponent(key))/save",
+            body: Body(name: name)
+        )
+    }
+
+    // MARK: 转存（网页端接口，需要管理员）
+
+    /// 转存服务是否就绪；没就绪就不显示「全部转存」。
+    func acquireReady() async throws -> Bool {
+        let overview: AcquireOverview = try await webGet("acquire")
+        return overview.status?.ready == true
+    }
+
+    /// 把线上歌加入转存队列。返回 `queued`（已排队）或 `existed`（已经在曲库里）。
+    func acquireEnqueue(_ songs: [AcquireSong]) async throws -> String {
+        struct Body: Encodable { let songs: [AcquireSong] }
+        let result: AcquireResult = try await webPost("acquire/tasks", body: Body(songs: songs))
+        return result.tasks?.first?.status == "existed" ? "existed" : "queued"
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
