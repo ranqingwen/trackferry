@@ -384,7 +384,9 @@ struct AlbumSongsView: View {
     private var visible: [Song] { Array(tracks.prefix(shown)) }
 
     private var totalMinutes: Int {
-        Int((tracks.reduce(0) { $0 + $1.durationMs } / 60_000).rounded())
+        // durationMs 是 Int64，初始值得写明类型，不然会被推成 Int 而对不上。
+        let total = tracks.reduce(Int64(0)) { $0 + $1.durationMs }
+        return Int((total + 30_000) / 60_000)
     }
 
     var body: some View {

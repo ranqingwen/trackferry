@@ -722,7 +722,7 @@ final class APIClient {
     func renameList(id: String, name: String) async throws {
         struct Body: Encodable { let name: String }
         var req = request(try webURL("lists/\(encodePathComponent(id))"), method: "PATCH")
-        req.httpBody = try encoder.encode(body)
+        req.httpBody = try encoder.encode(Body(name: name))
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         try await sendVoid(req)
     }
@@ -736,7 +736,7 @@ final class APIClient {
     func removeFromList(id: String, ref: String) async throws {
         struct Body: Encodable { let ref: String }
         var req = request(try webURL("lists/\(encodePathComponent(id))/items"), method: "DELETE")
-        req.httpBody = try encoder.encode(body)
+        req.httpBody = try encoder.encode(Body(ref: ref))
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         try await sendVoid(req)
     }
