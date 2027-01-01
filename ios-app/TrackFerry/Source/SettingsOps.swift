@@ -98,7 +98,7 @@ struct UpdateOpsView: View {
         busy = true
         defer { busy = false }
         do {
-            status = try await APIClient.shared.updateCheck()
+            status = try await APIClient.shared.checkUpdate()
             message = nil
         } catch {
             message = tfMessage(of: error)
@@ -107,7 +107,8 @@ struct UpdateOpsView: View {
 
     private func saveProxy() async {
         do {
-            try await APIClient.shared.setUpdateProxy(proxyInput.trimmingCharacters(in: .whitespaces))
+            struct ProxyBody: Encodable { let proxy: String }
+            try await APIClient.shared.webPutVoid("api/update/proxy", body: ProxyBody(proxy: proxyInput.trimmingCharacters(in: .whitespaces)))
             message = "更新代理已保存。"
         } catch {
             message = tfMessage(of: error)
@@ -116,7 +117,8 @@ struct UpdateOpsView: View {
 
     private func setEarly(_ on: Bool) async {
         do {
-            try await APIClient.shared.setUpdateEarly(on)
+            struct EarlyBody: Encodable { let on: Bool }
+            try await APIClient.shared.webPutVoid("api/update/early", body: EarlyBody(on: on))
             message = on ? "已打开抢先更新。" : "已关闭抢先更新。"
         } catch {
             message = tfMessage(of: error)
