@@ -262,7 +262,7 @@ struct XiaomiAccountView: View {
             status = try await APIClient.shared.xiaomiStatus()
             if let qr = status?.qr, qr.state == "pending" {
                 qrState = qr.state
-                qrImage = try? UIImage(data: APIClient.shared.xiaomiQRImage())
+                if let raw = try? await APIClient.shared.xiaomiQRImage() { qrImage = UIImage(data: raw) }
             }
         } catch {
             errorText = tfAccountMessage(of: error)
@@ -276,7 +276,7 @@ struct XiaomiAccountView: View {
         do {
             let qr = try await APIClient.shared.startXiaomiQR()
             qrState = qr.state
-            qrImage = try? UIImage(data: APIClient.shared.xiaomiQRImage())
+            if let raw = try? await APIClient.shared.xiaomiQRImage() { qrImage = UIImage(data: raw) }
         } catch {
             errorText = tfAccountMessage(of: error)
         }
