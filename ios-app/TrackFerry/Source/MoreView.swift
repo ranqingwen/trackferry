@@ -239,7 +239,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("服务器") {
+                Section("地址与账号") {
                     LabeledContent("地址", value: APIClient.shared.config?.baseURL ?? "未配置")
                     NavigationLink {
                         ConnectionSettingsView()
@@ -288,7 +288,7 @@ struct SettingsView: View {
 
                 // 纯听模式下这些都不该出现（服务端也会拒），跟网页端 visibleSettingGroups 一致。
                 if me?.experience?.mode != "local_player" {
-                    Section("小爱音箱") {
+                    Section("语音与点歌") {
                         NavigationLink {
                             ListeningPrefsView()
                         } label: {
@@ -325,117 +325,51 @@ struct SettingsView: View {
                     } label: {
                         Text("改密码")
                     }
-                    if me?.user.role == "admin" {
-                        NavigationLink {
-                            OnlineSourcesView()
-                        } label: {
-                            Text("在线音源")
-                        }
-                        NavigationLink {
-                            LogsView()
-                        } label: {
-                            Text("运行日志")
-                        }
-                        NavigationLink {
-                            UpdateView()
-                        } label: {
-                            Text("更新")
-                        }
-                        NavigationLink {
-                            ListsSettingsView()
-                        } label: {
-                            Text("收藏和歌单")
-                        }
-                        NavigationLink {
-                            LibrarySourcesView()
-                        } label: {
-                            Text("曲库来源")
-                        }
-                        NavigationLink {
-                            LibraryOrderView()
-                        } label: {
-                            Text("来源顺序")
-                        }
-                        NavigationLink {
-                            MusicFolderSettingsView()
-                        } label: {
-                            Text("音乐文件夹")
-                        }
-                        NavigationLink {
-                            SubsonicServersView()
-                        } label: {
-                            Text("曲库服务器")
-                        }
-                        NavigationLink {
-                            NonMusicWordsView()
-                        } label: {
-                            Text("非音乐放行")
-                        }
-                        NavigationLink {
-                            BackupSettingsView()
-                        } label: {
-                            Text("备份")
-                        }
-                        NavigationLink {
-                            AcquireSettingsView()
-                        } label: {
-                            Text("下载转存")
-                        }
-                        NavigationLink {
-                            PublicURLView()
-                        } label: {
-                            Text("取歌地址")
-                        }
-                        NavigationLink {
-                            StorageSettingsView()
-                        } label: {
-                            Text("缓存与空间")
-                        }
-                        NavigationLink {
-                            FamilyMembersView()
-                        } label: {
-                            Text("家庭成员")
-                        }
-                        NavigationLink {
-                            BrandSettingsView()
-                        } label: {
-                            Text("界面形象")
-                        }
-                        NavigationLink {
-                            HomeAssistantView()
-                        } label: {
-                            Text("Home Assistant")
-                        }
-                        NavigationLink {
-                            HooksView()
-                        } label: {
-                            Text("事件推送")
-                        }
-                        NavigationLink {
-                            PushAudioView()
-                        } label: {
-                            Text("推送音频")
-                        }
-                        NavigationLink {
-                            MVFoldersView()
-                        } label: {
-                            Text("MV 文件夹")
-                        }
-                        NavigationLink {
-                            QualitySettingsView()
-                        } label: {
-                            Text("音质")
-                        }
-                        NavigationLink {
-                            OtherAPIsView()
-                        } label: {
-                            Text("扩展与接口")
-                        }
-                        NavigationLink {
-                            CommentsSettingsView()
-                        } label: {
-                            Text("歌曲热评")
-                        }
+                }
+
+                // 管理员的整块设置，按原作者 iOS 的分组命名。
+                if me?.user.role == "admin" {
+                    Section("服务器与成员") {
+                        NavigationLink { FamilyMembersView() } label: { Text("家庭成员") }
+                        NavigationLink { BrandSettingsView() } label: { Text("界面形象") }
+                    }
+
+                    Section("曲库与来源") {
+                        NavigationLink { OnlineSourcesView() } label: { Text("音乐服务器") }
+                        NavigationLink { ListsSettingsView() } label: { Text("收藏和歌单") }
+                        NavigationLink { LibrarySourcesView() } label: { Text("曲库来源") }
+                        NavigationLink { LibraryOrderView() } label: { Text("来源顺序") }
+                        NavigationLink { MusicFolderSettingsView() } label: { Text("音乐文件夹") }
+                        NavigationLink { SubsonicServersView() } label: { Text("曲库服务器") }
+                        NavigationLink { NonMusicWordsView() } label: { Text("非音乐放行") }
+                        NavigationLink { PublicURLView() } label: { Text("取歌地址") }
+                        NavigationLink { MVFoldersView() } label: { Text("MV 文件夹") }
+                        NavigationLink { CommentsSettingsView() } label: { Text("歌曲热评") }
+                    }
+
+                    Section("缓存与下载") {
+                        NavigationLink { AcquireSettingsView() } label: { Text("下载转存") }
+                        NavigationLink { StorageSettingsView() } label: { Text("缓存与空间") }
+                    }
+
+                    Section("音质与音效") {
+                        NavigationLink { QualitySettingsView() } label: { Text("音质") }
+                    }
+
+                    Section("联动与推送") {
+                        NavigationLink { HomeAssistantView() } label: { Text("Home Assistant") }
+                        NavigationLink { HooksView() } label: { Text("事件推送") }
+                        NavigationLink { PushAudioView() } label: { Text("推送音频") }
+                        NavigationLink { OtherAPIsView() } label: { Text("扩展与接口") }
+                    }
+
+                    Section("备份与恢复") {
+                        NavigationLink { BackupSettingsView() } label: { Text("备份") }
+                    }
+
+                    Section("日志与更新") {
+                        NavigationLink { LogsView() } label: { Text("运行日志") }
+                        NavigationLink { UpdateView() } label: { Text("更新") }
                     }
                 }
 

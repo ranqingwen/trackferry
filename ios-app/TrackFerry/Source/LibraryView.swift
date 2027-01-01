@@ -60,6 +60,9 @@ struct LibraryView: View {
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
     @State private var showMissing = false
+    @State private var showCharts = false
+    @State private var showOnline = false
+    @State private var showHistory = false
     @State private var catalogKind: CatalogKind?
 
     // 全部歌曲那一段
@@ -135,6 +138,8 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.plain)
 
+                    discoverRow
+
                     if let errorText {
                         Text(errorText)
                             .font(.system(size: 13))
@@ -195,6 +200,9 @@ struct LibraryView: View {
         .sheet(item: $catalogKind) { kind in
             CatalogListView(kind: kind)
         }
+        .sheet(isPresented: $showCharts) { ChartsView() }
+        .sheet(isPresented: $showOnline) { OnlineView() }
+        .sheet(isPresented: $showHistory) { HistoryView() }
     }
 
     // MARK: 封面墙
@@ -264,6 +272,34 @@ struct LibraryView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    // MARK: 发现（原作者 iOS 的 DiscoveryRow：榜单 / 在线找歌 / 最近播放）
+
+    private var discoverRow: some View {
+        HStack(spacing: 10) {
+            discoverCard("榜单", icon: "chart.bar.fill") { showCharts = true }
+            discoverCard("在线找歌", icon: "network") { showOnline = true }
+            discoverCard("最近播放", icon: "clock") { showHistory = true }
+        }
+    }
+
+    private func discoverCard(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(TF.stone)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(TF.ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .tfGlass(corner: 18, stroke: 0.16)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: 新到的专辑
