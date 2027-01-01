@@ -209,6 +209,40 @@ final class AudioPlayerManager: ObservableObject {
     /// 队列里这一首对应的线上 key；曲库歌是 nil。接力到音箱或电视时要用。
     func onlineKey(for song: Song) -> String? { onlineKeys[song.id] }
 
+    // MARK: 队列编辑（队列面板：调整顺序 / 移除 / 仅保留当前曲目）
+
+    /// 整队替换。正在放的歌还在新队里就保持现状；不在了也不动 current（由调用方决定去留）。
+    func replaceQueue(_ songs: [Song]) {
+        queue = songs
+        updateRemoteCommandAvailability()
+    }
+
+    /// 从队列里移除一首。移的是正在放的就顺延到下一首，队空了就停。
+    func removeFromQueue(_ song: Song) {
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        let wasCurrent = song.id == current?.id
+        var list = queue
+        list.remove(at: index)
+        if wasCurrent {
+            guard !list.isEmpty else { stop(); return }
+            queue = list
+            start(list[min(index, list.count - 1)])
+        } else {
+            queue = list
+        }
+        updateRemoteCommandAvailability()
+    }
+
+    /// 队列内移动（拖动排序用）。
+    func moveInQueue(from: Int, to: Int) {
+        guard queue.indices.contains(from) else { return }
+        var list = queue
+        let song = list.remove(at: from)
+        list.insert(song, at: min(max(to, 0), list.count))
+        queue = list
+        updateRemoteCommandAvailability()
+    }
+
     /// 把当前队列和进度整成一次接力请求。
     ///
     /// 没有在放的歌就返回 nil —— 没东西可接力。

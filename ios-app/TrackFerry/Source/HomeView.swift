@@ -944,25 +944,193 @@ struct QueueSheet: View {
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
 
+    /// 调整顺序模式。
+    @State private var editing = false
+    /// 「仅保留当前曲目」前记住的整队，给「原来的列表」用。
+    @State private var original: [Song]?
+    @State private var showSave = false
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(player.queue) { song in
-                    SongRow(song: song, isCurrent: player.current?.id == song.id) {
-                        player.play(song, queue: player.queue)
+                Section {
+                    ForEach(player.queue) { song in
+                        HStack(spacing: 8) {
+                            SongRow(
+                                song: song,
+                                isCurrent: player.current?.id == song.id
+                            ) {
+                                player.play(song, queue: player.queue)
+                            }
+                            // 逐条移除（原作者 iOS 的「移除当前曲目」）。
+                            Button {
+                                player.removeFromQueue(song)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("移除")
+                        }
+                    }
+                    .onMove { player.moveInQueue(from: $0, to: $1) }
+                } header: {
+                    if let original {
+                        Text("只保留了当前曲目，原来的列表还在")
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink3)
                     }
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("播放队列")
+            .environment(\.editMode, .constant(editing ? .active : .inactive))
+            .navigationTitle("播放列表")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button(editing ? "完成" : "调整顺序") { withAnimation { editing.toggle() } }
                 }
+            }
+            .safeAreaInset(edge: .top) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let original {
+                            actionChip("原来的列表", icon: "arrow.counterclockwise") {
+                                player.replaceQueue(original)
+                                self.original = nil
+                            }
+                        }
+                        actionChip("仅保留当前曲目", icon: "arrow.down.forward") {
+                            if let now = player.current, player.queue.count > 1 {
+                                original = player.queue
+                                player.replaceQueue([now])
+                            }
+                        }
+                        actionChip("保存当前播放列表", icon: "square.and.arrow.down") {
+                            showSave = true
+                        }
+                        actionChip("停止播放", icon: "stop.fill", tint: TF.bad) {
+                            player.stop()
+                            dismiss()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+            .sheet(isPresented: $showSave) {
+                SaveQueueSheet()
             }
         }
         .tfScheme()
+    }
+
+    private func actionChip(_ title: String, icon: String, tint: Color = TF.ink, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { action() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12))
+                Text(title).font(.system(size: 13))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .tfGlass(corner: 16, stroke: 0.14)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 把整条队列存成一份歌单。
+struct SaveQueueSheet: View {
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var lists: [PlaylistInfo] = []
+    @State private var busy: String?
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                ForEach(lists) { row in
+                    Button { Task { await addAll(to: row) } } label: {
+                        HStack(spacing: 10) {
+                            CoverImage(id: row.coverId, size: .small, corner: 8)
+                                .frame(width: 40, height: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                    .lineLimit(1)
+                                Text("\(row.trackCount) 首")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                            Spacer(minLength: 0)
+                            if busy == row.id {
+                                ProgressView().tint(TF.ink)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy != nil)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("保存当前播放列表")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+        .tfScheme()
+    }
+
+    private func load() async {
+        do {
+            let response = try await APIClient.shared.playlistsWeb()
+            lists = response.playlists.filter { $0.readOnly != true && $0.kind == nil }
+            errorText = nil
+        } catch {
+            errorText = "歌单没取到：\(error.localizedDescription)"
+        }
+    }
+
+    private func addAll(to row: PlaylistInfo) async {
+        busy = row.id
+        defer { busy = nil }
+        var failed = 0
+        for song in player.queue {
+            do {
+                let online = player.onlineKey(for: song)
+                _ = try await APIClient.shared.addToList(
+                    id: row.id,
+                    trackId: online == nil ? song.id : nil,
+                    online: online,
+                    title: song.title,
+                    artist: song.artist
+                )
+            } catch {
+                failed += 1
+            }
+        }
+        if failed == 0 {
+            dismiss()
+        } else {
+            errorText = "有 \(failed) 首没加进去"
+        }
     }
 }
 
