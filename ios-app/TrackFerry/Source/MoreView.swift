@@ -358,6 +358,11 @@ struct SettingsView: View {
                             Text("非音乐放行")
                         }
                         NavigationLink {
+                            BackupSettingsView()
+                        } label: {
+                            Text("备份")
+                        }
+                        NavigationLink {
                             PublicURLView()
                         } label: {
                             Text("取歌地址")

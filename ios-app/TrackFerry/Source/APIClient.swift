@@ -1614,6 +1614,44 @@ final class APIClient {
         return data
     }
 
+    // MARK: 备份（网页端接口，需要管理员）
+
+    /// 导出一份备份，原样交给用户存起来。
+    func configExportData(credentials: Bool) async throws -> Data {
+        let req = request(try webURL("config/export", query: [
+            URLQueryItem(name: "credentials", value: credentials ? "1" : "0")
+        ]))
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("不是 HTTP 响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw APIError.unauthorized }
+            let body = try? decoder.decode(APIErrorResponse.self, from: data)
+            throw APIError.http(
+                status: http.statusCode,
+                code: body?.error ?? "http_\(http.statusCode)",
+                message: body?.message ?? "服务端返回 \(http.statusCode)"
+            )
+        }
+        return data
+    }
+
+    /// 把备份原样交回去。`dryRun` 为真时只试一遍，不写。
+    func configImport(data: Data, dryRun: Bool) async throws -> ConfigImportResult {
+        let query = dryRun ? [URLQueryItem(name: "dry_run", value: "1")] : []
+        var req = request(try webURL("config/import", query: query), method: "POST")
+        req.httpBody = data
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: ConfigImportResult.self)
+    }
+
     // MARK: 非音乐放行（网页端接口）
 
     func nonMusicWords() async throws -> NonMusicWords {
