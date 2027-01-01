@@ -789,17 +789,22 @@ struct CatalogListView: View {
         case .tracks:
             LazyVStack(spacing: 0) {
                 ForEach(tracks?.items ?? []) { song in
-                    SongRow(
-                        song: song,
-                        isCurrent: player.current?.id == song.id,
-                        tech: tfTechLine(song),
-                        selecting: selecting,
-                        checked: batch.contains(song)
-                    ) {
-                        if selecting {
-                            _ = batch.toggle(song)
-                        } else {
-                            player.play(song, queue: tracks?.items ?? [])
+                    HStack(spacing: 4) {
+                        SongRow(
+                            song: song,
+                            isCurrent: player.current?.id == song.id,
+                            tech: tfTechLine(song),
+                            selecting: selecting,
+                            checked: batch.contains(song)
+                        ) {
+                            if selecting {
+                                _ = batch.toggle(song)
+                            } else {
+                                player.play(song, queue: tracks?.items ?? [])
+                            }
+                        }
+                        if !selecting {
+                            SongMenuButton(song: song, inQueue: tracks?.items ?? [])
                         }
                     }
                 }

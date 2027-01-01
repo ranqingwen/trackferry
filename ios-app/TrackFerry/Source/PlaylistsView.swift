@@ -579,12 +579,18 @@ struct PlaylistDetailView: View {
 
                         LazyVStack(spacing: 0) {
                             ForEach(shownLines) { line in
-                                EntryRow(
-                                    entry: line.entry,
-                                    isCurrent: isCurrent(line.entry),
-                                    isBusy: pressed == line.id
-                                ) {
-                                    Task { await play(line) }
+                                HStack(spacing: 4) {
+                                    EntryRow(
+                                        entry: line.entry,
+                                        isCurrent: isCurrent(line.entry),
+                                        isBusy: pressed == line.id
+                                    ) {
+                                        Task { await play(line) }
+                                    }
+                                    // 曲库歌给一个「…」：插播 / 收藏 / 加入歌单
+                                    if line.entry.track != nil {
+                                        SongMenuButton(song: line.entry.track!)
+                                    }
                                 }
                             }
                         }
