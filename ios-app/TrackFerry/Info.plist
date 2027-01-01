@@ -51,6 +51,9 @@
 		<false/>
 	</dict>
 	<!-- 后台播放：切到后台、熄屏，歌不停。 -->
+	<!-- 灵动岛 / 锁屏实时活动：没有这一项，Activity.request 会直接失败。 -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

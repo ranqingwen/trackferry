@@ -325,6 +325,9 @@ final class AudioPlayerManager: ObservableObject {
         lastReportedPosition = -1
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if #available(iOS 16.1, *) {
+            LiveActivityController.shared.end()
+        }
         updateRemoteCommandAvailability()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -611,6 +614,16 @@ final class AudioPlayerManager: ObservableObject {
             info[MPMediaItemPropertyArtwork] = artwork
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // 灵动岛 / 锁屏实时活动跟着同一份状态走。
+        if #available(iOS 16.1, *) {
+            LiveActivityController.shared.sync(
+                title: song.title,
+                artist: song.artist,
+                isPlaying: isPlaying,
+                position: position,
+                duration: duration
+            )
+        }
         // 「上一首」键在播过 3 秒之后才可用，位置每秒都在变，顺手跟着刷新。
         updateRemoteCommandAvailability()
     }

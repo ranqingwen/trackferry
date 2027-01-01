@@ -70,8 +70,6 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            PRODUCT_BUNDLE_IDENTIFIER='${{ matrix.bundle }}' \
-            PRODUCT_NAME='${{ matrix.product }}' \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='${{ matrix.cond }}' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
 
@@ -98,7 +96,30 @@ jobs:
           </dict>
           </plist>
           PLIST
-          codesign --force --deep --sign - --entitlements ent.plist --timestamp=none "$APP"
+          # 小组件扩展必须先单独签（自己的号、自己的身份），签完再签宿主。
+          # 不能用 --deep：它会把同一份 entitlements 套到嵌套的 appex 上，号就错了。
+          WIDGET="$APP/PlugIns/TrackFerryWidget.appex"
+          if [ -d "$WIDGET" ]; then
+            cat > ent-widget.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>TROLLTROLL.${{ matrix.bundle }}.widget</string>
+            <key>com.apple.developer.team-identifier</key>
+            <string>TROLLTROLL</string>
+          </dict>
+          </plist>
+          PLIST
+            codesign --force --sign - --entitlements ent-widget.plist --timestamp=none "$WIDGET"
+            echo "--- 小组件扩展签名 ---"
+            codesign -d --entitlements :- "$WIDGET" 2>&1 | head -20
+          else
+            echo "!! 没找到小组件扩展：$WIDGET"
+            exit 1
+          fi
+          codesign --force --sign - --entitlements ent.plist --timestamp=none "$APP"
           echo "--- 验证签名里的身份 ---"
           codesign -d --entitlements :- "$APP" 2>&1 | head -20
 

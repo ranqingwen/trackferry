@@ -22,19 +22,47 @@ targets:
       # 品牌插画是 webp，XcodeGen 认不出类型，显式丢进 Resources。
       - path: TrackFerry/Brand
         buildPhase: resources
+      # 实时活动的数据形状，App 和小组件扩展共用同一份。
+      - path: Shared
+    dependencies:
+      - target: TrackFerryWidget
+        embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.ios
-        PRODUCT_NAME: TrackFerry
+        # ⚠ bundle id 与产品名必须写在工程里，不能靠 xcodebuild 命令行覆盖：
+        # 命令行设置对**所有 target** 生效，会把小组件扩展也改成同一个号，appex 就废了。
+        PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.ios.t
+        PRODUCT_NAME: TrackFerryT
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: TrackFerry/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  # 灵动岛 / 锁屏实时活动的界面。实时活动要 16.1 才有的 ActivityKit，
+  # 所以这个扩展的最低版本比 App 高一档（扩展的最低版本不能低于宿主 App）。
+  TrackFerryWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.1"
+    sources:
+      - path: TrackFerryWidget
+        excludes:
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.trackferry.ios.t.widget
+        PRODUCT_NAME: TrackFerryWidget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: TrackFerryWidget/Info.plist
+        SKIP_INSTALL: YES
 
 schemes:
   TrackFerry:
     build:
       targets:
         TrackFerry: all
+        TrackFerryWidget: all
     run:
       config: Debug
