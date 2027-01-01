@@ -274,10 +274,10 @@ struct FolderDetailView: View {
         .navigationTitle(node.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let tracks = detail?.tracks, !tracks.isEmpty {
+            if let tracks = detail?.tracks, let first = tracks.first, !tracks.isEmpty {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        player.play(tracks)
+                        player.play(first, queue: tracks)
                     } label: {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 20))
