@@ -68,6 +68,8 @@ struct SpeakersView: View {
     @State private var showAI = false
     @State private var watching: OutputDevice?
     @State private var testingAlarm: Int64?
+    @State private var editingAlarm: AlarmItem?
+    @State private var showNewAlarm = false
 
     private var segments: [TFSegmentItem] {
         [
@@ -128,6 +130,31 @@ struct SpeakersView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showAI) { AIModeView() }
+        .sheet(isPresented: $showNewAlarm) {
+            AlarmEditorView(
+                existing: nil,
+                devices: speakers,
+                onSaved: {
+                    notice = "已创建音乐闹钟"
+                    Task { await reload() }
+                },
+                onDeleted: {}
+            )
+        }
+        .sheet(item: $editingAlarm) { alarm in
+            AlarmEditorView(
+                existing: alarm,
+                devices: speakers,
+                onSaved: {
+                    notice = "已保存闹钟修改"
+                    Task { await reload() }
+                },
+                onDeleted: {
+                    notice = "已删除闹钟"
+                    Task { await reload() }
+                }
+            )
+        }
         .sheet(item: $watching) { device in
             FlowView(deviceID: device.id)
         }
@@ -371,7 +398,30 @@ struct SpeakersView: View {
                     }
                 }
             }
-            Text("新建和编辑闹钟在网页端；这里可以试铃和停掉正在响的闹钟。")
+
+            if speakers.isEmpty {
+                Text("先在「设备」里从小米同步音箱，再回来设闹钟。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+            } else {
+                Button {
+                    showNewAlarm = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("新建闹钟")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .foregroundStyle(TF.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(TF.ink.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("独立于小爱自带闹钟，需要 NAS 与音箱在线；响铃时说「停止播放」或「关闭闹钟」即可停播。")
                 .font(.system(size: 12))
                 .foregroundStyle(TF.ink3)
         }
@@ -389,6 +439,14 @@ struct SpeakersView: View {
                             .font(.system(size: 14))
                             .foregroundStyle(TF.ink2)
                     }
+                    if alarm.active != nil {
+                        Text(alarm.active?.status == "snoozed" ? "贪睡中" : "正在响")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(TF.bg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(TF.stone, in: Capsule())
+                    }
                 }
                 Text("\(alarm.repeatText) · \(alarm.deviceName ?? "未指定音箱")")
                     .font(.system(size: 13))
@@ -399,6 +457,22 @@ struct SpeakersView: View {
                         .foregroundStyle(TF.ink3)
                         .lineLimit(1)
                 }
+                if let first = alarm.next?.first {
+                    Text("下次：\(first.date) \(first.weekday) \(first.time)" + (first.note.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.ink3)
+                }
+                if let warn = alarm.calendarWarning, !warn.isEmpty {
+                    Text(warn)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.bad)
+                }
+                if let err = alarm.lastError, !err.isEmpty {
+                    Text("上次没响成：\(err)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.bad)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: 8)
             if testingAlarm == alarm.id {
@@ -406,7 +480,13 @@ struct SpeakersView: View {
                     .tint(TF.ink)
             } else {
                 Menu {
+                    if alarm.canEdit != false {
+                        Button("编辑") { editingAlarm = alarm }
+                    }
                     Button("试铃") { Task { await test(alarm) } }
+                    if alarm.active != nil {
+                        Button("再睡五分钟") { Task { await snooze(alarm) } }
+                    }
                     Button("停掉正在响的") { Task { await stop(alarm) } }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -417,6 +497,10 @@ struct SpeakersView: View {
             }
         }
         .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if alarm.canEdit != false { editingAlarm = alarm }
+        }
     }
 
     // MARK: 动作
@@ -500,6 +584,17 @@ struct SpeakersView: View {
         do {
             try await APIClient.shared.alarmStop(id: alarm.id)
             notice = "已停掉。"
+        } catch {
+            errorText = message(of: error)
+        }
+    }
+
+    private func snooze(_ alarm: AlarmItem) async {
+        testingAlarm = alarm.id
+        defer { testingAlarm = nil }
+        do {
+            try await APIClient.shared.alarmSnooze(id: alarm.id)
+            notice = "五分钟后再响。"
         } catch {
             errorText = message(of: error)
         }

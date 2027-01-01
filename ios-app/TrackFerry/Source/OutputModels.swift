@@ -398,6 +398,28 @@ struct AlarmItem: Decodable, Identifiable {
     let lastError: String?
     let canEdit: Bool?
 
+    // 编辑闹钟要原样带回去的字段。
+    /// `track` / `online` / `list` / `favorites` / `chart`
+    let sourceKind: String?
+    /// 一段 JSON 字符串，形状见 `AlarmSourceRef`。
+    let sourceRef: String?
+    let shuffle: Bool?
+    /// `once` / `repeat_count` / `duration`
+    let endMode: String?
+    let endValue: Int?
+    let restoreVolume: Bool?
+    /// `interrupt` / `skip`
+    let conflictMode: String?
+    /// 拉取失败时回退到提示音。
+    let fallbackTone: Bool?
+
+    /// 接下来几次预计响铃的时间。
+    let next: [AlarmNext]?
+    /// 法定日历没拉到时的提醒。
+    let calendarWarning: String?
+    /// 正在响或贪睡中。
+    let active: AlarmActive?
+
     var timeText: String { String(format: "%02d:%02d", hour, minute) }
 
     var repeatText: String {
@@ -419,5 +441,96 @@ struct AlarmItem: Decodable, Identifiable {
 
 struct AlarmsResponse: Decodable {
     let alarms: [AlarmItem]
+}
+
+/// 预计响铃的一次（服务端 `alarm.PreviewItem`）。
+struct AlarmNext: Decodable, Hashable {
+    let date: String
+    let time: String
+    let weekday: String
+    let note: String?
+}
+
+/// 正在响 / 贪睡中的闹钟（服务端 `alarm.ActiveState`）。
+struct AlarmActive: Decodable, Hashable {
+    let alarmId: Int64?
+    let deviceId: String?
+    /// `ringing` / `snoozed`
+    let status: String?
+    let round: Int?
+    let test: Bool?
+    let currentLabel: String?
+}
+
+/// `POST /api/alarms/preview` 的返回。
+struct AlarmPreviewResponse: Decodable {
+    let items: [AlarmNext]
+    let warning: String?
+}
+
+/// `POST /api/alarms/prepare` 的返回。
+struct AlarmPrepareResult: Decodable {
+    let ok: Bool?
+    /// `library` / `cached` / `verified` / `ready`
+    let state: String?
+    let detail: String?
+}
+
+/// 闹钟音源引用（服务端 `alarm.SourceRef`）。落库时是 `source_ref` 里的一段 JSON。
+struct AlarmSourceRef: Codable, Hashable {
+    var trackId: Int64?
+    var source: String?
+    var key: String?
+    var title: String?
+    var artist: String?
+    var listId: String?
+    var platform: String?
+    var chartKey: String?
+
+    /// 编码成 `source_ref` 那段字符串。
+    func encoded() -> String {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard let data = try? encoder.encode(self), let text = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return text
+    }
+
+    /// 从 `source_ref` 那段字符串解出来；解不动就是空的。
+    static func decode(_ raw: String?) -> AlarmSourceRef {
+        guard let raw, let data = raw.data(using: .utf8) else { return AlarmSourceRef() }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return (try? decoder.decode(AlarmSourceRef.self, from: data)) ?? AlarmSourceRef()
+    }
+
+    /// 展示用的名字。
+    var label: String {
+        let name = [title, artist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")
+        return name.isEmpty ? "" : name
+    }
+}
+
+/// 新建 / 修改闹钟时发给服务端的整份（服务端直接按 `store.Alarm` 读）。
+struct AlarmWrite: Encodable {
+    var name: String
+    var enabled: Bool
+    var deviceId: String
+    var hour: Int
+    var minute: Int
+    var repeatKind: String
+    var weekdaysMask: Int
+    var sourceKind: String
+    var sourceRef: String
+    var sourceLabel: String
+    var shuffle: Bool
+    var endMode: String
+    var endValue: Int
+    /// 0 表示沿用音箱当前音量。
+    var volume: Int
+    var restoreVolume: Bool
+    var conflictMode: String
+    var fallbackTone: Bool
 }
 

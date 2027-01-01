@@ -581,6 +581,57 @@ final class APIClient {
         try await webPostVoid("alarms/\(id)/stop", body: Empty())
     }
 
+    /// 再睡五分钟（只对正在响的闹钟有效）。
+    func alarmSnooze(id: Int64) async throws {
+        struct Empty: Encodable {}
+        try await webPostVoid("alarms/\(id)/snooze", body: Empty())
+    }
+
+    /// 新建一个闹钟。
+    @discardableResult
+    func alarmCreate(_ body: AlarmWrite) async throws -> AlarmItem {
+        try await webPost("alarms", body: body)
+    }
+
+    /// 改一个闹钟（整份覆盖）。
+    @discardableResult
+    func alarmUpdate(id: Int64, _ body: AlarmWrite) async throws -> AlarmItem {
+        try await webPut("alarms/\(id)", body: body)
+    }
+
+    /// 删一个闹钟。
+    func alarmDelete(id: Int64) async throws {
+        try await webDelete("alarms/\(id)")
+    }
+
+    /// 算一下按这个时间和重复规则，接下来三次会在什么时候响。
+    func alarmPreview(hour: Int, minute: Int, repeatKind: String, weekdaysMask: Int) async throws -> AlarmPreviewResponse {
+        struct Body: Encodable {
+            let hour: Int
+            let minute: Int
+            let repeatKind: String
+            let weekdaysMask: Int
+        }
+        return try await webPost(
+            "alarms/preview",
+            body: Body(hour: hour, minute: minute, repeatKind: repeatKind, weekdaysMask: weekdaysMask)
+        )
+    }
+
+    /// 选定音源后核验一下到点能不能响（线上歌会顺手缓存到本地）。
+    func alarmPrepare(sourceKind: String, sourceRef: String) async throws -> AlarmPrepareResult {
+        struct Body: Encodable {
+            let sourceKind: String
+            let sourceRef: String
+        }
+        return try await webPost("alarms/prepare", body: Body(sourceKind: sourceKind, sourceRef: sourceRef))
+    }
+
+    /// 不带请求体的 DELETE。
+    func webDelete(_ path: String) async throws {
+        try await sendVoid(request(try webURL(path), method: "DELETE"))
+    }
+
     // MARK: 电视与投放（网页端接口）
 
     /// 已经配对的电视。
