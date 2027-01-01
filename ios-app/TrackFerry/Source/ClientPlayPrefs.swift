@@ -93,18 +93,18 @@ struct ClientPlayPrefsView: View {
 
     var body: some View {
         List {
-            Section(header: Text("预加载与音质")) {
+            Section("预加载与音质") {
                 TFKeptRow("预加载下一首", note: "这首播过七成后，提前把下一首的流准备好") {
                     Toggle("", isOn: $prefs.prefetchNext)
                         .labelsHidden()
                 }
                 TFKeptRow("在家音质", note: "连着家里 Wi-Fi 时用的码率") {
-                    TFPick(Self.qualityChoices, value: prefs.homeQuality) { value in
+                    TFPick(ClientPlayPrefs.qualityChoices, value: prefs.homeQuality) { value in
                         prefs.homeQuality = value
                     }
                 }
                 TFKeptRow("出门音质", note: "蜂窝网络或热点时用的码率") {
-                    TFPick(Self.qualityChoices, value: prefs.awayQuality) { value in
+                    TFPick(ClientPlayPrefs.qualityChoices, value: prefs.awayQuality) { value in
                         prefs.awayQuality = value
                     }
                 }
@@ -114,17 +114,17 @@ struct ClientPlayPrefsView: View {
                 }
             }
 
-            Section(header: Text("离线缓存")) {
+            Section("离线缓存") {
                 TFKeptRow("离线缓存上限", note: "超过了就不再接受新的下载（现有 \(OfflineManager.shared.doneCount) 首）") {
-                    TFPick(Self.cacheChoices, value: prefs.cacheLimitMB) { value in
+                    TFPick(ClientPlayPrefs.cacheChoices, value: prefs.cacheLimitMB) { value in
                         prefs.cacheLimitMB = value
                     }
                 }
             }
 
-            Section(header: Text("播放行为")) {
+            Section("播放行为") {
                 TFKeptRow("这首播几遍", note: "对当前队列里的每一首生效") {
-                    TFPick(Self.loopChoices, value: prefs.loopCount) { value in
+                    TFPick(ClientPlayPrefs.loopChoices, value: prefs.loopCount) { value in
                         prefs.loopCount = value
                     }
                 }
@@ -134,7 +134,7 @@ struct ClientPlayPrefsView: View {
                 }
             }
 
-            Section(header: Text("歌词")) {
+            Section("歌词") {
                 HStack {
                     Text("歌词偏移")
                     Spacer()
@@ -163,7 +163,7 @@ struct ClientPlayPrefsView: View {
                 }
             }
 
-            Section(header: Text("随机排除")) {
+            Section("随机排除") {
                 if prefs.excludedRandom.isEmpty {
                     Text("还没有排除的歌。在歌曲的「…」菜单里点「不参与随机」。")
                         .font(.system(size: 13))
