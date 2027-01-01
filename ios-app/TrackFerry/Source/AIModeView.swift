@@ -64,6 +64,7 @@ struct AIModeView: View {
 
     @State private var state: AIState?
     @State private var errorText: String?
+    @State private var showEdit = false
 
     var body: some View {
         NavigationStack {
@@ -143,6 +144,17 @@ struct AIModeView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if let config = state?.config {
+                        Button("编辑") { showEdit = true }
+                            .sheet(isPresented: $showEdit) {
+                                AIModeEditView(config: config) { saved in
+                                    state = saved
+                                    errorText = nil
+                                }
+                            }
+                    }
                 }
             }
             .task { await load() }

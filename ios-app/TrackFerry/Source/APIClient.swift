@@ -1255,6 +1255,11 @@ final class APIClient {
         try await webGet("ai-mode")
     }
 
+    /// 整份存回 AI 模式的配置，返回存完后的状态。
+    func saveAI(_ config: AIConfigWrite) async throws -> AIState {
+        try await webPut("ai-mode", body: config)
+    }
+
     // MARK: 歌单导入导出（网页端接口）
 
     /// 导入第一步：把内容交给服务端预检，看每一条能不能对上。
