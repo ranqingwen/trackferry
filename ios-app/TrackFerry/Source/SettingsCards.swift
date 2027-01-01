@@ -71,11 +71,30 @@ struct UpdateStatus: Decodable {
 
 // MARK: - 在线音源
 
+/// 补全封面和歌词的进度（服务端 fillStatus）。
+struct FillStatus: Decodable {
+    let on: Bool
+    let running: Bool
+    /// 正在找的话，还剩几张专辑。
+    let left: Int
+    let asked: Int
+    let found: Int
+    let lastMs: Int64?
+    /// 还有多少首没有封面。
+    let missing: Int
+}
+
+/// GET /api/library 里 fill 那一项。
+struct FillStateResponse: Decodable {
+    let fill: FillStatus?
+}
+
 struct OnlineSourcesView: View {
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var sources: [OnlineSourceHealth] = []
+    @State private var fill: FillStatus?
     @State private var loading = false
     @State private var busy: String?
     @State private var errorText: String?
@@ -117,6 +136,19 @@ struct OnlineSourcesView: View {
                 }
                 .padding(.vertical, 4)
             }
+
+            if let fill {
+                Section {
+                    Toggle("补全封面和歌词", isOn: Binding(
+                        get: { fill.on },
+                        set: { value in Task { await setFill(value) } }
+                    ))
+                    .tint(TF.teal)
+                    .disabled(busy != nil)
+                } footer: {
+                    Text(fillNote(fill))
+                }
+            }
         }
         .navigationTitle("在线音源")
         .navigationBarTitleDisplayMode(.inline)
@@ -127,6 +159,24 @@ struct OnlineSourcesView: View {
         }
         .task { await load() }
         .preferredColorScheme(.dark)
+    }
+
+    private func fillNote(_ fill: FillStatus) -> String {
+        guard fill.on else { return "关着：缺的封面显示占位图。" }
+        if fill.running { return "正在找，还剩 \(fill.left) 张专辑。" }
+        if fill.missing > 0 { return "还有 \(fill.missing) 首没有封面。" }
+        return "曲库都有封面了。"
+    }
+
+    private func setFill(_ on: Bool) async {
+        busy = "fill"
+        errorText = nil
+        defer { busy = nil }
+        do {
+            fill = try await APIClient.shared.setFill(on)
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
     }
 
     private func statusLine(_ source: OnlineSourceHealth) -> String {
@@ -145,6 +195,7 @@ struct OnlineSourcesView: View {
         } catch {
             errorText = message(of: error)
         }
+        fill = (try? await APIClient.shared.fillState())?.fill
     }
 
     private func set(_ name: String, enabled: Bool) async {

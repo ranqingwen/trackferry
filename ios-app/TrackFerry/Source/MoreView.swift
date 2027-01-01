@@ -373,6 +373,11 @@ struct SettingsView: View {
                             Text("推送音频")
                         }
                         NavigationLink {
+                            MVFoldersView()
+                        } label: {
+                            Text("MV 文件夹")
+                        }
+                        NavigationLink {
                             QualitySettingsView()
                         } label: {
                             Text("音质")

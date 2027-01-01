@@ -15,7 +15,7 @@ struct QualityLibraryState: Decodable {
 }
 
 /// 音箱上的一条提示。
-struct QualityDeviceNote: Decodable {
+struct QualityDeviceNote: Decodable, Hashable {
     let kind: String
 }
 

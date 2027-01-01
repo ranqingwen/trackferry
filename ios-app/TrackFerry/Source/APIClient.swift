@@ -718,6 +718,31 @@ final class APIClient {
         return try await webPut("sources/other/\(flag.rawValue)", body: Body(on: on))
     }
 
+    // MARK: MV 文件夹（网页端接口，需要管理员）
+
+    func mvFolders() async throws -> MVFolders {
+        try await webGet("mv/folders")
+    }
+
+    /// 整份存回去（清空时传空数组）。
+    func setMVFolders(_ dirs: [String]) async throws -> MVFolders {
+        struct Body: Encodable { let folders: [String] }
+        return try await webPut("mv/folders", body: Body(folders: dirs))
+    }
+
+    // MARK: 补全封面和歌词（网页端接口，需要管理员）
+
+    func fillState() async throws -> FillStateResponse {
+        try await webGet("library")
+    }
+
+    func setFill(_ on: Bool) async throws -> FillStatus {
+        struct Body: Encodable { let on: Bool }
+        struct Response: Decodable { let fill: FillStatus }
+        let response: Response = try await webPut("library/fill", body: Body(on: on))
+        return response.fill
+    }
+
     // MARK: 音质（网页端接口）
 
     /// 跟音质有关的几项：在线音源的档位、能不能转码、投屏转不转 MP3。
