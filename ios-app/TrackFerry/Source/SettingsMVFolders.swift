@@ -147,6 +147,7 @@ struct MVFoldersView: View {
         defer { busy = false }
         do {
             data = try await APIClient.shared.setMVFolders(dirs)
+            MVIndex.shared.invalidate()
         } catch {
             errorText = tfMVMessage(of: error)
             await load()

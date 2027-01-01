@@ -23,6 +23,9 @@ struct HomeView: View {
     @State private var showAddToList = false
     @State private var showOutputs = false
     @State private var showComments = false
+    @State private var showMV = false
+    /// 这首歌有没有 MV（只对曲库里的歌有意义）。
+    @State private var hasMV = false
     @State private var showLyricTools = false
     @State private var showLyricsPicker = false
 
@@ -58,6 +61,11 @@ struct HomeView: View {
         .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(isPresented: $showComments) { CommentsSheet(items: comments) }
+        .sheet(isPresented: $showMV) {
+            if let song = player.current {
+                MVSheet(trackID: song.id, songTitle: song.title)
+            }
+        }
         .sheet(isPresented: $showLyricsPicker) {
             if let song = player.current {
                 LyricsPickerSheet(trackID: song.id, songTitle: song.title) {
@@ -516,6 +524,19 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
+
+                if hasMV {
+                    Button {
+                        showMV = true
+                    } label: {
+                        Image(systemName: "film")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(TF.ink2)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("这首歌的 MV")
+                }
             }
         }
     }
@@ -527,6 +548,7 @@ struct HomeView: View {
         tech = nil
         favorite = false
         comments = []
+        hasMV = false
         showLyricTools = false
         guard let song = player.current else { return }
 
@@ -543,6 +565,11 @@ struct HomeView: View {
 
         if let page = try? await APIClient.shared.comments(title: song.title, artist: song.artist, online: key) {
             comments = page.items ?? []
+        }
+
+        // MV 只认曲库里的歌。
+        if key == nil {
+            hasMV = await MVIndex.shared.has(song.id)
         }
     }
 

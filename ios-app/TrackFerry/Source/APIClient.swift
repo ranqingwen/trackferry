@@ -730,6 +730,27 @@ final class APIClient {
         return try await webPut("mv/folders", body: Body(folders: dirs))
     }
 
+    // MARK: MV（客户端接口）
+
+    /// 哪些歌有 MV。
+    func mvTracks() async throws -> MVTracksResponse {
+        try await send(request(try url("mv")), as: MVTracksResponse.self)
+    }
+
+    /// 这首歌的 MV。没有 MV 时服务端回 404 no_mv。
+    func mvOf(trackID: Int64) async throws -> [MVItem] {
+        let payload: MVItemsResponse = try await send(
+            request(try url("mv/\(trackID)")),
+            as: MVItemsResponse.self
+        )
+        return payload.items
+    }
+
+    /// MV 的流地址。`AVURLAsset` 要自己带 `authHeaders`。
+    func mvStreamURL(trackID: Int64, videoID: Int64) throws -> URL {
+        try url("mv/\(trackID)/stream", query: [URLQueryItem(name: "v", value: String(videoID))])
+    }
+
     // MARK: 补全封面和歌词（网页端接口，需要管理员）
 
     func fillState() async throws -> FillStateResponse {
