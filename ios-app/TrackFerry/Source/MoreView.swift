@@ -259,6 +259,37 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("播放") {
+                    NavigationLink {
+                        ExperienceModeView()
+                    } label: {
+                        Text("使用模式")
+                    }
+                }
+
+                // 纯听模式下这些都不该出现（服务端也会拒），跟网页端 visibleSettingGroups 一致。
+                if me?.experience?.mode != "local_player" {
+                    Section("小爱音箱") {
+                        NavigationLink {
+                            ListeningPrefsView()
+                        } label: {
+                            Text("听歌识别")
+                        }
+                        NavigationLink {
+                            PlayingPrefsView()
+                        } label: {
+                            Text("连续播放")
+                        }
+                        if me?.user.role == "admin" {
+                            NavigationLink {
+                                VoiceFormatView()
+                            } label: {
+                                Text("点歌格式")
+                            }
+                        }
+                    }
+                }
+
                 Section("账号") {
                     NavigationLink {
                         PasswordView()

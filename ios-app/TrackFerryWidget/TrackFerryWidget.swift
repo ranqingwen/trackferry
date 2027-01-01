@@ -65,18 +65,18 @@ struct NowPlayingLiveActivity: Widget {
             .activityBackgroundTint(Color.black.opacity(0.35))
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedContent(.leading) {
+                DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: tfGlyph(context.state.isPlaying))
                         .font(.title3)
                         .foregroundStyle(.tint)
                 }
-                DynamicIslandExpandedContent(.trailing) {
+                DynamicIslandExpandedRegion(.trailing) {
                     Text(tfClock(max(context.state.duration - context.state.position, 0)))
                         .font(.caption2)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                DynamicIslandExpandedContent(.center) {
+                DynamicIslandExpandedRegion(.center) {
                     VStack(spacing: 2) {
                         Text(context.state.title)
                             .font(.headline)
@@ -87,7 +87,7 @@ struct NowPlayingLiveActivity: Widget {
                             .lineLimit(1)
                     }
                 }
-                DynamicIslandExpandedContent(.bottom) {
+                DynamicIslandExpandedRegion(.bottom) {
                     if context.state.duration > 0 {
                         ProgressView(value: tfProgress(context.state))
                     }

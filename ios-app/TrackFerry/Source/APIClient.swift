@@ -1115,6 +1115,52 @@ final class APIClient {
         return url
     }
 
+    // MARK: - 使用模式与播放偏好
+
+    /// 切换这台设备的使用模式：`home_control`（管家里的音箱）或 `local_player`（纯听）。
+    ///
+    /// 必须走客户端通道：网页端那条 `PUT /api/me/experience` 只认浏览器会话，
+    /// 带 Bearer 令牌的请求会被服务端直接拒掉。
+    func setExperienceMode(_ mode: String) async throws -> PlaybackExperience {
+        struct Body: Encodable { let mode: String }
+        struct Out: Decodable { let experience: PlaybackExperience }
+        var req = request(try url("me/experience"), method: "PUT")
+        req.httpBody = try encoder.encode(Body(mode: mode))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: Out.self).experience
+    }
+
+    /// 连续播放：放完接着放什么。
+    func playingPrefs() async throws -> PlayingPrefs {
+        try await webGet("playing")
+    }
+
+    func setPlayingPrefs(_ prefs: PlayingPrefs) async throws -> PlayingPrefs {
+        try await webPut("playing", body: prefs)
+    }
+
+    /// 听歌识别：多久问一次小米音箱听到了什么。
+    func listeningPrefs() async throws -> ListeningResponse {
+        try await webGet("listening")
+    }
+
+    func setListeningPrefs(_ prefs: ListeningPrefs) async throws -> ListeningResponse {
+        try await webPut("listening", body: prefs)
+    }
+
+    /// 点歌格式：同一首歌有几种格式时先放哪种。
+    func voiceFormatPrefs() async throws -> VoiceFormatPrefs {
+        try await webGet("voice-format")
+    }
+
+    func setVoiceFormatPrefs(mode: String?, order: [String]?) async throws -> VoiceFormatPrefs {
+        struct Body: Encodable {
+            let mode: String?
+            let order: [String]?
+        }
+        return try await webPut("voice-format", body: Body(mode: mode, order: order))
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
