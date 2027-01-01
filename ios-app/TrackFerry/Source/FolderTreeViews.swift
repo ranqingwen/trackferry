@@ -104,13 +104,15 @@ struct FoldersView: View {
                 }
             }
         }
+        .tfSheetChrome()
         .task { await load() }
     }
 
     /// 根层级：parent 为空的节点平铺；子层用详情页看（树接口只给一层轻量节点，前端按 parent_id 分层）。
     private var treeList: some View {
-        ScrollView {
-            VStack(spacing: 8) {
+        TFStickyHeader(title: "文件夹树") {
+            ScrollView {
+                VStack(spacing: 8) {
                 if let missing = tree?.missingSources, !missing.isEmpty {
                     Text("缺源：\(missing.joined(separator: "、"))")
                         .font(.system(size: 12))
@@ -124,9 +126,10 @@ struct FoldersView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
         .navigationDestination(for: FolderNodeItem.self) { node in
             FolderDetailView(node: node)
@@ -143,10 +146,8 @@ struct FoldersView: View {
     }
 
     private func empty(_ text: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "folder")
-                .font(.system(size: 30))
-                .foregroundStyle(TF.ink3)
+        VStack(spacing: 12) {
+            TFBrandPulse(size: 30)
             Text(text)
                 .font(.system(size: 13))
                 .foregroundStyle(TF.ink3)
@@ -202,11 +203,8 @@ struct FolderNodeRow: View {
                 .font(.system(size: 12))
                 .foregroundStyle(TF.ink3)
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThinMaterial.opacity(0.35))
-        )
+        .padding(.vertical, 4)
+        .tfCard(corner: 14)
         .contentShape(Rectangle())
     }
 }
