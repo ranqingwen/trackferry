@@ -206,7 +206,7 @@ final class OfflineManager: NSObject, ObservableObject {
         tasks[record.ref] = nil
     }
 
-    fileprivate func fail(task: URLSessionDownloadTask) {
+    fileprivate func fail(task: URLSessionTask) {
         guard let refStr = task.originalRequest?.url?.absoluteString,
               let idx = tracks.firstIndex(where: { $0.state == "downloading" && refStr.contains($0.ref) }) else { return }
         let ref = tracks[idx].ref
