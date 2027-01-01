@@ -1585,6 +1585,92 @@ final class APIClient {
         return data
     }
 
+    // MARK: 音乐文件夹（网页端接口，需要管理员）
+
+    /// 列一层文件夹。刚打开时不传 `dir`。
+    func folderBrowse(dir: String) async throws -> FolderBrowseResponse {
+        let query = dir.isEmpty ? [] : [URLQueryItem(name: "dir", value: dir)]
+        return try await webGet("library/folder/browse", query: query)
+    }
+
+    /// 改主文件夹路径；`dir` 传空字符串表示恢复默认目录。
+    func setMusicDir(_ dir: String, move: Bool) async throws -> FolderDirResponse {
+        struct Body: Encodable { let dir: String; let move: Bool }
+        return try await webPut("library/folder/dir", body: Body(dir: dir, move: move))
+    }
+
+    func addExtraFolder(_ dir: String) async throws -> FolderChangedResponse {
+        struct Body: Encodable { let dir: String }
+        return try await webPost("library/folder/extra", body: Body(dir: dir))
+    }
+
+    func removeExtraFolder(name: String) async throws -> FolderChangedResponse {
+        try await webDelete("library/folder/extra/\(encodePathComponent(name))")
+    }
+
+    /// 曲库页里要不要显示文件夹视图。
+    func setFoldersEnabled(_ on: Bool) async throws -> FoldersSettingResponse {
+        struct Body: Encodable { let enabled: Bool }
+        return try await webPut("library/folders/setting", body: Body(enabled: on))
+    }
+
+    /// 马上扫一遍曲库。
+    func startLibraryScan() async throws -> ScanStartedResponse {
+        try await webPost("library/scan", body: EmptyBody())
+    }
+
+    // MARK: 连接（网页端接口：在家 / 在外地址）
+
+    func networkState() async throws -> NetworkState {
+        try await webGet("network")
+    }
+
+    /// 服务端从自己这边去试这个在外地址。
+    func checkNetwork(url: String) async throws -> NetworkCheckResult {
+        struct Body: Encodable { let url: String }
+        return try await webPost("network/check", body: Body(url: url))
+    }
+
+    func saveHomeURL(_ url: String) async throws -> NetworkState {
+        struct Body: Encodable { let url: String }
+        return try await webPut("network/home", body: Body(url: url))
+    }
+
+    func clearHomeURL() async throws -> NetworkState {
+        struct Body: Encodable { let empty: Bool }
+        return try await webPut("network/home", body: Body(empty: true))
+    }
+
+    func saveAwayURL(
+        url: String,
+        clientOk: Bool,
+        streamOk: Bool,
+        verified: Bool,
+        allowHTTP: Bool,
+        forceUnverified: Bool
+    ) async throws -> NetworkState {
+        struct Body: Encodable {
+            let url: String
+            let clientOk: Bool
+            let streamOk: Bool
+            let verified: Bool
+            let allowHttp: Bool
+            let forceUnverified: Bool
+        }
+        return try await webPut("network/away", body: Body(
+            url: url,
+            clientOk: clientOk,
+            streamOk: streamOk,
+            verified: verified,
+            allowHttp: allowHTTP,
+            forceUnverified: forceUnverified
+        ))
+    }
+
+    func deleteAwayURL() async throws -> NetworkState {
+        try await webDelete("network/away")
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

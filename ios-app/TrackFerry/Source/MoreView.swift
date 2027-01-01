@@ -227,6 +227,11 @@ struct SettingsView: View {
             List {
                 Section("服务器") {
                     LabeledContent("地址", value: APIClient.shared.config?.baseURL ?? "未配置")
+                    NavigationLink {
+                        ConnectionSettingsView()
+                    } label: {
+                        Text("连接（在家 / 在外）")
+                    }
                     if let me {
                         LabeledContent("账号", value: me.user.username ?? me.user.name)
                         LabeledContent("身份", value: me.user.role == "admin" ? "管理员" : "成员")
@@ -336,6 +341,11 @@ struct SettingsView: View {
                             LibraryOrderView()
                         } label: {
                             Text("来源顺序")
+                        }
+                        NavigationLink {
+                            MusicFolderSettingsView()
+                        } label: {
+                            Text("音乐文件夹")
                         }
                         NavigationLink {
                             PublicURLView()

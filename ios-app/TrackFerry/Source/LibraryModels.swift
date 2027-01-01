@@ -40,6 +40,14 @@ struct LibraryStatusResponse: Decodable {
     let use: LibrarySources?
     let foldersEnabled: Bool?
     let foldersAvailable: Bool?
+    /// 音乐文件夹的体检结果。
+    let folder: MusicFolderCheck?
+    /// 设置里写的那条路径；空表示用默认目录。
+    let folderConfiguredDir: String?
+    /// 实际在用的路径。
+    let folderMainDir: String?
+    /// 额外加进来的文件夹。
+    let folderExtra: [ExtraFolderState]?
 }
 
 // MARK: - 曲库首页的书架
