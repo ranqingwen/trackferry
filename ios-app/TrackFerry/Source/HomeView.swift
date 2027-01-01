@@ -392,7 +392,7 @@ struct HomeView: View {
                     .padding(2)
                     .tfGlass(corner: 18, stroke: 0.16)
 
-                    if let song = player.current, player.currentOnlineKey == nil {
+                    if player.current != nil, player.currentOnlineKey == nil {
                         Button {
                             showLyricsPicker = true
                         } label: {

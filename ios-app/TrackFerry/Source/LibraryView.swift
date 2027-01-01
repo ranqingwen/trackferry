@@ -200,38 +200,18 @@ struct LibraryView: View {
     // MARK: 封面墙
 
     /// 专辑墙占的高度：三行 104 的封面、两行 14 的缝，上下再各留 26（PWA 的 `padding-block`）。
-    private static let wallHeight: CGFloat = 3 * 104 + 2 * 14 + 2 * 26
+    private static let wallHeight: CGFloat = 392
 
     /// 三行专辑墙：第 r 行放第 r、r+3、r+6… 张，整面墙自己慢慢漂，斜着摆。
     ///
     /// 跟 PWA 的 `.wall` 一样：三行各自横着漂（奇偶行反向），整体左倾 2.2°、放大 3%，
     /// 手指按上去就停住。墙比屏幕宽，所以放在一个固定高度的框里裁掉，页面宽度不受它影响。
     private var wallView: some View {
-        let rows: [[Album]] = (0..<3).map { r in
-            wall.enumerated().compactMap { item in
-                item.offset % 3 == r ? item.element : nil
-            }
-        }
-        return GeometryReader { geo in
-            VStack(spacing: 14) {
-                ForEach(rows.indices, id: \.self) { index in
-                    WallDriftRow(
-                        albums: rows[index],
-                        size: 104,
-                        gap: 14,
-                        reverse: index % 2 == 1,
-                        paused: wallPaused
-                    ) { album in
-                        selectedAlbum = album
-                    }
-                }
-            }
-            .fixedSize()
-            .rotationEffect(.degrees(-2.2))
-            .scaleEffect(1.03)
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-        }
+        WallStage(
+            albums: wall,
+            paused: wallPaused,
+            onOpen: { album in selectedAlbum = album }
+        )
         .frame(height: Self.wallHeight)
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
@@ -510,6 +490,71 @@ struct LibraryView: View {
             allSongsError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         allSongsLoading = false
+    }
+}
+
+// MARK: - 专辑墙
+
+/// 专辑墙本体：三行各自横着漂（奇偶行反向），整体左倾 2.2°、放大 3%。
+///
+/// 墙比屏幕宽，所以放在一个固定尺寸的框里裁掉，页面宽度不受它影响。
+struct WallStage: View {
+
+    let albums: [Album]
+    let paused: Bool
+    let onOpen: (Album) -> Void
+
+    private static let tile: CGFloat = 104
+    private static let gap: CGFloat = 14
+
+    /// 第 r 行放第 r、r+3、r+6… 张。
+    private func row(_ index: Int) -> [Album] {
+        var out: [Album] = []
+        var offset = index
+        while offset < albums.count {
+            out.append(albums[offset])
+            offset += 3
+        }
+        return out
+    }
+
+    var body: some View {
+        let first = row(0)
+        let second = row(1)
+        let third = row(2)
+        return GeometryReader { geo in
+            VStack(spacing: Self.gap) {
+                WallDriftRow(
+                    albums: first,
+                    size: Self.tile,
+                    gap: Self.gap,
+                    reverse: false,
+                    paused: paused,
+                    onOpen: onOpen
+                )
+                WallDriftRow(
+                    albums: second,
+                    size: Self.tile,
+                    gap: Self.gap,
+                    reverse: true,
+                    paused: paused,
+                    onOpen: onOpen
+                )
+                WallDriftRow(
+                    albums: third,
+                    size: Self.tile,
+                    gap: Self.gap,
+                    reverse: false,
+                    paused: paused,
+                    onOpen: onOpen
+                )
+            }
+            .fixedSize()
+            .rotationEffect(.degrees(-2.2))
+            .scaleEffect(1.03)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
     }
 }
 
