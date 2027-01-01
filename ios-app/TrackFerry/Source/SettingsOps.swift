@@ -17,7 +17,7 @@ struct UpdateOpsView: View {
                 Section("服务端版本") {
                     LabeledContent("当前版本", value: status.current ?? "—")
                     LabeledContent("最新版本", value: status.latest ?? "—")
-                    if status.newer == true {
+                    if status.newer {
                         Text("有新版本可升级")
                             .font(.system(size: 13))
                             .foregroundStyle(TF.stone)
@@ -37,10 +37,10 @@ struct UpdateOpsView: View {
                 // 6.3 抢先更新：装包管理器还没升级的版本。
                 Section("抢先更新") {
                     Toggle("提前装最新版本", isOn: Binding(
-                        get: { status.early ?? false },
+                        get: { status.early },
                         set: { on in Task { await setEarly(on) } }
                     ))
-                    if status.early == true {
+                    if status.early {
                         Text("会直接安装比软件源更新的服务端版本。")
                             .font(.system(size: 12))
                             .foregroundStyle(TF.ink3)
@@ -88,7 +88,7 @@ struct UpdateOpsView: View {
     private func load() async {
         do {
             status = try await APIClient.shared.updateStatus()
-            proxyInput = status?.proxy ?? ""
+            proxyInput = ""
         } catch {
             message = tfMessage(of: error)
         }
