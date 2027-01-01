@@ -1158,6 +1158,7 @@ struct SongMenuButton: View {
     @State private var commentsBusy = false
     @State private var showMV = false
     @State private var removeBusy = false
+    @State private var showDetail = false
 
     private var isFav: Bool { favOverride ?? (song.favorite == true) }
 
@@ -1210,6 +1211,12 @@ struct SongMenuButton: View {
                 Label("MV", systemImage: "play.rectangle")
             }
 
+            Button {
+                showDetail = true
+            } label: {
+                Label("歌曲详情", systemImage: "info.circle")
+            }
+
             if listId != nil && entryRef != nil {
                 Button(role: .destructive) {
                     Task { await removeFromList() }
@@ -1236,6 +1243,9 @@ struct SongMenuButton: View {
         }
         .sheet(isPresented: $showMV) {
             MVSheet(trackID: song.id, songTitle: song.title)
+        }
+        .sheet(isPresented: $showDetail) {
+            SongPageView(song: song)
         }
     }
 
