@@ -254,61 +254,7 @@ struct FolderDetailView: View {
     var body: some View {
         Group {
             if let detail {
-                List {
-                    if let crumbs = detail.breadcrumbs, crumbs.count > 1 {
-                        Section {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(crumbs.enumerated()), id: \.offset) { _, crumb in
-                                        Text(crumb.name ?? "")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(TF.ink3)
-                                        if crumb.id != crumbs.last?.id {
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 9))
-                                                .foregroundStyle(TF.ink3)
-                                        }
-                                    }
-                                }
-                            }
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                            .listRowBackground(Color.clear)
-                        }
-                    }
-
-                    if let children = detail.children, !children.isEmpty {
-                        Section("子目录") {
-                            ForEach(children) { child in
-                                NavigationLink(value: child) {
-                                    FolderNodeRow(node: child)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-                                .listRowBackground(Color.clear)
-                            }
-                        }
-                    }
-
-                    if let tracks = detail.tracks {
-                        Section("歌曲 · \(tfCount(tracks.count))") {
-                            ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, song in
-                                SongRow(
-                                    song: song,
-                                    isCurrent: player.current?.id == song.id,
-                                    number: nil,
-                                    showAlbum: true,
-                                    tech: nil
-                                ) {
-                                    player.play(song, queue: tracks)
-                                }
-                                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-                                .listRowBackground(Color.clear)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                detailList(detail)
             } else if isLoading {
                 ProgressView("正在读取文件夹…")
                     .tint(TF.ink)
@@ -343,6 +289,81 @@ struct FolderDetailView: View {
             FolderDetailView(node: child)
         }
         .task { await load() }
+    }
+
+    private func detailList(_ detail: FolderDetailResponse) -> some View {
+        List {
+            crumbSection(detail)
+            childSection(detail)
+            trackSection(detail)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private func crumbSection(_ detail: FolderDetailResponse) -> some View {
+        if let crumbs = detail.breadcrumbs, crumbs.count > 1 {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(crumbs.enumerated()), id: \.offset) { _, crumb in
+                            Text(crumb.name ?? "")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                            if crumb.id != crumbs.last?.id {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                        }
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func childSection(_ detail: FolderDetailResponse) -> some View {
+        if let children = detail.children, !children.isEmpty {
+            Section("子目录") {
+                ForEach(children) { child in
+                    NavigationLink(value: child) {
+                        FolderNodeRow(node: child)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
+                    .listRowBackground(Color.clear)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trackSection(_ detail: FolderDetailResponse) -> some View {
+        if let tracks = detail.tracks {
+            Section("歌曲 · \(tfCount(tracks.count))") {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, song in
+                    songRow(song, queue: tracks)
+                }
+            }
+        }
+    }
+
+    private func songRow(_ song: Song, queue: [Song]) -> some View {
+        SongRow(
+            song: song,
+            isCurrent: player.current?.id == song.id,
+            number: nil,
+            showAlbum: true,
+            tech: nil
+        ) {
+            player.play(song, queue: queue)
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
+        .listRowBackground(Color.clear)
     }
 
     private func load() async {

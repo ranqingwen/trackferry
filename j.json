@@ -1,0 +1,113 @@
+{
+  "total_count": 1,
+  "jobs": [
+    {
+      "id": 164678905525,
+      "run_id": 53179242105,
+      "workflow_name": "iOS 构建",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/ranqingwen/trackferry/actions/runs/53179242105",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWpOluc8AAAAmV6CutQ",
+      "head_sha": "2c9b50625919c40bf3c44fb7b77ab9f7e3ab28f4",
+      "url": "https://api.github.com/repos/ranqingwen/trackferry/actions/jobs/164678905525",
+      "html_url": "https://github.com/ranqingwen/trackferry/actions/runs/53179242105/job/164678905525",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2027-01-01T18:17:07Z",
+      "started_at": "2027-01-01T18:17:10Z",
+      "completed_at": "2027-01-01T18:21:59Z",
+      "name": "build (troll)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2027-01-01T18:17:11Z",
+          "completed_at": "2027-01-01T18:17:13Z"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2027-01-01T18:17:13Z",
+          "completed_at": "2027-01-01T18:17:15Z"
+        },
+        {
+          "name": "环境",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2027-01-01T18:17:15Z",
+          "completed_at": "2027-01-01T18:17:16Z"
+        },
+        {
+          "name": "生成 Xcode 工程",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2027-01-01T18:17:16Z",
+          "completed_at": "2027-01-01T18:17:17Z"
+        },
+        {
+          "name": "构建（免签名）",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 5,
+          "started_at": "2027-01-01T18:17:17Z",
+          "completed_at": "2027-01-01T18:21:55Z"
+        },
+        {
+          "name": "写入应用身份（ad-hoc 签名）",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2027-01-01T18:21:55Z",
+          "completed_at": "2027-01-01T18:21:55Z"
+        },
+        {
+          "name": "打成 ipa",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 7,
+          "started_at": "2027-01-01T18:21:55Z",
+          "completed_at": "2027-01-01T18:21:55Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2027-01-01T18:21:55Z",
+          "completed_at": "2027-01-01T18:21:55Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2027-01-01T18:21:55Z",
+          "completed_at": "2027-01-01T18:21:56Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2027-01-01T18:21:56Z",
+          "completed_at": "2027-01-01T18:21:58Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/ranqingwen/trackferry/check-runs/164678905525",
+      "labels": [
+        "macos-15-intel"
+      ],
+      "runner_id": 1000004450,
+      "runner_name": "GitHub Actions 1000004450",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}
