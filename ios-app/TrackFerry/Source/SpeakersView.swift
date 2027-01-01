@@ -73,6 +73,10 @@ struct SpeakersView: View {
     @State private var editingPair: StereoPair?
     @State private var showNewPair = false
     @State private var deletingPair: String?
+    // 批次 7：设备详情 / 队列 / 玩法指南。
+    @State private var detailDevice: OutputDevice?
+    @State private var queueDevice: OutputDevice?
+    @State private var showGuide = false
 
     private var segments: [TFSegmentItem] {
         [
@@ -198,6 +202,17 @@ struct SpeakersView: View {
         HStack(alignment: .center) {
             TFPageTitle(text: "音箱")
             Spacer(minLength: 8)
+            Button {
+                showGuide = true
+            } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .frame(width: 38, height: 38)
+                    .background(TF.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("玩法指南")
             Button {
                 Task { await sync() }
             } label: {
@@ -362,6 +377,20 @@ struct SpeakersView: View {
         .onTapGesture {
             // 点整行是「观察」：看它现在在放什么、怎么来的。
             watching = speaker
+        }
+        // 批次 7：详情 / 队列。
+        .contextMenu {
+            Button { detailDevice = speaker } label: { Label("设备详情", systemImage: "slider.horizontal.3") }
+            Button { queueDevice = speaker } label: { Label("播放队列", systemImage: "list.bullet") }
+        }
+        .sheet(item: $detailDevice) { device in
+            DeviceDetailSheet(device: device)
+        }
+        .sheet(item: $queueDevice) { device in
+            DeviceQueueSheet(device: device)
+        }
+        .sheet(isPresented: $showGuide) {
+            NavigationStack { SpeakerGuideView() }
         }
     }
 

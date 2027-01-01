@@ -14,6 +14,9 @@ struct TvCastView: View {
 
     @State private var tvs: [OutputDevice] = []
     @State private var paired: [PairedTV] = []
+    // 批次 7：电视重命名。
+    @State private var renamingTV: PairedTV?
+    @State private var renameInput = ""
     @State private var casts: [CastDevice] = []
     @State private var castError: String?
     @State private var isScanning = false
@@ -81,6 +84,29 @@ struct TvCastView: View {
             TvRemoteView(device: device)
         }
         .sheet(isPresented: $showPair) { pairSheet }
+        .alert("重命名电视", isPresented: Binding(
+            get: { renamingTV != nil },
+            set: { if !$0 { renamingTV = nil } }
+        )) {
+            TextField("新名字（1–20 个字）", text: $renameInput)
+            Button("保存") {
+                if let tv = renamingTV {
+                    let name = renameInput
+                    Task {
+                        do {
+                            try await APIClient.shared.renameTV(id: tv.id, name: name)
+                            await reload()
+                        } catch {
+                            errorText = tfMessage(of: error)
+                        }
+                    }
+                }
+                renamingTV = nil
+            }
+            Button("取消", role: .cancel) { renamingTV = nil }
+        } message: {
+            Text("电视上的显示名会跟着改。")
+        }
     }
 
     // MARK: 头
@@ -169,6 +195,11 @@ struct TvCastView: View {
             remoteTarget = live
         }
         .contextMenu {
+            Button {
+                renamingTV = tv
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
             Button(role: .destructive) {
                 Task { await revoke(tv) }
             } label: {
