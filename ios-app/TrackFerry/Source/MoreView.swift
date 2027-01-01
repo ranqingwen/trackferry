@@ -327,6 +327,21 @@ struct SettingsView: View {
                         } label: {
                             Text("家庭成员")
                         }
+                        NavigationLink {
+                            BrandSettingsView()
+                        } label: {
+                            Text("界面形象")
+                        }
+                        NavigationLink {
+                            HomeAssistantView()
+                        } label: {
+                            Text("Home Assistant")
+                        }
+                        NavigationLink {
+                            HooksView()
+                        } label: {
+                            Text("事件推送")
+                        }
                     }
                 }
 

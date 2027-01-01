@@ -36,6 +36,9 @@ struct LibrarySnapshot {
 
 // MARK: - 客户端
 
+/// 不带字段的请求体（`{}`）。有些 POST 只需要路径，body 得是合法 JSON。
+struct EmptyBody: Encodable {}
+
 /// TrackFerry 原生客户端通道（`/api/client/v1`）的唯一出入口。
 ///
 /// 鉴权方式是**设备专属 Bearer Token**：登录一次换一枚长期令牌，之后每个请求带
@@ -1208,7 +1211,8 @@ final class APIClient {
     /// 家庭成员。
     func familyMembers() async throws -> [FamilyMember] {
         struct Out: Decodable { let users: [FamilyMember] }
-        return try await webGet("users").users
+        let out: Out = try await webGet("users")
+        return out.users
     }
 
     func addFamilyMember(username: String, displayName: String, password: String) async throws {
@@ -1240,6 +1244,85 @@ final class APIClient {
     func resetFamilyMemberPassword(id: Int64, password: String) async throws {
         struct Body: Encodable { let password: String }
         try await webPutVoid("users/\(id)/password", body: Body(password: password))
+    }
+
+    // MARK: - 界面形象、Home Assistant、事件推送
+
+    func brandState() async throws -> BrandState {
+        try await webGet("brand")
+    }
+
+    func saveBrandPreset(_ preset: String) async throws -> BrandState {
+        struct Body: Encodable { let preset: String }
+        return try await webPut("brand", body: Body(preset: preset))
+    }
+
+    func deleteBrandImage() async throws -> BrandState {
+        try await send(request(try webURL("brand/image"), method: "DELETE"), as: BrandState.self)
+    }
+
+    func homeState() async throws -> HomeState {
+        try await webGet("home")
+    }
+
+    func setHomeEnabled(_ enabled: Bool) async throws -> HomeState {
+        struct Body: Encodable { let enabled: Bool }
+        return try await webPut("home", body: Body(enabled: enabled))
+    }
+
+    /// 生成一枚新的 Home Assistant 令牌。只返回这一次。
+    func newHomeToken() async throws -> String {
+        struct Out: Decodable { let token: String }
+        let out: Out = try await webPost("home/token", body: EmptyBody())
+        return out.token
+    }
+
+    func hooksState() async throws -> HooksResponse {
+        try await webGet("hooks")
+    }
+
+    /// 新建（`id` 为 nil）或改一个推送地址。
+    ///
+    /// 服务端是整体覆盖：`events`、`on` 每次都得带上，漏了就被清掉；
+    /// `url` 留空则沿用原来的。
+    @discardableResult
+    func saveHook(id: String?, url: String, provider: String, name: String,
+                  keyword: String, events: [String], on: Bool) async throws -> HookItem {
+        struct Body: Encodable {
+            let url: String
+            let provider: String
+            let name: String
+            let keyword: String
+            let events: [String]
+            let on: Bool
+        }
+        let body = Body(url: url, provider: provider, name: name, keyword: keyword, events: events, on: on)
+        if let id {
+            return try await webPut("hooks/\(encodePathComponent(id))", body: body)
+        }
+        return try await webPost("hooks", body: body)
+    }
+
+    func deleteHook(id: String) async throws {
+        try await webDelete("hooks/\(encodePathComponent(id))")
+    }
+
+    /// 给这个地址换一枚新的签名密钥，旧密钥立刻作废。
+    @discardableResult
+    func newHookSecret(id: String) async throws -> HookItem {
+        try await webPost("hooks/\(encodePathComponent(id))/secret", body: EmptyBody())
+    }
+
+    /// 现在就往这个地址发一个测试事件。
+    @discardableResult
+    func tryHook(id: String, event: String? = nil) async throws -> HookResult {
+        var query: [URLQueryItem] = []
+        if let event, !event.isEmpty {
+            query.append(URLQueryItem(name: "event", value: event))
+        }
+        var req = request(try webURL("hooks/\(encodePathComponent(id))/try", query: query), method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: HookResult.self)
     }
 
     // MARK: - 内部
