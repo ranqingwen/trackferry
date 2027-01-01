@@ -632,6 +632,30 @@ final class APIClient {
         return try await send(req, as: HandoffResult.self)
     }
 
+    // MARK: 曲库来源顺序（网页端接口，需要管理员）
+
+    /// 把开着的来源按新的先后存回去，返回存完后的来源。
+    func setLibraryOrder(_ order: [String]) async throws -> LibrarySources? {
+        struct Body: Encodable { let order: [String] }
+        let response: LibrarySourcesResponse = try await webPut("library/sources", body: Body(order: order))
+        return response.sources
+    }
+
+    /// 开 / 关一个服务器来源。
+    func setLibraryServer(kind: String, on: Bool) async throws -> LibrarySources? {
+        struct Server: Encodable { let kind: String; let on: Bool }
+        struct Body: Encodable { let server: Server }
+        let response: LibrarySourcesResponse = try await webPut("library/sources", body: Body(server: Server(kind: kind, on: on)))
+        return response.sources
+    }
+
+    /// 开 / 关音乐文件夹。
+    func setLibraryFolder(on: Bool) async throws -> LibrarySources? {
+        struct Body: Encodable { let folder: Bool }
+        let response: LibrarySourcesResponse = try await webPut("library/sources", body: Body(folder: on))
+        return response.sources
+    }
+
     // MARK: 歌曲热评设置（网页端接口，需要管理员）
 
     func commentsSettings() async throws -> CommentsPrefs {

@@ -503,7 +503,7 @@ private extension PushConfig {
         hosts: [String]? = nil
     ) -> PushConfig {
         PushConfig(
-            enabled: enabled ?? false
+            enabled: enabled ?? false,
             speakers: speakers ?? [],
             maxVolume: maxVolume ?? 0,
             quietFrom: quietFrom ?? "",

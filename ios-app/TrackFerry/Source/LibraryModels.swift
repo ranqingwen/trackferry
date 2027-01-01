@@ -15,11 +15,23 @@ struct LibraryStatus: Decodable {
 struct LibrarySources: Decodable {
     let order: [String]?
     let servers: [LibraryServerRef]?
+    /// 飞牛音乐开没开。
+    let feiniu: Bool?
+    /// 音乐文件夹开没开。
+    let folder: Bool?
+    /// 飞牛音乐连上没有。
+    let linked: Bool?
+    /// 音乐文件夹现在能不能开；不能开时 folderWhy 说原因。
+    let folderAllowed: Bool?
+    let folderWhy: String?
 }
 
 struct LibraryServerRef: Decodable, Hashable {
     let kind: String
     let name: String
+    /// 连上没有；没连上就不能开。
+    let linked: Bool?
+    let on: Bool?
 }
 
 /// `GET /api/library` 的返回。页面只用得上这几项，其余键解码时自动忽略。

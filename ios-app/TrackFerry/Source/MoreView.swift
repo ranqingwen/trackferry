@@ -323,6 +323,16 @@ struct SettingsView: View {
                             Text("更新")
                         }
                         NavigationLink {
+                            LibrarySourcesView()
+                        } label: {
+                            Text("曲库来源")
+                        }
+                        NavigationLink {
+                            LibraryOrderView()
+                        } label: {
+                            Text("来源顺序")
+                        }
+                        NavigationLink {
                             PublicURLView()
                         } label: {
                             Text("取歌地址")
