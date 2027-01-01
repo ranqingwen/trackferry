@@ -363,6 +363,11 @@ struct SettingsView: View {
                             Text("备份")
                         }
                         NavigationLink {
+                            AcquireSettingsView()
+                        } label: {
+                            Text("下载转存")
+                        }
+                        NavigationLink {
                             PublicURLView()
                         } label: {
                             Text("取歌地址")

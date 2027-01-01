@@ -578,6 +578,41 @@ final class APIClient {
         return overview.status?.ready == true
     }
 
+    /// 转存中心：设置、目录现状、任务队列。
+    func acquireCenter() async throws -> AcquireCenter {
+        try await webGet("acquire")
+    }
+
+    func saveAcquireSettings(_ settings: AcquireSettings) async throws -> AcquireCenter {
+        try await webPut("acquire/settings", body: settings)
+    }
+
+    /// 重试失败的；`id` 为空时全部重试。
+    func acquireRetry(id: String?) async throws -> AcquireCenter {
+        struct Body: Encodable { let id: String? }
+        struct Reply: Decodable { let overview: AcquireCenter }
+        return try await webPost("acquire/tasks/retry", body: Body(id: id)).overview
+    }
+
+    /// 把最近在线放过、曲库还没有的歌送去转存。
+    func acquireMissing(limit: Int) async throws -> AcquireCenter {
+        struct Body: Encodable { let limit: Int }
+        struct Reply: Decodable { let overview: AcquireCenter }
+        return try await webPost("acquire/missing", body: Body(limit: limit)).overview
+    }
+
+    /// 让曲库马上扫一遍。
+    func acquireScanNow() async throws -> AcquireCenter {
+        struct Reply: Decodable { let overview: AcquireCenter }
+        return try await webPost("acquire/scan", body: EmptyBody()).overview
+    }
+
+    /// 清掉已完成的任务记录。
+    func acquireClearFinished() async throws -> AcquireCenter {
+        struct Reply: Decodable { let removed: Int; let overview: AcquireCenter }
+        return try await webDelete("acquire/tasks").overview
+    }
+
     /// 把线上歌加入转存队列。返回 `queued`（已排队）或 `existed`（已经在曲库里）。
     func acquireEnqueue(_ songs: [AcquireSong]) async throws -> String {
         struct Body: Encodable { let songs: [AcquireSong] }
