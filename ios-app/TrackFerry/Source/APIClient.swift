@@ -1877,7 +1877,7 @@ final class APIClient {
     /// 路径片段里可能带 `:`（`online:<key>`）和 `/`（线上 key 常是 base64），
     /// 单独编码一次。`urlPathAllowed` 本身是放行 `/` 的，这里得把它摘掉，
     /// 不然片段里的斜杠会被当成路径分隔符，服务端就取不到完整的 ref。
-    private func encodePathComponent(_ raw: String) -> String {
+    func encodePathComponent(_ raw: String) -> String {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
         return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }

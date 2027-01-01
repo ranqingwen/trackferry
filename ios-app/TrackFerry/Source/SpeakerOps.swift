@@ -4,6 +4,9 @@ import SwiftUI
 
 // MARK: API
 
+/// 设备管理返回的 ACK（服务端回完整 deviceView，这里只关心成功）。
+struct DeviceAck: Decodable {}
+
 /// `GET /api/devices/{id}/queue` 的一条。
 struct DeviceQueueItem: Decodable, Identifiable, Hashable {
     let title: String
@@ -28,13 +31,13 @@ extension APIClient {
     /// 接管方式：off / observe / takeover。
     func setDeviceMode(id: String, mode: String) async throws {
         struct Body: Encodable { let mode: String }
-        let _: EmptyBody = try await webPatch("devices/\(encodePathComponent(id))", body: Body(mode: mode))
+        let _: DeviceAck = try await webPatch("devices/\(encodePathComponent(id))", body: Body(mode: mode))
     }
 
     /// 静音方式：normal（不静音）/ strong（米家强静音）/ wait（等到歌头再动）。
     func setDeviceHush(id: String, hush: String) async throws {
         struct Body: Encodable { let hush: String }
-        let _: EmptyBody = try await webPatch("devices/\(encodePathComponent(id))", body: Body(hush: hush))
+        let _: DeviceAck = try await webPatch("devices/\(encodePathComponent(id))", body: Body(hush: hush))
     }
 
     /// 音箱队列。
@@ -50,7 +53,7 @@ extension APIClient {
     /// 电视重命名（1–20 个字符）。
     func renameTV(id: String, name: String) async throws {
         struct Body: Encodable { let name: String }
-        let _: EmptyBody = try await webPatch("tv/devices/\(encodePathComponent(id))", body: Body(name: name))
+        let _: DeviceAck = try await webPatch("tv/devices/\(encodePathComponent(id))", body: Body(name: name))
     }
 }
 
