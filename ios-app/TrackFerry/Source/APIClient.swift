@@ -340,6 +340,58 @@ final class APIClient {
         return LRCParser.parse(payload.lyrics, offsetMs: payload.offsetMs ?? 0)
     }
 
+    /// 曲库歌曲的歌词原文（不解析），带来源、选用项和偏移。
+    func lyricsPayload(trackID: Int64) async throws -> LyricsPayload {
+        try await send(request(try url("tracks/\(trackID)/lyrics")), as: LyricsPayload.self)
+    }
+
+    /// 找歌词候选：内置一条 + 在线多条。`query` 留空就按歌名歌手搜。
+    func lyricCandidates(trackID: Int64, query: String? = nil) async throws -> LyricCandidatesResponse {
+        var items = [URLQueryItem]()
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items.append(URLQueryItem(name: "q", value: query))
+        }
+        return try await send(
+            request(try url("tracks/\(trackID)/lyrics/candidates", query: items)),
+            as: LyricCandidatesResponse.self
+        )
+    }
+
+    /// 选用一条歌词。`mode`：`auto`（恢复自动）/ `builtin`（内置）/ `online`（某条在线候选）。
+    @discardableResult
+    func saveLyricChoice(trackID: Int64, mode: String, candidate: LyricCandidate? = nil) async throws -> LyricsPayload {
+        struct Body: Encodable {
+            let mode: String
+            let candidateId: String
+            let source: String
+            let sourceLabel: String
+            let lyrics: String
+        }
+        let body = Body(
+            mode: mode,
+            candidateId: candidate?.id ?? "",
+            source: candidate?.source ?? "",
+            sourceLabel: candidate?.sourceLabel ?? "",
+            lyrics: mode == "online" ? (candidate?.lyrics ?? "") : ""
+        )
+        var req = request(try url("tracks/\(trackID)/lyrics/choice"), method: "PUT")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: LyricsPayload.self)
+    }
+
+    /// 歌词整体提前 / 延后（毫秒，最多 ±60 秒）。返回存下来的值。
+    @discardableResult
+    func setLyricsOffset(trackID: Int64, offsetMs: Int) async throws -> Int {
+        struct Body: Encodable { let offsetMs: Int }
+        struct Response: Decodable { let offsetMs: Int }
+        var req = request(try url("tracks/\(trackID)/lyrics/offset"), method: "PUT")
+        req.httpBody = try encoder.encode(Body(offsetMs: offsetMs))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let response: Response = try await send(req, as: Response.self)
+        return response.offsetMs
+    }
+
     // MARK: 搜索
 
     /// 搜索。`scope` 决定只搜曲库、只搜线上音源，还是两边都搜。
@@ -561,6 +613,59 @@ final class APIClient {
     /// 立体声组合。
     func stereoPairs() async throws -> StereoPairsResponse {
         try await webGet("stereo")
+    }
+
+    /// 新建或改一个立体声组合。`verified` 为 true 表示用户已亲耳确认这条推流路线。
+    @discardableResult
+    func stereoSave(
+        id: String?,
+        name: String,
+        leadDeviceId: String,
+        peerDeviceId: String,
+        playApi: String,
+        verified: Bool
+    ) async throws -> StereoPair {
+        struct Body: Encodable {
+            let id: String?
+            let name: String
+            let leadDeviceId: String
+            let peerDeviceId: String
+            let playApi: String
+            let verified: Bool
+        }
+        struct Response: Decodable { let pair: StereoPair }
+        let response: Response = try await webPost(
+            "stereo",
+            body: Body(
+                id: id,
+                name: name,
+                leadDeviceId: leadDeviceId,
+                peerDeviceId: peerDeviceId,
+                playApi: playApi,
+                verified: verified
+            )
+        )
+        return response.pair
+    }
+
+    /// 解散一个立体声组合。
+    func stereoDelete(id: String) async throws {
+        try await webDelete("stereo/\(encodePathComponent(id))")
+    }
+
+    /// 用指定推流路线往主推音箱推一次立体声测试，让用户亲耳确认哪条路线能双边出声。
+    /// `source`：`stereo_tone`（左→右→双声道测试音）或 `library`（曲库随机一首）。
+    func stereoTest(deviceId: String, peerDeviceId: String?, playApi: String, source: String) async throws {
+        struct Body: Encodable {
+            let deviceId: String
+            let peerDeviceId: String?
+            let playApi: String
+            let source: String
+        }
+        try await webPostVoid(
+            "stereo/test",
+            body: Body(deviceId: deviceId, peerDeviceId: peerDeviceId, playApi: playApi, source: source)
+        )
     }
 
     /// 音乐闹钟。

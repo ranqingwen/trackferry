@@ -332,6 +332,37 @@ struct LyricsPayload: Decodable {
     let choice: String?
 }
 
+/// 一条歌词候选（服务端 `LyricCandidate`）。
+struct LyricCandidate: Decodable, Identifiable, Hashable {
+    let id: String
+    /// `builtin` / `online`
+    let origin: String
+    let source: String
+    let originPlatform: String?
+    let sourceLabel: String
+    let title: String?
+    let artist: String?
+    let album: String?
+    let durationMs: Int64?
+    /// `yrc` / `lrc` / `plain`
+    let format: String
+    let formatLabel: String
+    let hasTranslation: Bool?
+    let lineCount: Int
+    let preview: String?
+    let lyrics: String
+    let selected: Bool?
+}
+
+/// `GET /api/client/v1/tracks/{id}/lyrics/candidates` 的返回。
+struct LyricCandidatesResponse: Decodable {
+    /// `builtin` / `online` / 空（没存过选择）
+    let mode: String?
+    let selected: String?
+    let query: String?
+    let candidates: [LyricCandidate]
+}
+
 /// 解析好的一行歌词。
 struct LyricLine: Identifiable, Hashable {
     /// 行序号，用作 `Identifiable`。

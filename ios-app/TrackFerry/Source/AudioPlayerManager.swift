@@ -525,6 +525,12 @@ final class AudioPlayerManager: ObservableObject {
 
     // MARK: - 歌词
 
+    /// 换过歌词或改过偏移之后重新拉一遍。
+    func reloadLyrics() {
+        guard let song = current else { return }
+        loadLyrics(for: song)
+    }
+
     private func loadLyrics(for song: Song) {
         lyricsTask?.cancel()
         let onlineKey = onlineKeys[song.id]

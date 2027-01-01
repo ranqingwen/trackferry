@@ -24,6 +24,7 @@ struct HomeView: View {
     @State private var showOutputs = false
     @State private var showComments = false
     @State private var showLyricTools = false
+    @State private var showLyricsPicker = false
 
     /// 歌词字号记在 `PlayerPrefs` 里，播放设置页改了这儿跟着变。
     @ObservedObject private var prefs = PlayerPrefs.shared
@@ -57,6 +58,13 @@ struct HomeView: View {
         .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(isPresented: $showComments) { CommentsSheet(items: comments) }
+        .sheet(isPresented: $showLyricsPicker) {
+            if let song = player.current {
+                LyricsPickerSheet(trackID: song.id, songTitle: song.title) {
+                    player.reloadLyrics()
+                }
+            }
+        }
         .overlay(alignment: .top) {
             if let toast {
                 Text(toast)
@@ -303,29 +311,49 @@ struct HomeView: View {
         }
     }
 
-    /// 右下角「调整歌词」：展开后是字号 小 / 中 / 大。
+    /// 右下角「调整歌词」：展开后是字号 小 / 中 / 大，以及「换歌词 / 调偏移」。
     private var lyricTools: some View {
         VStack(alignment: .trailing, spacing: 8) {
             if showLyricTools {
-                HStack(spacing: 2) {
-                    ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
+                VStack(alignment: .trailing, spacing: 8) {
+                    HStack(spacing: 2) {
+                        ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
+                            Button {
+                                prefs.lyricFont = size
+                            } label: {
+                                Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(prefs.lyricFont == size ? TF.ink : TF.ink2)
+                                    .frame(width: 40, height: 32)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(prefs.lyricFont == size ? TF.ink.opacity(0.16) : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .tfGlass(corner: 18, stroke: 0.16)
+
+                    if let song = player.current, player.currentOnlineKey == nil {
                         Button {
-                            prefs.lyricFont = size
+                            showLyricsPicker = true
                         } label: {
-                            Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(prefs.lyricFont == size ? TF.ink : TF.ink2)
-                                .frame(width: 40, height: 32)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(prefs.lyricFont == size ? TF.ink.opacity(0.16) : Color.clear)
-                                )
+                            HStack(spacing: 6) {
+                                Image(systemName: "quote.bubble")
+                                    .font(.system(size: 13))
+                                Text("换歌词 / 调偏移")
+                                    .font(.system(size: 13, weight: .medium))
+                            }
+                            .foregroundStyle(TF.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .tfGlass(corner: 18, stroke: 0.16)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(2)
-                .tfGlass(corner: 18, stroke: 0.16)
                 .transition(.opacity)
             }
 

@@ -70,6 +70,9 @@ struct SpeakersView: View {
     @State private var testingAlarm: Int64?
     @State private var editingAlarm: AlarmItem?
     @State private var showNewAlarm = false
+    @State private var editingPair: StereoPair?
+    @State private var showNewPair = false
+    @State private var deletingPair: String?
 
     private var segments: [TFSegmentItem] {
         [
@@ -108,7 +111,9 @@ struct SpeakersView: View {
                         } else {
                             aiCard
                             deviceList
-                            stereoCard
+                            if speakers.count >= 2 || !pairs.isEmpty {
+                                stereoCard
+                            }
                         }
                     } else {
                         alarmsList
@@ -151,6 +156,33 @@ struct SpeakersView: View {
                 },
                 onDeleted: {
                     notice = "已删除闹钟"
+                    Task { await reload() }
+                }
+            )
+        }
+        .sheet(isPresented: $showNewPair) {
+            StereoLabView(
+                existing: nil,
+                devices: speakers,
+                pairs: pairs,
+                onSaved: { text in
+                    notice = text
+                    Task { await reload() }
+                },
+                onDeleted: {}
+            )
+        }
+        .sheet(item: $editingPair) { pair in
+            StereoLabView(
+                existing: pair,
+                devices: speakers,
+                pairs: pairs,
+                onSaved: { text in
+                    notice = text
+                    Task { await reload() }
+                },
+                onDeleted: {
+                    notice = "已解散组合"
                     Task { await reload() }
                 }
             )
@@ -337,37 +369,40 @@ struct SpeakersView: View {
 
     private var stereoCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("立体声组合")
-                .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(TF.ink)
+            HStack(alignment: .center) {
+                Text("立体声组合")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(TF.ink)
+                Spacer(minLength: 8)
+                if freeSpeakerCount >= 2 {
+                    Button {
+                        showNewPair = true
+                    } label: {
+                        Text("新建组合")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                            .padding(.horizontal, 14)
+                            .frame(height: 38)
+                            .background(TF.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             Text("仅用于已在米家 / 小爱音箱 App 组成原生立体声的两台音箱（不做双推）。组合后逐条试听，只有亲耳确认满意的方案才会启用。")
                 .font(.system(size: 14))
                 .foregroundStyle(TF.ink2)
 
             if pairs.isEmpty {
-                Text("还没有组合。")
+                Text("还没有立体声组合。若两台音箱已在小米端组成原生立体声，但点歌时只有应答那一只出声，可在这里配对并逐条实测。")
                     .font(.system(size: 13))
                     .foregroundStyle(TF.ink3)
             } else {
-                VStack(spacing: 0) {
+                VStack(spacing: 12) {
                     ForEach(pairs) { pair in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(pair.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            Text("\(pair.leadName) + \(pair.peerName) · \(pair.stateText)")
-                                .font(.system(size: 13))
-                                .foregroundStyle(TF.ink3)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 10)
+                        pairRow(pair)
                     }
                 }
             }
-
-            Text("新建组合和逐条试听要在网页端做：那里要选两台音箱、试播放方式、亲耳确认。")
-                .font(.system(size: 12))
-                .foregroundStyle(TF.ink3)
         }
         .padding(16)
         .background(TF.cardSolid.opacity(0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -375,6 +410,94 @@ struct SpeakersView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(TF.ink.opacity(0.08), lineWidth: 0.5)
         )
+    }
+
+    /// 还没被任何组合占走的音箱数。
+    private var freeSpeakerCount: Int {
+        let used = Set(pairs.flatMap { [$0.leadDeviceId, $0.peerDeviceId] })
+        return speakers.filter { !used.contains($0.id) }.count
+    }
+
+    private func pairRow(_ pair: StereoPair) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(pair.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                Text(pair.verified ? "已启用 · \(StereoRoute.all.first(where: { $0.value == pair.playApi })?.title ?? (pair.playApi ?? ""))" : "待实测确认")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(pair.verified ? TF.bg : TF.stone)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(pair.verified ? TF.ok : TF.ink.opacity(0.08), in: Capsule())
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 10) {
+                pairNode(role: "主推音箱", name: pair.leadName, hardware: pair.leadHardware, online: pair.leadOnline)
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 13))
+                    .foregroundStyle(TF.ink3)
+                pairNode(role: "配对音箱", name: pair.peerName, hardware: pair.peerHardware, online: pair.peerOnline)
+            }
+
+            Text(pair.verified
+                 ? "推流已锁定为 \(StereoRoute.label(pair.playApi))；对「\(pair.peerName)」说话点歌也会自动归并到「\(pair.leadName)」出声。"
+                 : "尚未实测确认，当前仍按普通单机运行；点「测试与编辑」逐条试听并确认满意方案。")
+                .font(.system(size: 12))
+                .foregroundStyle(TF.ink3)
+
+            if pair.leadMode != "takeover" || pair.peerMode != "takeover" {
+                Text("提示：请把两台音箱都设为「接管」，保证喊任一只都能接管并归并到主推音箱。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.stone)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    editingPair = pair
+                } label: {
+                    Text("测试与编辑")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(TF.ink.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Task { await dissolve(pair) }
+                } label: {
+                    Text(deletingPair == pair.id ? "解散中…" : "解散")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(TF.bad)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(TF.bad.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(deletingPair != nil)
+            }
+        }
+        .padding(14)
+        .background(TF.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func pairNode(role: String, name: String, hardware: String?, online: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(role)
+                .font(.system(size: 11))
+                .foregroundStyle(TF.ink3)
+            Text(name)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(TF.ink)
+                .lineLimit(1)
+            Text("\(hardware?.isEmpty == false ? hardware! : "未知型号") · \(online ? "在线" : "离线")")
+                .font(.system(size: 12))
+                .foregroundStyle(TF.ink3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: 音乐闹钟
@@ -595,6 +718,18 @@ struct SpeakersView: View {
         do {
             try await APIClient.shared.alarmSnooze(id: alarm.id)
             notice = "五分钟后再响。"
+        } catch {
+            errorText = message(of: error)
+        }
+    }
+
+    private func dissolve(_ pair: StereoPair) async {
+        deletingPair = pair.id
+        defer { deletingPair = nil }
+        do {
+            try await APIClient.shared.stereoDelete(id: pair.id)
+            notice = "已解散「\(pair.name)」，两台音箱恢复独立接管。"
+            await reload()
         } catch {
             errorText = message(of: error)
         }
