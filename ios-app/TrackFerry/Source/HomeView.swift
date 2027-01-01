@@ -25,8 +25,8 @@ struct HomeView: View {
     @State private var showComments = false
     @State private var showLyricTools = false
 
-    /// 歌词字号：小 / 中 / 大。
-    @State private var lyricFont: CGFloat = 17
+    /// 歌词字号记在 `PlayerPrefs` 里，播放设置页改了这儿跟着变。
+    @ObservedObject private var prefs = PlayerPrefs.shared
 
     @State private var favorite = false
     @State private var favoriteBusy = false
@@ -50,6 +50,9 @@ struct HomeView: View {
             .padding(.bottom, bottomInset)
         }
         .task(id: player.current?.id) { await refreshMeta() }
+        .onChange(of: player.current?.id) { _ in
+            if let song = player.current { HistoryStore.shared.record(song) }
+        }
         .sheet(isPresented: $showQueue) { QueueSheet() }
         .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
@@ -288,7 +291,7 @@ struct HomeView: View {
                 LyricsStage(
                     lyrics: player.lyrics,
                     active: player.currentLineIndex,
-                    font: lyricFont
+                    font: prefs.lyricFont
                 ) { line in
                     player.seek(to: Double(line.at) / 1000)
                 }
@@ -307,15 +310,15 @@ struct HomeView: View {
                 HStack(spacing: 2) {
                     ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
                         Button {
-                            lyricFont = size
+                            prefs.lyricFont = size
                         } label: {
                             Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(lyricFont == size ? TF.ink : TF.ink2)
+                                .foregroundStyle(prefs.lyricFont == size ? TF.ink : TF.ink2)
                                 .frame(width: 40, height: 32)
                                 .background(
                                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(lyricFont == size ? TF.ink.opacity(0.16) : Color.clear)
+                                        .fill(prefs.lyricFont == size ? TF.ink.opacity(0.16) : Color.clear)
                                 )
                         }
                         .buttonStyle(.plain)

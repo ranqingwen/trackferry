@@ -127,7 +127,7 @@ struct SpeakersView: View {
             .refreshable { await reload() }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showAI) { MorePlaceholderView(route: .ai) }
+        .sheet(isPresented: $showAI) { AIModeView() }
         .sheet(item: $watching) { device in
             FlowView(deviceID: device.id)
         }

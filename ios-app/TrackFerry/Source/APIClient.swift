@@ -822,6 +822,11 @@ final class APIClient {
         return try await webGet("comments", query: query)
     }
 
+    /// AI 模式现在的状态（只有管理员能看）。
+    func aiState() async throws -> AIState {
+        try await webGet("ai-mode")
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

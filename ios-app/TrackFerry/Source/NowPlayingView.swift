@@ -13,9 +13,9 @@ struct NowPlayingView: View {
             TFBackground()
 
             HomeView(
-                bottomInset: 24,
                 onFindSongs: {},
-                onOpenSearch: {}
+                onOpenSearch: {},
+                bottomInset: 24
             )
 
             Button {

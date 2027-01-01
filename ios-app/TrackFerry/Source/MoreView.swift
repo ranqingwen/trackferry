@@ -1,13 +1,19 @@
 import SwiftUI
 
 /// 「更多」页：卡片列表 + 底部的「传声」光球。
+///
+/// 第一组跟 PWA 手机端一模一样（音箱、电视和投放、怎么说、流转、设置）；
+/// 第二组是安卓端「听」那一组里已经接上的几项；第三组放榜单和在线音源。
 struct MoreView: View {
 
     @State private var opened: MoreRoute?
 
-    private let entries: [MoreRoute] = [
-        .charts, .online, .speakers, .tv, .say, .flow, .announce, .ai, .settings
-    ]
+    /// 第一组：跟 PWA 一致。
+    private let mainRows: [MoreRoute] = [.speakers, .tv, .say, .flow, .settings]
+    /// 第二组：听歌时用得上的。
+    private let listenRows: [MoreRoute] = [.history, .playerSettings, .sound, .about]
+    /// 第三组：找歌。
+    private let findRows: [MoreRoute] = [.charts, .online]
 
     var body: some View {
         ScrollView {
@@ -27,47 +33,9 @@ struct MoreView: View {
                     .tfGlass(corner: 16, stroke: 0.18)
                 }
 
-                VStack(spacing: 0) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        Button {
-                            opened = entry
-                        } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: entry.icon)
-                                    .font(.system(size: 19, weight: .light))
-                                    .foregroundStyle(TF.ink)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.title)
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text(entry.note)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(TF.ink3)
-                                }
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(TF.ink3)
-                            }
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 16)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if index < entries.count - 1 {
-                            Divider()
-                                .overlay(TF.lineSoft)
-                                .padding(.leading, 60)
-                        }
-                    }
-                }
-                .background(TF.cardSolid.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(TF.ink.opacity(0.08), lineWidth: 0.5)
-                )
+                group(mainRows)
+                group(listenRows)
+                group(findRows)
 
                 voiceOrb
                     .frame(maxWidth: .infinity)
@@ -87,9 +55,56 @@ struct MoreView: View {
             case .flow: FlowView()
             case .announce: AnnounceView()
             case .settings: SettingsView()
-            default: MorePlaceholderView(route: route)
+            case .history: HistoryView()
+            case .playerSettings: PlayerSettingsView()
+            case .sound: SoundSettingsView()
+            case .about: AboutView()
             }
         }
+    }
+
+    private func group(_ rows: [MoreRoute]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
+                Button {
+                    opened = entry
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: entry.icon)
+                            .font(.system(size: 19, weight: .light))
+                            .foregroundStyle(TF.ink)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.title)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(TF.ink)
+                            Text(entry.note)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(TF.ink3)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if index < rows.count - 1 {
+                    Divider()
+                        .overlay(TF.lineSoft)
+                        .padding(.leading, 60)
+                }
+            }
+        }
+        .background(TF.cardSolid.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(TF.ink.opacity(0.08), lineWidth: 0.5)
+        )
     }
 
     private var voiceOrb: some View {
@@ -128,7 +143,7 @@ struct MoreView: View {
     }
 }
 
-/// 「更多」里的入口。文案跟安卓端 `MoreScreen.kt` 的 `moreRows` 对齐。
+/// 「更多」里的入口。文案跟 PWA `components/More.tsx` 和安卓端 `MoreScreen.kt` 对齐。
 enum MoreRoute: String, Identifiable, Hashable {
     case charts
     case online
@@ -137,8 +152,11 @@ enum MoreRoute: String, Identifiable, Hashable {
     case say
     case flow
     case announce
-    case ai
     case settings
+    case history
+    case playerSettings
+    case sound
+    case about
 
     var id: String { rawValue }
 
@@ -151,8 +169,11 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .say: return "怎么说"
         case .flow: return "流转"
         case .announce: return "传声"
-        case .ai: return "AI 模式"
         case .settings: return "设置"
+        case .history: return "最近播放"
+        case .playerSettings: return "播放设置"
+        case .sound: return "音质与音效"
+        case .about: return "关于"
         }
     }
 
@@ -165,8 +186,11 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .say: return "能听懂的口令"
         case .flow: return "每一次点歌怎么走的"
         case .announce: return "说一句话，在音箱上播出来"
-        case .ai: return "让 AI 帮你选歌、放歌"
         case .settings: return "账号、曲库、音源、更新"
+        case .history: return "在这台设备上听过的歌"
+        case .playerSettings: return "睡眠定时、歌词大小"
+        case .sound: return "播放音质"
+        case .about: return "TrackFerry"
         }
     }
 
@@ -179,52 +203,22 @@ enum MoreRoute: String, Identifiable, Hashable {
         case .say: return "text.bubble"
         case .flow: return "arrow.triangle.branch"
         case .announce: return "waveform"
-        case .ai: return "sparkles"
         case .settings: return "slider.horizontal.3"
+        case .history: return "clock.arrow.circlepath"
+        case .playerSettings: return "moon.zzz"
+        case .sound: return "waveform.path"
+        case .about: return "info.circle"
         }
     }
 }
 
-/// 还没接上的入口：如实说明，不做假界面。
-struct MorePlaceholderView: View {
-
-    let route: MoreRoute
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 14) {
-                Image(systemName: route.icon)
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(TF.ink2)
-                Text(route.title)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(TF.ink)
-                Text("这一块还在排期里，等服务端接口对好再上。")
-                    .font(.system(size: 14))
-                    .foregroundStyle(TF.ink2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(TF.bg.ignoresSafeArea())
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-/// 设置：服务器、账号、退出登录。
+/// 设置：服务器、账号、曲库、音源、退出登录。
 struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var me: ClientMeResponse?
+    @State private var status: LibraryStatusResponse?
     @State private var errorText: String?
     @State private var confirmSignOut = false
 
@@ -237,11 +231,27 @@ struct SettingsView: View {
                         LabeledContent("账号", value: me.user.username ?? me.user.name)
                         LabeledContent("身份", value: me.user.role == "admin" ? "管理员" : "成员")
                     }
+                    if let serverId = me?.serverId {
+                        LabeledContent("服务器编号", value: String(serverId.prefix(8)))
+                    }
                 }
 
                 Section("曲库") {
-                    if let serverId = me?.serverId {
-                        LabeledContent("服务器编号", value: String(serverId.prefix(8)))
+                    if let library = status?.library {
+                        LabeledContent("歌曲", value: "\(library.tracks)")
+                        LabeledContent("歌手", value: "\(library.artists)")
+                        LabeledContent("正在扫描", value: library.running ? "是" : "否")
+                    } else {
+                        Text("曲库状态还没取到")
+                            .foregroundStyle(TF.ink3)
+                    }
+                    if let use = status?.use {
+                        if let order = use.order, !order.isEmpty {
+                            LabeledContent("音源顺序", value: order.joined(separator: " → "))
+                        }
+                        if let servers = use.servers, !servers.isEmpty {
+                            LabeledContent("服务器", value: servers.map(\.name).joined(separator: "、"))
+                        }
                     }
                     if let errorText {
                         Text(errorText)
@@ -272,6 +282,7 @@ struct SettingsView: View {
             } catch {
                 errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
+            status = try? await APIClient.shared.libraryStatus()
         }
         .confirmationDialog("退出登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) {
