@@ -1130,6 +1130,9 @@ struct SaveQueueSheet: View {
 /// 挑一张能写的歌单，把正在放的这首加进去。
 struct AddToPlaylistSheet: View {
 
+    /// 要加的歌；不传就是「正在放的这首」。
+    var songs: [Song]? = nil
+
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -1196,20 +1199,29 @@ struct AddToPlaylistSheet: View {
     }
 
     private func add(to row: PlaylistInfo) async {
-        guard let song = player.current else { return }
+        let targets = songs ?? [player.current].compactMap { $0 }
+        guard !targets.isEmpty else { return }
         busy = row.id
         defer { busy = nil }
-        do {
-            _ = try await APIClient.shared.addToList(
-                id: row.id,
-                trackId: player.currentOnlineKey == nil ? song.id : nil,
-                online: player.currentOnlineKey,
-                title: song.title,
-                artist: song.artist
-            )
+        var failed = 0
+        for song in targets {
+            do {
+                let online = songs != nil ? player.onlineKey(for: song) : player.currentOnlineKey
+                _ = try await APIClient.shared.addToList(
+                    id: row.id,
+                    trackId: online == nil ? song.id : nil,
+                    online: online,
+                    title: song.title,
+                    artist: song.artist
+                )
+            } catch {
+                failed += 1
+            }
+        }
+        if failed == 0 {
             dismiss()
-        } catch {
-            errorText = "没加进去：\(error.localizedDescription)"
+        } else {
+            errorText = "有 \(failed) 首没加进去"
         }
     }
 }

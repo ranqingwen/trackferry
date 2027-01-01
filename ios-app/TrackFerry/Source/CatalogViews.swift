@@ -424,7 +424,14 @@ struct AlbumSongsView: View {
     /// 专辑介绍（外部资料，取不到就不显示）。
     @State private var bio: String?
 
-    private var tracks: [Song] { loaded?.tracks ?? songs }
+    /// 音轨排序（原作者 iOS 的「默认曲目排序 / 按歌名排序」）。
+    @State private var sortByName = false
+
+    private var baseTracks: [Song] { loaded?.tracks ?? songs }
+    private var tracks: [Song] {
+        guard sortByName else { return baseTracks }
+        return baseTracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
     private var visible: [Song] { Array(tracks.prefix(shown)) }
 
     private var totalMinutes: Int {
@@ -458,21 +465,36 @@ struct AlbumSongsView: View {
                             .foregroundStyle(TF.bad)
                     }
 
+                    // 音轨排序 chips（对齐原作者 iOS 专辑页）。
+                    if !selecting {
+                        HStack(spacing: 8) {
+                            SortChip(title: "默认曲目排序", on: !sortByName) { sortByName = false }
+                            SortChip(title: "按歌名排序", on: sortByName) { sortByName = true }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
                     LazyVStack(spacing: 0) {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, song in
-                            SongRow(
-                                song: song,
-                                isCurrent: player.current?.id == song.id,
-                                number: selecting ? nil : index + 1,
-                                showAlbum: false,
-                                tech: tfTechLine(song),
-                                selecting: selecting,
-                                checked: batch.contains(song)
-                            ) {
-                                if selecting {
-                                    _ = batch.toggle(song)
-                                } else {
-                                    player.play(song, queue: tracks)
+                            HStack(spacing: 4) {
+                                SongRow(
+                                    song: song,
+                                    isCurrent: player.current?.id == song.id,
+                                    number: selecting ? nil : index + 1,
+                                    showAlbum: false,
+                                    tech: tfTechLine(song),
+                                    selecting: selecting,
+                                    checked: batch.contains(song)
+                                ) {
+                                    if selecting {
+                                        _ = batch.toggle(song)
+                                    } else {
+                                        player.play(song, queue: tracks)
+                                    }
+                                }
+                                if !selecting {
+                                    SongMenuButton(song: song, inQueue: tracks)
                                 }
                             }
                         }
@@ -704,17 +726,22 @@ struct ArtistSongsView: View {
 
                     LazyVStack(spacing: 0) {
                         ForEach(visible) { song in
-                            SongRow(
-                                song: song,
-                                isCurrent: player.current?.id == song.id,
-                                tech: tfTechLine(song),
-                                selecting: selecting,
-                                checked: batch.contains(song)
-                            ) {
-                                if selecting {
-                                    _ = batch.toggle(song)
-                                } else {
-                                    player.play(song, queue: hit)
+                            HStack(spacing: 4) {
+                                SongRow(
+                                    song: song,
+                                    isCurrent: player.current?.id == song.id,
+                                    tech: tfTechLine(song),
+                                    selecting: selecting,
+                                    checked: batch.contains(song)
+                                ) {
+                                    if selecting {
+                                        _ = batch.toggle(song)
+                                    } else {
+                                        player.play(song, queue: hit)
+                                    }
+                                }
+                                if !selecting {
+                                    SongMenuButton(song: song, inQueue: hit)
                                 }
                             }
                         }
@@ -988,4 +1015,94 @@ extension View {
 private struct TFViewSizeKey: PreferenceKey {
     static var defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
+}
+
+
+/// 歌行右侧的「…」菜单（对齐原作者 iOS 的 SongOptionList）：
+/// 插播 / 收藏这首歌 / 从所有收藏位置移除 / 加入歌单。
+struct SongMenuButton: View {
+
+    let song: Song
+    /// 当前列表（插播时把这首排到当前歌后面）。
+    var inQueue: [Song] = []
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @State private var favOverride: Bool?
+    @State private var favBusy = false
+    @State private var showAdd = false
+
+    private var isFav: Bool { favOverride ?? (song.favorite == true) }
+
+    var body: some View {
+        Menu {
+            Button {
+                player.enqueueNext(.library(song))
+            } label: {
+                Label("插播", systemImage: "text.line.first.and.arrow.forward")
+            }
+
+            Button {
+                Task { await toggleFav() }
+            } label: {
+                Label(isFav ? "从所有收藏位置移除" : "收藏这首歌",
+                      systemImage: isFav ? "heart.slash" : "heart")
+            }
+            .disabled(favBusy)
+
+            Button {
+                showAdd = true
+            } label: {
+                Label("加入歌单", systemImage: "music.badge.plus")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(TF.ink3)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .sheet(isPresented: $showAdd) {
+            AddToPlaylistSheet(songs: [song])
+        }
+    }
+
+    private func toggleFav() async {
+        favBusy = true
+        defer { favBusy = false }
+        let on = !isFav
+        do {
+            let online = player.onlineKey(for: song)
+            let ok: Bool
+            if let online {
+                ok = try await APIClient.shared.setFavorite(online: online, on: on)
+            } else {
+                ok = try await APIClient.shared.setFavorite(trackID: song.id, on: on)
+            }
+            if ok { favOverride = on }
+        } catch {
+            favOverride = isFav
+        }
+    }
+}
+
+/// 排序小胶囊。
+struct SortChip: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? TF.stone : TF.ink3)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(on ? TF.ink.opacity(0.10) : Color.clear)
+                )
+                .tfGlass(corner: 15, stroke: on ? 0.18 : 0.10)
+        }
+        .buttonStyle(.plain)
+    }
 }
