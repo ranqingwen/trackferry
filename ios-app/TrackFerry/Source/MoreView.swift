@@ -373,6 +373,16 @@ struct SettingsView: View {
                             Text("推送音频")
                         }
                         NavigationLink {
+                            QualitySettingsView()
+                        } label: {
+                            Text("音质")
+                        }
+                        NavigationLink {
+                            OtherAPIsView()
+                        } label: {
+                            Text("扩展与接口")
+                        }
+                        NavigationLink {
                             CommentsSettingsView()
                         } label: {
                             Text("歌曲热评")

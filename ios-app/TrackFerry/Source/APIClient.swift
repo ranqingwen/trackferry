@@ -592,6 +592,14 @@ final class APIClient {
         return try await send(req, as: T.self)
     }
 
+    /// 要返回体的 PATCH。
+    func webPatch<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        var req = request(try webURL(path), method: "PATCH")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(req, as: T.self)
+    }
+
     // MARK: 输出设备、遥控与接力
 
     /// 音箱与电视/投屏设备。
@@ -673,6 +681,76 @@ final class APIClient {
     /// 把曲库服务器上的收藏和歌单复制一份过来。
     func copyLists() async throws -> ListsCopyResult {
         try await webPost("lists/copy-feiniu", body: EmptyBody())
+    }
+
+    // MARK: 扩展与接口（网页端接口）
+
+    /// 自己架的那套接口列表。
+    func otherAPIs() async throws -> OtherAPIView {
+        try await webGet("sources/other")
+    }
+
+    /// 加一条（服务端只认 ncm 这一种）。加上去就是开着的。
+    func addOtherAPI(kind: String, name: String, url: String) async throws -> OtherAPIView {
+        struct Body: Encodable { let kind: String; let name: String; let url: String }
+        return try await webPost("sources/other", body: Body(kind: kind, name: name, url: url))
+    }
+
+    /// 改一条；不传的项不动。
+    func editOtherAPI(id: String, name: String?, url: String?, on: Bool?) async throws -> OtherAPIView {
+        struct Body: Encodable { let name: String?; let url: String?; let on: Bool? }
+        return try await webPut("sources/other/\(encodePathComponent(id))", body: Body(name: name, url: url, on: on))
+    }
+
+    /// 删一条。
+    func dropOtherAPI(id: String) async throws -> OtherAPIView {
+        try await webDelete("sources/other/\(encodePathComponent(id))")
+    }
+
+    /// 「用不用」那三个开关的当前值。
+    func otherFlag(_ flag: OtherAPIKindFlag) async throws -> OtherFlag {
+        try await webGet("sources/other/\(flag.rawValue)")
+    }
+
+    /// 改「用不用」那三个开关。
+    func setOtherFlag(_ flag: OtherAPIKindFlag, on: Bool) async throws -> OtherFlag {
+        struct Body: Encodable { let on: Bool }
+        return try await webPut("sources/other/\(flag.rawValue)", body: Body(on: on))
+    }
+
+    // MARK: 音质（网页端接口）
+
+    /// 跟音质有关的几项：在线音源的档位、能不能转码、投屏转不转 MP3。
+    func qualityState() async throws -> QualityLibraryState {
+        try await webGet("library")
+    }
+
+    /// 改在线音源的档位：lossless / high / standard。
+    func setOnlineQuality(_ quality: String) async throws -> String {
+        struct Body: Encodable { let quality: String }
+        struct Response: Decodable { let quality: String }
+        let response: Response = try await webPut("sources/quality", body: Body(quality: quality))
+        return response.quality
+    }
+
+    /// 投屏时无损歌先不先转 MP3。
+    func setCastMP3(_ on: Bool) async throws -> Bool {
+        struct Body: Encodable { let mp3: Bool }
+        struct Response: Decodable { let castMp3: Bool }
+        let response: Response = try await webPut("library/cast", body: Body(mp3: on))
+        return response.castMp3
+    }
+
+    /// 音箱列表（网页端那份，带转码相关的标记）。
+    func qualityDevices() async throws -> [QualityDevice] {
+        let response: QualityDevicesResponse = try await webGet("devices")
+        return response.devices
+    }
+
+    /// 某一台音箱的无损歌先不先转 MP3。
+    func setDeviceMP3(id: String, on: Bool) async throws -> QualityDevice {
+        struct Body: Encodable { let mp3: Bool }
+        return try await webPatch("devices/\(encodePathComponent(id))", body: Body(mp3: on))
     }
 
     // MARK: 歌曲热评设置（网页端接口，需要管理员）
@@ -899,6 +977,11 @@ final class APIClient {
     /// 不带请求体的 DELETE。
     func webDelete(_ path: String) async throws {
         try await sendVoid(request(try webURL(path), method: "DELETE"))
+    }
+
+    /// 要返回体的 DELETE。
+    func webDelete<T: Decodable>(_ path: String) async throws -> T {
+        try await send(request(try webURL(path), method: "DELETE"), as: T.self)
     }
 
     // MARK: 电视与投放（网页端接口）
