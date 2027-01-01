@@ -656,6 +656,25 @@ final class APIClient {
         return response.sources
     }
 
+    // MARK: 收藏和歌单放在哪（网页端接口）
+
+    func listsHome() async throws -> ListsHomeState {
+        try await webGet("lists")
+    }
+
+    /// 改默认位置，返回存完后的位置。
+    func setListsHome(_ home: String) async throws -> String {
+        struct Body: Encodable { let home: String }
+        struct Response: Decodable { let home: String }
+        let response: Response = try await webPut("lists/home", body: Body(home: home))
+        return response.home
+    }
+
+    /// 把曲库服务器上的收藏和歌单复制一份过来。
+    func copyLists() async throws -> ListsCopyResult {
+        try await webPost("lists/copy-feiniu", body: EmptyBody())
+    }
+
     // MARK: 歌曲热评设置（网页端接口，需要管理员）
 
     func commentsSettings() async throws -> CommentsPrefs {
