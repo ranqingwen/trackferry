@@ -11,20 +11,31 @@ struct RootView: View {
         ZStack(alignment: .bottom) {
             TFBackground()
 
-            Group {
-                switch tab {
-                case .home:
-                    HomeView(
-                        onFindSongs: { tab = .library },
-                        onOpenSearch: { showSearch = true }
-                    )
-                case .library:
-                    LibraryView(onOpenSearch: { showSearch = true })
-                case .playlists:
-                    PlaylistsView()
-                case .more:
-                    MoreView()
-                }
+            // 四个页签全部常驻（ZStack 叠着），只切可见性：切页不重建视图，
+            // 滚动位置和已加载的封面都还在，就不会闪一下（PWA 的单页切换也是这样不闪的）。
+            ZStack {
+                HomeView(
+                    onFindSongs: { tab = .library },
+                    onOpenSearch: { showSearch = true }
+                )
+                .opacity(tab == .home ? 1 : 0)
+                .allowsHitTesting(tab == .home)
+                .accessibilityHidden(tab != .home)
+
+                LibraryView(onOpenSearch: { showSearch = true })
+                    .opacity(tab == .library ? 1 : 0)
+                    .allowsHitTesting(tab == .library)
+                    .accessibilityHidden(tab != .library)
+
+                PlaylistsView()
+                    .opacity(tab == .playlists ? 1 : 0)
+                    .allowsHitTesting(tab == .playlists)
+                    .accessibilityHidden(tab != .playlists)
+
+                MoreView()
+                    .opacity(tab == .more ? 1 : 0)
+                    .allowsHitTesting(tab == .more)
+                    .accessibilityHidden(tab != .more)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

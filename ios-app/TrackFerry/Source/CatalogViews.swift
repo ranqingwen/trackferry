@@ -421,6 +421,8 @@ struct AlbumSongsView: View {
     @State private var selecting = false
     @StateObject private var batch = TrackBatch()
     @State private var showBatchAdd = false
+    /// 专辑介绍（外部资料，取不到就不显示）。
+    @State private var bio: String?
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
     private var visible: [Song] { Array(tracks.prefix(shown)) }
@@ -439,6 +441,15 @@ struct AlbumSongsView: View {
 
                     if let about = loaded?.about {
                         ListAboutView(about: about)
+                    }
+
+                    // 专辑介绍（PWA 的 `AlbumBio`）：外部资料，没有就不占位。
+                    if let bio, !bio.isEmpty {
+                        Text(bio)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink2)
+                            .lineSpacing(4)
+                            .multilineTextAlignment(.leading)
                     }
 
                     if let resume = loaded?.resume {
@@ -595,6 +606,8 @@ struct AlbumSongsView: View {
             // 本地那份已经在页上，服务器读不到不算错。
             errorText = songs.isEmpty ? ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) : nil
         }
+        // 介绍是外部资料，取不到就悄悄不显示。
+        bio = try? await APIClient.shared.albumBio(name: album.name, artist: album.artist)
     }
 }
 
@@ -617,6 +630,8 @@ struct ArtistSongsView: View {
     @State private var selecting = false
     @StateObject private var batch = TrackBatch()
     @State private var showBatchAdd = false
+    /// 歌手介绍（外部资料，取不到就不显示）。
+    @State private var bio: String?
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
 
@@ -660,22 +675,31 @@ struct ArtistSongsView: View {
                             .padding(.horizontal, 16)
                     }
 
+                    // 歌手介绍（PWA 的 `ArtistBio`）：外部资料，没有就不占位。
+                    if let bio, !bio.isEmpty {
+                        Text(bio)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink2)
+                            .lineSpacing(4)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 16)
+                    }
+
                     if !albums.isEmpty {
                         TFSectionHead(title: "专辑", count: "\(albums.count)")
                             .padding(.horizontal, 16)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(albums) { album in
-                                    Button {
-                                        selectedAlbum = album
-                                    } label: {
-                                        AlbumTile(album: album, showYear: true, width: 120)
-                                    }
-                                    .buttonStyle(.plain)
+                        // 跟 PWA 的 `.album-grid` 一样：歌手的专辑一排三张往下排，不横着滑。
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
+                            ForEach(albums) { album in
+                                Button {
+                                    selectedAlbum = album
+                                } label: {
+                                    AlbumTile(album: album, showYear: true)
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 16)
                         }
+                        .padding(.horizontal, 16)
                     }
 
                     TFSectionHead(title: "歌曲", count: "\(tracks.count)")
@@ -764,6 +788,8 @@ struct ArtistSongsView: View {
             } catch {
                 errorText = songs.isEmpty ? ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) : nil
             }
+            // 介绍是外部资料，取不到就悄悄不显示，不算页面错误。
+            bio = try? await APIClient.shared.artistBio(name: artist.name)
         }
         .sheet(item: $selectedAlbum) { album in
             AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id })
