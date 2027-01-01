@@ -26,7 +26,8 @@ struct OfflineTrack: Codable, Identifiable, Hashable {
 ///
 /// 目录：Application Support/Offline/，音频和同名 `.json`（歌曲元数据）放一起。
 /// 重启后从目录自愈：有文件没记录的会按 `.json` 恢复回来。
-@MainActor
+/// 注意：故意不加 @MainActor —— AudioPlayerManager.start 是同步方法，
+/// 要能在非主线程上下文里直接查本地文件。@Published 的修改都发生在主线程。
 final class OfflineManager: NSObject, ObservableObject {
 
     static let shared = OfflineManager()
