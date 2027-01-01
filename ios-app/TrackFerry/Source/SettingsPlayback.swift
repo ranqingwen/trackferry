@@ -85,7 +85,7 @@ struct VoiceFormatPrefs: Decodable {
 
 // MARK: - 小工具
 
-private func tfMessage(of error: Error) -> String {
+func tfMessage(of error: Error) -> String {
     (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
 }
 

@@ -338,6 +338,11 @@ struct SettingsView: View {
                     } label: {
                         Text("改密码")
                     }
+                    NavigationLink {
+                        VersionLicenceView()
+                    } label: {
+                        Text("版本与许可")
+                    }
                 }
 
                 // 管理员的整块设置，按原作者 iOS 的分组命名。
@@ -345,6 +350,8 @@ struct SettingsView: View {
                     Section("服务器与成员") {
                         NavigationLink { FamilyMembersView() } label: { Text("家庭成员") }
                         NavigationLink { BrandSettingsView() } label: { Text("界面形象") }
+                        NavigationLink { UpdateOpsView() } label: { Text("服务端更新") }
+                        NavigationLink { DiagnosticsView() } label: { Text("诊断包") }
                     }
 
                     Section("曲库与来源") {
