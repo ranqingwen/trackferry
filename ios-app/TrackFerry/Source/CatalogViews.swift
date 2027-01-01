@@ -543,12 +543,13 @@ struct AlbumSongsView: View {
                     if shown < hit.count {
                         moreButton
                     }
-                }
-                if tracks.isEmpty && errorText == nil && loaded != nil {
-                    Text("这张专辑还没有歌曲。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink3)
-                        .padding(.horizontal, 16)
+
+                    if tracks.isEmpty && errorText == nil && loaded != nil {
+                        Text("这张专辑还没有歌曲。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                            .padding(.horizontal, 16)
+                    }
                 }
                 .padding(.bottom, 40)
             }
