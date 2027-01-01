@@ -61,6 +61,7 @@ struct LibraryView: View {
     @State private var selectedArtist: Artist?
     @State private var showMissing = false
     @State private var showCharts = false
+    @State private var showFolders = false
     @State private var showOnline = false
     @State private var showHistory = false
     @State private var catalogKind: CatalogKind?
@@ -197,6 +198,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showOutputs) {
             OutputPickerSheet()
         }
+        .sheet(isPresented: $showFolders) {
+            FoldersView()
+        }
         .sheet(item: $catalogKind) { kind in
             CatalogListView(kind: kind)
         }
@@ -249,6 +253,21 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
             }
             if shelf != nil {
+                Button {
+                    showFolders = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 14))
+                        Text("文件夹")
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(TF.ink)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .tfGlass(corner: 20, stroke: 0.18)
+                }
+                .buttonStyle(.plain)
                 Button {
                     Task { await redraw() }
                 } label: {

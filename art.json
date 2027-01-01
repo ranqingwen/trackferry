@@ -1,0 +1,25 @@
+{
+  "total_count": 1,
+  "artifacts": [
+    {
+      "id": 18417850427,
+      "node_id": "MDg6QXJ0aWZhY3QxODQxNzg1MDQyNw==",
+      "name": "TrackFerry-ipa-troll",
+      "size_in_bytes": 8093463,
+      "url": "https://api.github.com/repos/ranqingwen/trackferry/actions/artifacts/18417850427",
+      "archive_download_url": "https://api.github.com/repos/ranqingwen/trackferry/actions/artifacts/18417850427/zip",
+      "expired": false,
+      "digest": "sha256:b1602ec566dbb429f1fd7028689e97207f875977515a276c13089e9299ccf159",
+      "created_at": "2027-01-01T18:10:18Z",
+      "updated_at": "2027-01-01T18:10:18Z",
+      "expires_at": "2027-04-01T18:05:17Z",
+      "workflow_run": {
+        "id": 53177757257,
+        "repository_id": 1519625657,
+        "head_repository_id": 1519625657,
+        "head_branch": "main",
+        "head_sha": "00bb9391df33791a966b2f62fe6326c2818505a4"
+      }
+    }
+  ]
+}
