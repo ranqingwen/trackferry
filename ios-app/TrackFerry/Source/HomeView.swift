@@ -16,9 +16,13 @@ struct HomeView: View {
     var bottomInset: CGFloat = 132
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    /// 播放页上滑把 Dock 收成紧凑播放条（原作者 iOS 的沉浸形态）。
+    @EnvironmentObject private var fold: FoldCenter
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
+    /// 播放页舞台的横向分页：0 = 封面，1 = 歌词（原作者 iOS 的 TabView 分页）。
+    @State private var stagePage = 0
     /// 底下的「词」把歌词收起来（PWA 的 `trackferry.lyrics.off`），收起时舞台放大封面。
     @AppStorage("tf.lyrics.off") private var lyricsOff = false
     @State private var showQueue = false
@@ -60,6 +64,8 @@ struct HomeView: View {
         .task(id: player.current?.id) { await refreshMeta() }
         .onChange(of: player.current?.id) { _ in
             if let song = player.current { HistoryStore.shared.record(song) }
+            // 换歌回到封面页。
+            stagePage = 0
         }
         .sheet(isPresented: $showQueue) { QueueSheet() }
         .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
@@ -160,6 +166,29 @@ struct HomeView: View {
             stage(song)
                 .frame(maxHeight: .infinity)
 
+            // 热评气泡（原作者 iOS）：取最热的一条，点开看全部。
+            if commentsOn, let hot = comments.first, !hot.text.isEmpty {
+                Button {
+                    showComments = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(hot.text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink2)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(TF.ink3)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .tfGlass(corner: 16, stroke: 0.12)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+            }
+
             FishProgressBar(
                 position: player.position,
                 duration: player.duration,
@@ -175,6 +204,22 @@ struct HomeView: View {
             foot
                 .padding(.top, 6)
         }
+        // 原作者 iOS：播放页往上滑，底下的 Dock 淡出成带进度的紧凑播放条；往下滑回来。
+        .gesture(
+            DragGesture(minimumDistance: 40)
+                .onEnded { value in
+                    if value.translation.height < -90 {
+                        withAnimation(.easeOut(duration: 0.2)) { fold.folded = true }
+                    } else if value.translation.height > 90, fold.folded {
+                        withAnimation(.easeOut(duration: 0.2)) { fold.folded = false }
+                    }
+                }
+        )
+        // 水波 + 光球的氛围背景（方案A：Canvas + TimelineView，iOS 16 可用）。
+        .background(
+            TFWaterBackdrop(on: player.isPlaying)
+                .allowsHitTesting(false)
+        )
     }
 
     /// 左上 76pt 封面 + 歌名 / 歌手专辑 / 音质胶囊；收藏、加歌单、MV、找歌词在右边竖着排一列。
@@ -319,34 +364,68 @@ struct HomeView: View {
     // MARK: 中间舞台：歌词 ↔ 大封面
 
     private func stage(_ song: Song) -> some View {
-        // 「词」收起来时和点封面一样：放大封面。
+        // 「词」收起来时只剩封面那一页（和原来点封面放大一样）。
         let showCover = largeCover || lyricsOff
-        return ZStack(alignment: .bottomTrailing) {
-            if showCover {
-                VStack(spacing: 16) {
-                    CoverImage(
-                        id: song.cover ?? song.albumId,
-                        size: .large,
-                        corner: 22,
-                        find: (song.title, song.artist)
-                    )
-                    .frame(width: 248, height: 248)
-                    .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
-
-                    Text(currentLine(song))
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(TF.ink)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
+        if showCover {
+            return AnyView(coverPage(song).frame(maxWidth: .infinity, maxHeight: .infinity))
+        }
+        // 横向分页：左封面右歌词，底下两个分页点（原作者 iOS）。
+        return AnyView(
+            VStack(spacing: 8) {
+                TabView(selection: $stagePage) {
+                    coverPage(song).tag(0)
+                    lyricPage(song).tag(1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.24)) {
-                        if lyricsOff { lyricsOff = false } else { largeCover = false }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+
+                HStack(spacing: 6) {
+                    ForEach(0..<2, id: \.self) { i in
+                        Capsule()
+                            .fill(stagePage == i ? TF.ink : TF.ink3.opacity(0.45))
+                            .frame(width: stagePage == i ? 16 : 6, height: 6)
+                            .animation(.easeOut(duration: 0.18), value: stagePage)
                     }
                 }
-            } else if player.lyrics.isEmpty {
+            }
+        )
+    }
+
+    /// 分页 0：大封面 + 当前句。
+    private func coverPage(_ song: Song) -> some View {
+        VStack(spacing: 16) {
+            CoverImage(
+                id: song.cover ?? song.albumId,
+                size: .large,
+                corner: 22,
+                find: (song.title, song.artist)
+            )
+            .frame(width: 248, height: 248)
+            .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+
+            // 假频谱（原作者 iOS 的跳动小条，纯动画不接音频）。
+            if player.isPlaying {
+                TFSpectrum(on: player.isPlaying)
+            }
+
+            Text(currentLine(song))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(TF.ink)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.24)) {
+                largeCover.toggle()
+            }
+        }
+    }
+
+    /// 分页 1：歌词（没词给占位），右下角「调整歌词」。
+    private func lyricPage(_ song: Song) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if player.lyrics.isEmpty {
                 VStack(spacing: 8) {
                     Text("这首歌还没有歌词")
                         .font(.system(size: 15))
@@ -363,10 +442,9 @@ struct HomeView: View {
                 }
             }
 
-            if !showCover {
-                lyricTools
-            }
+            lyricTools
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// 右下角「调整歌词」：展开后是字号 小 / 中 / 大，以及「换歌词 / 调偏移」。
@@ -785,6 +863,29 @@ private struct LyricsStage: View {
                                 .font(.system(size: font, weight: isNow ? .bold : .medium))
                                 .foregroundStyle(isNow ? TF.inkBright : TF.ink.opacity(fade(distance)))
                                 .scaleEffect(isNow ? 1 : 0.94, anchor: .leading)
+                                // 扫光：当前句上周期性扫过一道亮带（iOS 16 兼容，用 TimelineView 驱动）。
+                                .overlay(alignment: .leading) {
+                                    if isNow {
+                                        TimelineView(.animation(minimumInterval: 0.06)) { timeline in
+                                            let t = timeline.date.timeIntervalSinceReferenceDate
+                                            let p = t.truncatingRemainder(dividingBy: 2.8) / 2.8
+                                            GeometryReader { g in
+                                                LinearGradient(
+                                                    colors: [Color.clear, TF.stone.opacity(0.85), Color.clear],
+                                                    startPoint: .leading,
+                                                    endPoint: .trailing
+                                                )
+                                                .frame(width: g.size.width * 0.32)
+                                                .offset(x: p * g.size.width * 1.7 - g.size.width * 0.32)
+                                            }
+                                            .mask(
+                                                Text(line.text.isEmpty ? " " : line.text)
+                                                    .font(.system(size: font, weight: .bold))
+                                            )
+                                        }
+                                        .allowsHitTesting(false)
+                                    }
+                                }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture { onTap(line) }
@@ -1420,5 +1521,73 @@ struct QueueRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("移除")
         }
+    }
+}
+
+
+/// 五根跳动的小频谱条（假频谱：纯时间驱动的动画，不接音频数据）。
+struct TFSpectrum: View {
+    var on: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.08, paused: !on)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 3) {
+                ForEach(0..<5, id: \.self) { i in
+                    let phase = t * (1.3 + Double(i) * 0.37) + Double(i) * 0.9
+                    let h = 5 + abs(sin(phase)) * 15
+                    Capsule()
+                        .fill(TF.stone.opacity(0.85))
+                        .frame(width: 3, height: CGFloat(h))
+                }
+            }
+            .frame(height: 22, alignment: .bottom)
+        }
+        .frame(height: 22)
+    }
+}
+
+
+/// 播放页的水波 + 光球氛围背景：Canvas 画两条缓动水波和一个漂移的柔光球。
+struct TFWaterBackdrop: View {
+    var on: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: !on)) { timeline in
+            Canvas { ctx, size in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+
+                // 光球：在中上部缓慢漂移的柔光。
+                let ox = size.width * 0.5 + CGFloat(sin(t * 0.22)) * size.width * 0.16
+                let oy = size.height * 0.30 + CGFloat(cos(t * 0.18)) * size.height * 0.07
+                let orbRect = CGRect(x: ox - 190, y: oy - 190, width: 380, height: 380)
+                let orb = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [TF.ink.opacity(0.10), Color.clear]),
+                    center: CGPoint(x: ox, y: oy),
+                    startRadius: 10,
+                    endRadius: 190
+                )
+                ctx.fill(Path(ellipseIn: orbRect), with: orb)
+
+                // 两条水波：不同振幅和速度的正弦带。
+                let bands: [(CGFloat, CGFloat, Double)] = [(0.62, 9, 0.7), (0.72, 12, 0.45)]
+                for (band, amp, speed) in bands {
+                    let y0 = size.height * band
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: y0))
+                    var x: CGFloat = 0
+                    while x <= size.width {
+                        let y = y0 + CGFloat(sin(t * speed + Double(x) * 0.018 + Double(band))) * amp
+                        p.addLine(to: CGPoint(x: x, y: y))
+                        x += 8
+                    }
+                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    p.addLine(to: CGPoint(x: 0, y: size.height))
+                    p.closeSubpath()
+                    ctx.fill(p, with: .color(TF.ink.opacity(0.045)))
+                }
+            }
+        }
+        .ignoresSafeArea()
     }
 }

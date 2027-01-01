@@ -63,7 +63,8 @@ struct DockView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(tab.title)
 
-            if player.current != nil && tab != .home {
+            // 播放页上滑收起后也带紧凑播放条（2.1 沉浸形态）。
+            if player.current != nil {
                 DockNowBar(onOpen: onOpenPlayer, compact: true)
             }
 
@@ -161,7 +162,8 @@ struct DockNowBar: View {
 
     @ObservedObject private var player = AudioPlayerManager.shared
 
-    var body: some View {
+    /// 主行：封面 + 歌名 + 播放键。
+    private var row: some View {
         HStack(spacing: 10) {
             CoverImage(id: player.current?.cover ?? player.current?.albumId, size: .small, corner: 8)
                 .frame(width: 38, height: 38)
@@ -209,6 +211,34 @@ struct DockNowBar: View {
             .buttonStyle(.plain)
             .disabled(!player.hasNext)
             .accessibilityLabel("下一首")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+
+    private var progressLine: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(TF.ink.opacity(0.15)).frame(height: 2)
+                Capsule().fill(TF.ink2.opacity(0.85))
+                    .frame(width: ratio * g.size.width, height: 2)
+            }
+        }
+        .frame(height: 2)
+    }
+
+    private var ratio: CGFloat {
+        guard player.duration > 0 else { return 0 }
+        return CGFloat(min(max(player.position / player.duration, 0), 1))
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            row
+            // 紧凑版底下带一条播放进度线（2.2：Dock 播放进度条）。
+            if compact {
+                progressLine
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
