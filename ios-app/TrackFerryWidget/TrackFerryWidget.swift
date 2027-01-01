@@ -2,12 +2,14 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-/// 小组件扩展只干一件事：把实时活动画出来（锁屏横幅 + 灵动岛）。
-/// 状态由 App 侧的 LiveActivityController 推过来，这里不联网、不存东西。
+/// 小组件扩展干两件事：把实时活动画出来（锁屏横幅 + 灵动岛），以及桌面上的「正在播放」小组件。
+/// 实时活动的状态由 App 侧的 LiveActivityController 推过来；桌面小组件读 App Group 里的快照。
+/// 两边都不联网。
 @main
 struct TrackFerryWidgetBundle: WidgetBundle {
     var body: some Widget {
         NowPlayingLiveActivity()
+        TFNowPlayingHomeWidget()
     }
 }
 

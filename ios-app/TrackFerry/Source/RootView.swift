@@ -42,5 +42,16 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showPlayer) {
             NowPlayingView()
         }
+        // 桌面小组件 / 灵动岛点进来的跳转：trackferry://now | search | library | home
+        .onOpenURL { url in
+            switch url.host {
+            case "now": showPlayer = true
+            case "search": showSearch = true
+            case "library": tab = .library
+            case "playlists": tab = .playlists
+            case "home": tab = .home
+            default: break
+            }
+        }
     }
 }

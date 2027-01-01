@@ -328,6 +328,7 @@ final class AudioPlayerManager: ObservableObject {
         if #available(iOS 16.1, *) {
             LiveActivityController.shared.end()
         }
+        WidgetBridge.clear()
         updateRemoteCommandAvailability()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -624,6 +625,15 @@ final class AudioPlayerManager: ObservableObject {
                 duration: duration
             )
         }
+        // 桌面小组件读的是 App Group 里的快照，这里跟着同一份状态写。
+        WidgetBridge.sync(
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            isPlaying: isPlaying,
+            position: position,
+            duration: duration
+        )
         // 「上一首」键在播过 3 秒之后才可用，位置每秒都在变，顺手跟着刷新。
         updateRemoteCommandAvailability()
     }
