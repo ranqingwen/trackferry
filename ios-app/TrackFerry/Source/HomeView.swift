@@ -12,6 +12,8 @@ struct HomeView: View {
 
     var onFindSongs: () -> Void
     var onOpenSearch: () -> Void
+    /// 底下给 Dock 留多少空。全屏播放页没有 Dock，就少留一点。
+    var bottomInset: CGFloat = 132
 
     @ObservedObject private var player = AudioPlayerManager.shared
 
@@ -45,7 +47,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 18)
             // 底下给 Dock 让位。
-            .padding(.bottom, 132)
+            .padding(.bottom, bottomInset)
         }
         .task(id: player.current?.id) { await refreshMeta() }
         .sheet(isPresented: $showQueue) { QueueSheet() }

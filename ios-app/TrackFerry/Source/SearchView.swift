@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// 搜索页：最近搜过 + 曲库里的歌手 / 专辑 / 歌曲。
+/// 搜索页。
 ///
-/// 版式跟 PWA 手机端一致：大标题「搜索」+「播放到 本机」胶囊、搜索框、
-/// 「最近搜过」词胶囊（点一下直接搜）、歌手横向头像、专辑与歌曲分组。
-/// 线上音源的搜索等线上播放接好再上。
+/// 版式跟 PWA 手机端 `web/src/pages/Search.tsx` 一致：
+/// 搜索框 → 一级「在线音源 / 曲库」→ 二级「全部 / 歌手 / 专辑 / 歌曲」→ 分组结果，
+/// 每个分组右上角「看全部」点开切到对应的单项视图。
+///
+/// 线上歌手、线上专辑卡片要另走一批接口，这里先只给线上歌曲；曲库这一侧是完整的。
 struct SearchView: View {
 
     @Environment(\.dismiss) private var dismiss
@@ -18,9 +20,28 @@ struct SearchView: View {
     @State private var errorText: String?
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
-    @State private var showAllArtists = false
-    @State private var showAllAlbums = false
-    @State private var showAllSongs = false
+
+    /// 一级：看在线音源还是看曲库。
+    @State private var side: Side = .here
+    /// 二级：看全部还是只看一类。
+    @State private var kind: Kind = .all
+
+    private enum Side: String, CaseIterable {
+        case online, here
+        var title: String { self == .online ? "在线音源" : "曲库" }
+    }
+
+    private enum Kind: String, CaseIterable {
+        case all, artist, album, song
+        var title: String {
+            switch self {
+            case .all: return "全部"
+            case .artist: return "歌手"
+            case .album: return "专辑"
+            case .song: return "歌曲"
+            }
+        }
+    }
 
     private static let recentKey = "tf.recentSearch"
     private static let recentLimit = 12
@@ -32,14 +53,26 @@ struct SearchView: View {
     private var tracks: [Song] { response?.tracks ?? [] }
     private var artists: [Artist] { response?.artists ?? [] }
     private var albums: [Album] { response?.albums ?? [] }
+    private var online: [OnlineCandidate] { response?.online ?? [] }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 10) {
                     TFPageTitle(text: "搜索")
                     Spacer(minLength: 0)
                     TFPill(icon: "display", label: "播放到", value: "本机")
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(TF.ink2)
+                            .frame(width: 36, height: 36)
+                            .background(TF.ink.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭搜索")
                 }
 
                 TFSearchField(placeholder: "歌名、歌手、专辑", text: $keyword, autoFocus: true) {
@@ -59,14 +92,9 @@ struct SearchView: View {
                         .tint(TF.ink)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
-                } else if tracks.isEmpty && artists.isEmpty && albums.isEmpty {
-                    Text("曲库里没有「\(trimmed)」")
-                        .font(.system(size: 14))
-                        .foregroundStyle(TF.ink2)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
                 } else {
-                    resultSections
+                    tabs
+                    results
                 }
             }
             .padding(.horizontal, 16)
@@ -118,21 +146,108 @@ struct SearchView: View {
         }
     }
 
+    // MARK: 两级切换
+
+    private var tabs: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 一级：在线音源 / 曲库，带各自的数量。
+            HStack(spacing: 18) {
+                ForEach(Side.allCases, id: \.self) { item in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { side = item }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(item.title)
+                                .font(.system(size: 15, weight: side == item ? .semibold : .regular))
+                            Text(countText(item))
+                                .font(.system(size: 11))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        .foregroundStyle(side == item ? TF.ink : TF.ink3)
+                        .padding(.vertical, 6)
+                        .overlay(alignment: .bottom) {
+                            if side == item {
+                                Rectangle()
+                                    .fill(TF.stone)
+                                    .frame(height: 2)
+                                    .offset(y: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+
+            // 二级：全部 / 歌手 / 专辑 / 歌曲。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Kind.allCases, id: \.self) { item in
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { kind = item }
+                        } label: {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: kind == item ? .semibold : .regular))
+                                .foregroundStyle(kind == item ? TF.ink : TF.ink2)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(
+                                    Capsule().fill(kind == item ? TF.ink.opacity(0.16) : TF.ink.opacity(0.07))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func countText(_ item: Side) -> String {
+        switch item {
+        case .online:
+            return online.isEmpty ? "" : (online.count > 60 ? "60+" : "\(online.count)")
+        case .here:
+            let total = tracks.count
+            return total == 0 ? "" : (total >= 200 ? "200+" : "\(total)")
+        }
+    }
+
     // MARK: 结果
 
     @ViewBuilder
-    private var resultSections: some View {
-        if !artists.isEmpty {
+    private var results: some View {
+        if side == .online {
+            onlineResults
+        } else {
+            libraryResults
+        }
+    }
+
+    @ViewBuilder
+    private var libraryResults: some View {
+        let showArtists = kind == .all || kind == .artist
+        let showAlbums = kind == .all || kind == .album
+        let showSongs = kind == .all || kind == .song
+
+        if artists.isEmpty && albums.isEmpty && tracks.isEmpty {
+            Text("曲库里没有「\(trimmed)」")
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink2)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+        }
+
+        if showArtists && !artists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 TFSectionHead(
                     title: "歌手",
                     count: "\(artists.count)",
-                    more: artists.count > 6 && !showAllArtists ? "看全部" : nil,
-                    onMore: { withAnimation { showAllArtists = true } }
+                    more: kind == .all && artists.count > 12 ? "看全部" : nil,
+                    onMore: { withAnimation { kind = .artist } }
                 )
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 18) {
-                        ForEach(showAllArtists ? artists : Array(artists.prefix(6))) { artist in
+                        ForEach(kind == .all ? Array(artists.prefix(12)) : artists) { artist in
                             Button {
                                 selectedArtist = artist
                             } label: {
@@ -143,6 +258,9 @@ struct SearchView: View {
                                         .font(.system(size: 14))
                                         .foregroundStyle(TF.ink)
                                         .lineLimit(1)
+                                    Text("\(artist.tracks) 首")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(TF.ink3)
                                 }
                                 .frame(width: 92)
                             }
@@ -154,52 +272,51 @@ struct SearchView: View {
             }
         }
 
-        if !albums.isEmpty {
+        if showAlbums && !albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 TFSectionHead(
                     title: "专辑",
                     count: "\(albums.count)",
-                    more: albums.count > 6 && !showAllAlbums ? "看全部" : nil,
-                    onMore: { withAnimation { showAllAlbums = true } }
+                    more: kind == .all && albums.count > 20 ? "看全部" : nil,
+                    onMore: { withAnimation { kind = .album } }
                 )
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(showAllAlbums ? albums : Array(albums.prefix(6))) { album in
-                            Button {
-                                selectedAlbum = album
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
-                                        .frame(width: 124, height: 124)
-                                    Text(album.name)
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(TF.ink)
-                                        .lineLimit(1)
-                                    Text(album.artist)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TF.ink3)
-                                        .lineLimit(1)
-                                }
-                                .frame(width: 124, alignment: .leading)
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                    spacing: 16
+                ) {
+                    ForEach(kind == .all ? Array(albums.prefix(20)) : albums) { album in
+                        Button {
+                            selectedAlbum = album
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
+                                    .aspectRatio(1, contentMode: .fit)
+                                Text(album.name)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(TF.ink)
+                                    .lineLimit(1)
+                                Text(albumSubtitle(album))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 2)
                 }
             }
         }
 
-        if !tracks.isEmpty {
+        if showSongs && !tracks.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 TFSectionHead(
                     title: "歌曲",
-                    count: tracks.count > 60 ? "60+" : "\(tracks.count)",
-                    more: tracks.count > 8 && !showAllSongs ? "看全部" : nil,
-                    onMore: { withAnimation { showAllSongs = true } }
+                    count: tracks.count >= 200 ? "200+" : "\(tracks.count)",
+                    more: kind == .all && tracks.count > 8 ? "看全部" : nil,
+                    onMore: { withAnimation { kind = .song } }
                 )
                 LazyVStack(spacing: 0) {
-                    ForEach(showAllSongs ? tracks : Array(tracks.prefix(8))) { song in
+                    ForEach(kind == .all ? Array(tracks.prefix(8)) : tracks) { song in
                         SongRow(song: song, isCurrent: player.current?.id == song.id) {
                             player.play(song, queue: tracks)
                         }
@@ -207,6 +324,47 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var onlineResults: some View {
+        if kind == .artist || kind == .album {
+            Text("在线\(kind.title)还在接，先看歌曲。")
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink2)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+        } else if online.isEmpty {
+            Text("在线音源也没有找到。")
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink2)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                TFSectionHead(
+                    title: "歌曲",
+                    count: online.count > 60 ? "60+" : "\(online.count)",
+                    more: kind == .all && online.count > 8 ? "看全部" : nil,
+                    onMore: { withAnimation { kind = .song } }
+                )
+                LazyVStack(spacing: 0) {
+                    ForEach(kind == .all ? Array(online.prefix(8)) : online) { candidate in
+                        OnlineCandidateRow(
+                            candidate: candidate,
+                            isCurrent: player.currentOnlineKey == candidate.key
+                        ) {
+                            player.play(online: candidate, queue: online)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func albumSubtitle(_ album: Album) -> String {
+        if let year = album.year { return "\(album.artist) · \(year) 年" }
+        return album.artist
     }
 
     // MARK: 搜索
@@ -217,11 +375,10 @@ struct SearchView: View {
         remember(query)
         isSearching = true
         errorText = nil
-        showAllArtists = false
-        showAllAlbums = false
-        showAllSongs = false
+        kind = .all
         do {
-            response = try await APIClient.shared.search(query, scope: .library)
+            // 一次把两边都问回来，切换标签页不用再等。
+            response = try await APIClient.shared.search(query, scope: .all)
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             response = nil
