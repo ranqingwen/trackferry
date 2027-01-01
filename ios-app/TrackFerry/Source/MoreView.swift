@@ -316,6 +316,11 @@ struct SettingsView: View {
 
                 Section("账号") {
                     NavigationLink {
+                        OfflineView()
+                    } label: {
+                        Text("离线缓存")
+                    }
+                    NavigationLink {
                         MyDevicesView()
                     } label: {
                         Text("这台设备")

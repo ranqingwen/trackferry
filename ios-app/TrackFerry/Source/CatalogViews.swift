@@ -412,6 +412,7 @@ struct AlbumSongsView: View {
     var songs: [Song] = []
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    @ObservedObject private var offline = OfflineManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var loaded: AlbumDetailResponse?
@@ -646,6 +647,11 @@ struct AlbumSongsView: View {
                         showAlbumAdd = true
                     } label: {
                         Label("加入歌单", systemImage: "music.badge.plus")
+                    }
+                    Button {
+                        for song in tracks { offline.download(song) }
+                    } label: {
+                        Label("下载整张", systemImage: "arrow.down.circle")
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1148,6 +1154,7 @@ struct SongMenuButton: View {
     var onRemoved: (() -> Void)? = nil
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    @ObservedObject private var offline = OfflineManager.shared
     @State private var favOverride: Bool?
     @State private var favBusy = false
     @State private var showAdd = false
@@ -1215,6 +1222,16 @@ struct SongMenuButton: View {
                 showDetail = true
             } label: {
                 Label("歌曲详情", systemImage: "info.circle")
+            }
+
+            if offline.isOffline(APIClient.ref(for: song)) {
+                Label("已离线", systemImage: "arrow.down.circle.fill")
+            } else {
+                Button {
+                    offline.download(song)
+                } label: {
+                    Label("下载这首歌", systemImage: "arrow.down.circle")
+                }
             }
 
             if listId != nil && entryRef != nil {

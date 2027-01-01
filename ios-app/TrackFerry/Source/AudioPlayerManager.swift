@@ -293,12 +293,34 @@ final class AudioPlayerManager: ObservableObject {
         let onlineKey = onlineKeys[song.id]
         let ref = onlineKey.map { APIClient.ref(online: $0) } ?? APIClient.ref(for: song)
 
+        activateSession()
+
+        // 离线优先：本地有下载好的音频就直接播本地文件（4.2）。
+        if let localURL = OfflineManager.shared.fileURL(for: ref) {
+            let item = AVPlayerItem(asset: AVURLAsset(url: localURL))
+            observe(item)
+            player.replaceCurrentItem(with: item)
+
+            current = song
+            currentOnlineKey = onlineKey
+            position = 0
+            duration = 0
+            lastReportedPosition = -1
+            lyrics = []
+            currentLineIndex = nil
+            error = nil
+
+            player.play()
+            refreshNowPlaying(force: true)
+            updateRemoteCommandAvailability()
+            loadArtwork(for: song)
+            return
+        }
+
         guard let url = try? api.streamURL(ref: ref, quality: quality) else {
             error = "拼不出播放地址"
             return
         }
-
-        activateSession()
 
         // ⚠ 关键：播放流要 Bearer 令牌，而 AVPlayer 不会自己带请求头。
         // 不包这一层，服务端一律 401。
