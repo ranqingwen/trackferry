@@ -65,10 +65,9 @@ struct SongRow: View {
                     Image(systemName: "waveform")
                         .foregroundStyle(TF.stone)
                         .font(.system(size: 13))
-                } else if song.favorite == true {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.heart)
+                } else {
+                    // 原作者 iOS：每行都能点的小红心。
+                    FavHeart(song: song)
                 }
             }
             .padding(.horizontal, 16)
@@ -423,16 +422,37 @@ struct AlbumSongsView: View {
     @State private var showBatchAdd = false
     /// 专辑介绍（外部资料，取不到就不显示）。
     @State private var bio: String?
+    @State private var bioLoaded = false
 
-    /// 音轨排序（原作者 iOS 的「默认曲目排序 / 按歌名排序」）。
-    @State private var sortByName = false
+    /// 音轨排序（原作者 iOS：「默认曲目排序 / 按歌名排序 / 按时长播放」）。
+    @State private var trackSort: TrackSort = .track
+    /// 长专辑的列表内搜索。
+    @State private var keyword = ""
+    /// 整张加入歌单。
+    @State private var showAlbumAdd = false
 
     private var baseTracks: [Song] { loaded?.tracks ?? songs }
-    private var tracks: [Song] {
-        guard sortByName else { return baseTracks }
-        return baseTracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    private var tracks: [Song] { trackSort.sorted(baseTracks) }
+    private var hit: [Song] {
+        let key = keyword.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return tracks }
+        return tracks.filter {
+            TFPinyin.matches($0.title, query: key)
+                || TFPinyin.matches($0.artist, query: key)
+                || TFPinyin.matches($0.album ?? "", query: key)
+        }
     }
-    private var visible: [Song] { Array(tracks.prefix(shown)) }
+    private var visible: [Song] { Array(hit.prefix(shown)) }
+
+    /// 合作歌手：这首歌的演唱者跟专辑艺术家不一样的那些人（原包的「合作歌手」）。
+    private var collaborators: [String] {
+        let main = album.artist
+        var seen: Set<String> = []
+        for song in tracks where !song.artist.isEmpty && song.artist != main {
+            seen.insert(song.artist)
+        }
+        return seen.sorted()
+    }
 
     private var totalMinutes: Int {
         // durationMs 是 Int64，初始值得写明类型，不然会被推成 Int 而对不上。
@@ -451,8 +471,14 @@ struct AlbumSongsView: View {
                     }
 
                     // 专辑介绍（PWA 的 `AlbumBio`）：默认只露三行，「展开」看全文。
-                    if let bio, !bio.isEmpty {
-                        TFBio(text: bio)
+                    if bioLoaded {
+                        if let bio, !bio.isEmpty {
+                            TFBio(text: bio)
+                        } else {
+                            Text("暂无专辑简介")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                        }
                     }
 
                     if let resume = loaded?.resume {
@@ -468,11 +494,18 @@ struct AlbumSongsView: View {
                     // 音轨排序 chips（对齐原作者 iOS 专辑页）。
                     if !selecting {
                         HStack(spacing: 8) {
-                            SortChip(title: "默认曲目排序", on: !sortByName) { sortByName = false }
-                            SortChip(title: "按歌名排序", on: sortByName) { sortByName = true }
+                            SortChip(title: "默认曲目排序", on: trackSort == .track) { trackSort = .track }
+                            SortChip(title: "按歌名排序", on: trackSort == .name) { trackSort = .name }
+                            SortChip(title: "按时长播放", on: trackSort == .duration) { trackSort = .duration }
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 16)
+                    }
+
+                    // 长专辑的列表内搜索（原包的 ListSearchBar）。
+                    if tracks.count > 30 && !selecting {
+                        TFSearchField(placeholder: "在这张专辑里找", text: $keyword)
+                            .padding(.horizontal, 16)
                     }
 
                     LazyVStack(spacing: 0) {
@@ -481,7 +514,7 @@ struct AlbumSongsView: View {
                                 SongRow(
                                     song: song,
                                     isCurrent: player.current?.id == song.id,
-                                    number: selecting ? nil : index + 1,
+                                    number: selecting ? nil : (song.trackNo ?? (index + 1)),
                                     showAlbum: false,
                                     tech: tfTechLine(song),
                                     selecting: selecting,
@@ -490,19 +523,32 @@ struct AlbumSongsView: View {
                                     if selecting {
                                         _ = batch.toggle(song)
                                     } else {
-                                        player.play(song, queue: tracks)
+                                        player.play(song, queue: hit)
                                     }
                                 }
                                 if !selecting {
-                                    SongMenuButton(song: song, inQueue: tracks)
+                                    SongMenuButton(song: song, inQueue: hit)
                                 }
                             }
                         }
                     }
 
-                    if shown < tracks.count {
+                    if !keyword.trimmingCharacters(in: .whitespaces).isEmpty && hit.isEmpty {
+                        Text("没有找到。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                            .padding(.horizontal, 16)
+                    }
+
+                    if shown < hit.count {
                         moreButton
                     }
+                }
+                if tracks.isEmpty && errorText == nil && loaded != nil {
+                    Text("这张专辑还没有歌曲。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
+                        .padding(.horizontal, 16)
                 }
                 .padding(.bottom, 40)
             }
@@ -535,6 +581,9 @@ struct AlbumSongsView: View {
                     batch.clear()
                 }
             }
+            .sheet(isPresented: $showAlbumAdd) {
+                AddToPlaylistSheet(songs: tracks)
+            }
         }
         .tfScheme()
         .task {
@@ -560,6 +609,12 @@ struct AlbumSongsView: View {
                 Text(countLine)
                     .font(.system(size: 12))
                     .foregroundStyle(TF.ink3)
+                if !collaborators.isEmpty {
+                    Text("合作歌手：\(collaborators.joined(separator: " / "))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.ink3)
+                        .lineLimit(2)
+                }
                 if !tracks.isEmpty {
                     Button {
                         player.play(tracks[0], queue: tracks)
@@ -573,6 +628,32 @@ struct AlbumSongsView: View {
                 }
             }
             Spacer(minLength: 0)
+            // 整张的更多操作（对齐原作者 iOS）。
+            if !tracks.isEmpty {
+                Menu {
+                    Button {
+                        player.play(tracks[0], queue: tracks)
+                    } label: {
+                        Label("播放整张", systemImage: "play.circle")
+                    }
+                    Button {
+                        player.appendToQueue(tracks.map { PlayItem.library($0) })
+                    } label: {
+                        Label("追加到队列", systemImage: "plus.circle")
+                    }
+                    Button {
+                        showAlbumAdd = true
+                    } label: {
+                        Label("加入歌单", systemImage: "music.badge.plus")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -580,7 +661,9 @@ struct AlbumSongsView: View {
 
     private var countLine: String {
         let count = tracks.isEmpty ? album.tracks : tracks.count
-        return totalMinutes > 0 ? "\(count) 首，\(totalMinutes) 分钟" : "\(count) 首"
+        var parts = ["\(count) 首，\(totalMinutes) 分钟"]
+        if let y = album.year, y > 0 { parts.append("\(y)") }
+        return parts.joined(separator: " · ")
     }
 
     private func resumeLine(_ resume: PlaylistResume) -> some View {
@@ -626,6 +709,7 @@ struct AlbumSongsView: View {
         }
         // 介绍是外部资料，取不到就悄悄不显示。
         bio = try? await APIClient.shared.albumBio(name: album.name, artist: album.artist)
+        bioLoaded = true
     }
 }
 
@@ -650,6 +734,9 @@ struct ArtistSongsView: View {
     @State private var showBatchAdd = false
     /// 歌手介绍（外部资料，取不到就不显示）。
     @State private var bio: String?
+    @State private var bioLoaded = false
+    /// 专辑「查看全部」面板。
+    @State private var showAllAlbums = false
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
 
@@ -694,13 +781,21 @@ struct ArtistSongsView: View {
                     }
 
                     // 歌手介绍（PWA 的 `ArtistBio`）：默认三行，可展开。
-                    if let bio, !bio.isEmpty {
-                        TFBio(text: bio)
-                            .padding(.horizontal, 16)
+                    if bioLoaded {
+                        if let bio, !bio.isEmpty {
+                            TFBio(text: bio)
+                        } else {
+                            Text("暂无歌手简介")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                                .padding(.horizontal, 16)
+                        }
                     }
 
                     if !albums.isEmpty {
-                        TFSectionHead(title: "专辑", count: "\(albums.count)")
+                        TFSectionHead(title: "专辑", count: "\(albums.count)", more: albums.count > 9 ? "查看全部" : nil) {
+                            showAllAlbums = true
+                        }
                             .padding(.horizontal, 16)
                         // 跟 PWA 的 `.album-grid` 一样：歌手的专辑一排三张往下排，不横着滑。
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
@@ -718,6 +813,13 @@ struct ArtistSongsView: View {
 
                     TFSectionHead(title: "歌曲", count: "\(tracks.count)")
                         .padding(.horizontal, 16)
+
+                    if tracks.isEmpty && errorText == nil && loaded != nil {
+                        Text("还没有这位歌手的歌曲。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                            .padding(.horizontal, 16)
+                    }
 
                     if tracks.count > 30 {
                         TFSearchField(placeholder: "在\(artist.name)的歌里找", text: $keyword)
@@ -779,7 +881,17 @@ struct ArtistSongsView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    HStack(spacing: 14) {
+                        // 原作者 iOS：详情页可以一键回到曲库首页。
+                        Button {
+                            dismiss()
+                            NotificationCenter.default.post(name: .trackFerryGotoLibrary, object: nil)
+                        } label: {
+                            Image(systemName: "books.vertical")
+                                .font(.system(size: 15))
+                        }
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -809,9 +921,13 @@ struct ArtistSongsView: View {
             }
             // 介绍是外部资料，取不到就悄悄不显示，不算页面错误。
             bio = try? await APIClient.shared.artistBio(name: artist.name)
+            bioLoaded = true
         }
         .sheet(item: $selectedAlbum) { album in
             AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id })
+        }
+        .sheet(isPresented: $showAllAlbums) {
+            AlbumGridSheet(albums: albums)
         }
     }
 
@@ -1025,11 +1141,22 @@ struct SongMenuButton: View {
     let song: Song
     /// 当前列表（插播时把这首排到当前歌后面）。
     var inQueue: [Song] = []
+    /// 在歌单里用：给了就在菜单里多一个「从歌单移除」。
+    var listId: String? = nil
+    var entryRef: String? = nil
+    var onRemoved: (() -> Void)? = nil
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @State private var favOverride: Bool?
     @State private var favBusy = false
     @State private var showAdd = false
+    @State private var showSearch = false
+    @State private var searchPreset = ""
+    @State private var showComments = false
+    @State private var commentItems: [CommentItem] = []
+    @State private var commentsBusy = false
+    @State private var showMV = false
+    @State private var removeBusy = false
 
     private var isFav: Bool { favOverride ?? (song.favorite == true) }
 
@@ -1054,6 +1181,42 @@ struct SongMenuButton: View {
             } label: {
                 Label("加入歌单", systemImage: "music.badge.plus")
             }
+
+            Button {
+                searchPreset = song.title
+                showSearch = true
+            } label: {
+                Label("找其它版本", systemImage: "arrow.triangle.2.circlepath")
+            }
+
+            Button {
+                searchPreset = song.artist
+                showSearch = true
+            } label: {
+                Label("搜这位歌手", systemImage: "person.crop.circle.badge.plus")
+            }
+
+            Button {
+                Task { await loadComments() }
+            } label: {
+                Label(commentsBusy ? "热评加载中…" : "热评", systemImage: "text.bubble")
+            }
+            .disabled(commentsBusy)
+
+            Button {
+                showMV = true
+            } label: {
+                Label("MV", systemImage: "play.rectangle")
+            }
+
+            if listId != nil && entryRef != nil {
+                Button(role: .destructive) {
+                    Task { await removeFromList() }
+                } label: {
+                    Label("从歌单移除", systemImage: "minus.circle")
+                }
+                .disabled(removeBusy)
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .semibold))
@@ -1064,6 +1227,39 @@ struct SongMenuButton: View {
         .sheet(isPresented: $showAdd) {
             AddToPlaylistSheet(songs: [song])
         }
+        .sheet(isPresented: $showSearch) {
+            SearchView(initialText: searchPreset)
+        }
+        .sheet(isPresented: $showComments) {
+            CommentsSheet(items: commentItems)
+        }
+        .sheet(isPresented: $showMV) {
+            MVSheet(trackID: song.id, songTitle: song.title)
+        }
+    }
+
+    private func loadComments() async {
+        commentsBusy = true
+        defer { commentsBusy = false }
+        let page = try? await APIClient.shared.comments(
+            title: song.title,
+            artist: song.artist,
+            online: player.onlineKey(for: song)
+        )
+        commentItems = page?.items ?? []
+        showComments = true
+    }
+
+    private func removeFromList() async {
+        guard let listId, let entryRef else { return }
+        removeBusy = true
+        do {
+            try await APIClient.shared.removeFromList(id: listId, ref: entryRef)
+            onRemoved?()
+        } catch {
+            // 失败就留在原地，下一轮刷新可见。
+        }
+        removeBusy = false
     }
 
     private func toggleFav() async {
@@ -1081,6 +1277,55 @@ struct SongMenuButton: View {
             if ok { favOverride = on }
         } catch {
             favOverride = isFav
+        }
+    }
+}
+
+/// 歌行右侧的小红心：已收藏实心，没收藏空心态；点了直接翻状态（乐观更新）。
+struct FavHeart: View {
+
+    let song: Song
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @State private var fav = false
+    @State private var busy = false
+
+    init(song: Song) {
+        self.song = song
+        _fav = State(initialValue: song.favorite == true)
+    }
+
+    var body: some View {
+        Button {
+            Task { await toggle() }
+        } label: {
+            Image(systemName: fav ? "heart.fill" : "heart")
+                .font(.system(size: 12))
+                .foregroundStyle(fav ? TF.heart : TF.ink3.opacity(0.55))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .accessibilityLabel(fav ? "取消收藏" : "收藏")
+    }
+
+    private func toggle() async {
+        busy = true
+        defer { busy = false }
+        let on = !fav
+        fav = on // 先翻状态，失败了再翻回来。
+        do {
+            let online = player.onlineKey(for: song)
+            let ok: Bool
+            if let online {
+                ok = try await APIClient.shared.setFavorite(online: online, on: on)
+            } else {
+                ok = try await APIClient.shared.setFavorite(trackID: song.id, on: on)
+            }
+            if !ok { fav = !on }
+        } catch {
+            fav = !on
         }
     }
 }
@@ -1104,5 +1349,71 @@ struct SortChip: View {
                 .tfGlass(corner: 15, stroke: on ? 0.18 : 0.10)
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// 专辑页音轨排序（原作者 iOS 的「默认曲目排序 / 按歌名排序 / 按时长播放」）。
+enum TrackSort {
+    case track, name, duration
+
+    func sorted(_ songs: [Song]) -> [Song] {
+        switch self {
+        case .track:
+            return songs
+        case .name:
+            return songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .duration:
+            return songs.sorted { $0.durationMs > $1.durationMs }
+        }
+    }
+}
+
+
+/// 歌手页「查看全部专辑」：跟曲库首页同款的三列网格。
+struct AlbumGridSheet: View {
+    let albums: [Album]
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyword = ""
+
+    private var hit: [Album] {
+        let key = keyword.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return albums }
+        return albums.filter { TFPinyin.matches($0.name, query: key) || TFPinyin.matches($0.artist, query: key) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
+                    ForEach(hit) { album in
+                        AlbumTile(album: album, showYear: true)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                if hit.isEmpty {
+                    Text("没有找到。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
+                        .padding(.top, 30)
+                }
+            }
+            .navigationTitle("全部专辑（\(albums.count)）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if albums.count > 12 {
+                    TFSearchField(placeholder: "找一张专辑", text: $keyword)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+        .tfScheme()
     }
 }

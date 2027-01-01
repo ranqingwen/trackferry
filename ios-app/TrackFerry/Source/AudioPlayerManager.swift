@@ -199,6 +199,25 @@ final class AudioPlayerManager: ObservableObject {
         updateRemoteCommandAvailability()
     }
 
+    /// 把一批歌追加到队尾（不改变正在放的这首）。队列里已有的会去重。
+    func appendToQueue(_ items: [PlayItem]) {
+        var songs: [Song] = []
+        for item in items {
+            switch item {
+            case .library(let value):
+                songs.append(value)
+            case .online(let candidate):
+                guard let key = candidate.key else { continue }
+                let id = Self.stableID(for: key)
+                onlineKeys[id] = key
+                songs.append(Song(online: candidate, id: id))
+            }
+        }
+        let existing = Set(queue.map(\.id))
+        queue.append(contentsOf: songs.filter { !existing.contains($0.id) })
+        updateRemoteCommandAvailability()
+    }
+
     /// 按 key 算一个稳定的负数 id，只用来在队列里认出这一首。
     private static func stableID(for key: String) -> Int64 {
         var hash: UInt64 = 5381

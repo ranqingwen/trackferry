@@ -587,9 +587,11 @@ struct PlaylistDetailView: View {
                                     ) {
                                         Task { await play(line) }
                                     }
-                                    // 曲库歌给一个「…」：插播 / 收藏 / 加入歌单
+                                    // 曲库歌给一个「…」：插播 / 收藏 / 加入歌单 / 从歌单移除
                                     if line.entry.track != nil {
-                                        SongMenuButton(song: line.entry.track!)
+                                        SongMenuButton(song: line.entry.track!, listId: opened.id, entryRef: line.entry.ref, onRemoved: {
+                                            Task { await load() }
+                                        })
                                     }
                                 }
                             }

@@ -46,4 +46,6 @@ private struct ThemedRoot: View {
 extension Notification.Name {
     /// 令牌失效、要回连接页时发这个通知。
     static let trackFerrySignedOut = Notification.Name("trackferry.signedOut")
+    /// 详情页「回到曲库首页」用：RootView 收到后切到曲库 tab。
+    static let trackFerryGotoLibrary = Notification.Name("trackferry.gotoLibrary")
 }

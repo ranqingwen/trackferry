@@ -9,6 +9,9 @@ import SwiftUI
 /// 线上歌曲来自一次搜索；线上歌手、线上专辑另走平台目录接口，搜完再补。
 struct SearchView: View {
 
+    /// 从「找其它版本 / 搜这位歌手」带进来的初始词。
+    var initialText: String = ""
+
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var store = LibraryStore.shared
@@ -112,6 +115,13 @@ struct SearchView: View {
         }
         .background(TFBackground())
         .tfScheme()
+        // 从「找其它版本 / 搜这位歌手」带词进来：填好并直接搜。
+        .onAppear {
+            if !initialText.trimmingCharacters(in: .whitespaces).isEmpty {
+                keyword = initialText
+                Task { await run(initialText.trimmingCharacters(in: .whitespaces)) }
+            }
+        }
         .sheet(item: $selectedAlbum) { album in
             AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id))
         }
