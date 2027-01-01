@@ -28,7 +28,7 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.name }})
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -55,11 +55,12 @@ jobs:
           xcodebuild -version
 
       - name: 生成 Xcode 工程
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          brew install xcodegen || brew link --overwrite xcodegen
+          # 直接用官方预编译包，不走 brew：省掉 brew 的安装/更新时间。
+          curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o xcodegen.zip
+          unzip -q xcodegen.zip
+          sudo mv xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          rm -rf xcodegen xcodegen.zip
           cd ${{ matrix.dir }} && xcodegen
 
       - name: 构建（免签名）
