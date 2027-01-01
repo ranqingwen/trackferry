@@ -1162,6 +1162,7 @@ struct SongMenuButton: View {
     @State private var searchPreset = ""
     @State private var showComments = false
     @State private var commentItems: [CommentItem] = []
+    @State private var commentMatched: String? = nil
     @State private var commentsBusy = false
     @State private var showMV = false
     @State private var removeBusy = false
@@ -1271,7 +1272,7 @@ struct SongMenuButton: View {
             SearchView(initialText: searchPreset)
         }
         .sheet(isPresented: $showComments) {
-            CommentsSheet(items: commentItems)
+            CommentsSheet(items: commentItems, matched: commentMatched)
         }
         .sheet(isPresented: $showMV) {
             MVSheet(trackID: song.id, songTitle: song.title)
@@ -1290,6 +1291,7 @@ struct SongMenuButton: View {
             online: player.onlineKey(for: song)
         )
         commentItems = page?.items ?? []
+        commentMatched = page?.matched
         showComments = true
     }
 

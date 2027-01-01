@@ -47,6 +47,34 @@ struct OnlineCandidateRow: View {
         }
         .buttonStyle(.plain)
         .disabled(candidate.key == nil)
+        // 8.4 结果内歌曲操作：插播 / 收藏 / 下载。
+        .contextMenu {
+            Button {
+                action()
+                player.play(online: candidate)
+            } label: {
+                Label("插播", systemImage: "line.3.horizontal.push.pin")
+            }
+            Button {
+                Task { await fav() }
+            } label: {
+                Label("收藏这首歌", systemImage: "heart")
+            }
+            if candidate.key != nil {
+                Button {
+                    OfflineManager.shared.download(online: candidate)
+                } label: {
+                    Label("下载这首歌", systemImage: "arrow.down.circle")
+                }
+            }
+        }
+    }
+
+    @ObservedObject private var player = AudioPlayerManager.shared
+
+    private func fav() async {
+        guard let key = candidate.key else { return }
+        _ = try? await APIClient.shared.setFavorite(online: key, on: true)
     }
 
     private var subtitle: String {

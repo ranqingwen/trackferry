@@ -42,6 +42,8 @@ struct HomeView: View {
     @State private var favoriteBusy = false
     @State private var tech: SongTech?
     @State private var comments: [CommentItem] = []
+    /// 8.6 服务端实际按哪一版取的评。
+    @State private var commentsMatched: String? = nil
     /// 服务端把热评关掉了就不显示热评按钮（`GET /api/comments` 的 `on` 字段）。
     @State private var commentsOn = true
     @State private var toast: String?
@@ -70,7 +72,7 @@ struct HomeView: View {
         .sheet(isPresented: $showQueue) { QueueSheet() }
         .sheet(isPresented: $showAddToList) { AddToPlaylistSheet() }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
-        .sheet(isPresented: $showComments) { CommentsSheet(items: comments) }
+        .sheet(isPresented: $showComments) { CommentsSheet(items: comments, matched: commentsMatched) }
         .sheet(isPresented: $showMV) {
             if let song = player.current {
                 MVSheet(trackID: song.id, songTitle: song.title)
@@ -698,6 +700,7 @@ struct HomeView: View {
         if let page = try? await APIClient.shared.comments(title: song.title, artist: song.artist, online: key) {
             comments = page.items ?? []
             commentsOn = page.on ?? true
+            commentsMatched = page.matched
         } else {
             commentsOn = true
         }
@@ -1460,11 +1463,18 @@ struct OutputPickerSheet: View {
 struct CommentsSheet: View {
 
     let items: [CommentItem]
+    /// 8.6 服务端实际按哪首翻唱/哪一版取的评（`GET /api/comments` 的 matched/by）。
+    var matched: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
+                if let matched, !matched.isEmpty {
+                    Text("评论来源：\(matched)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.ink3)
+                }
                 if items.isEmpty {
                     Text("这首歌暂无热评")
                         .font(.system(size: 14))

@@ -18,6 +18,8 @@ struct SearchView: View {
 
     @State private var keyword = ""
     @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
+    /// 8.2 搜索书签：置顶常用的搜索词。
+    @State private var bookmarks: [String] = UserDefaults.standard.stringArray(forKey: Self.bookmarkKey) ?? []
     @State private var response: SearchResponse?
     @State private var isSearching = false
     @State private var errorText: String?
@@ -54,6 +56,7 @@ struct SearchView: View {
     }
 
     private static let recentKey = "tf.recentSearch"
+    private static let bookmarkKey = "tf.searchBookmarks"
     private static let recentLimit = 12
 
     private var trimmed: String {
@@ -87,8 +90,23 @@ struct SearchView: View {
                     .accessibilityLabel("关闭搜索")
                 }
 
-                TFSearchField(placeholder: "歌名、歌手、专辑", text: $keyword, autoFocus: true) {
-                    Task { await run(trimmed) }
+                HStack(spacing: 10) {
+                    TFSearchField(placeholder: "歌名、歌手、专辑", text: $keyword, autoFocus: true) {
+                        Task { await run(trimmed) }
+                    }
+                    // 8.2 把当前词收进书签。
+                    Button {
+                        toggleBookmark()
+                    } label: {
+                        Image(systemName: bookmarks.contains(keyword.trimmingCharacters(in: .whitespaces)) ? "star.fill" : "star")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(TF.ink2)
+                            .frame(width: 36, height: 36)
+                            .background(TF.ink.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(keyword.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityLabel("收藏这个搜索词")
                 }
 
                 if let errorText {
@@ -141,6 +159,34 @@ struct SearchView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // 8.2 书签：置顶的搜索词。
+            if !bookmarks.isEmpty {
+                HStack {
+                    Text("书签")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(TF.ink)
+                    Spacer(minLength: 8)
+                    Button {
+                        bookmarks = []
+                        UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
+                    } label: {
+                        Text("清空")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                            .padding(.vertical, 8)
+                            .padding(.leading, 14)
+                    }
+                    .buttonStyle(.plain)
+                }
+                FlowChips(words: bookmarks) { word in
+                    keyword = word
+                    Task { await run(word) }
+                } onDelete: { word in
+                    bookmarks.removeAll { $0 == word }
+                    UserDefaults.standard.set(bookmarks, forKey: Self.bookmarkKey)
+                }
+            }
+
             if !recent.isEmpty {
                 HStack {
                     Text("最近搜过")
@@ -163,6 +209,9 @@ struct SearchView: View {
                 FlowChips(words: recent) { word in
                     keyword = word
                     Task { await run(word) }
+                } onDelete: { word in
+                    recent.removeAll { $0 == word }
+                    UserDefaults.standard.set(recent, forKey: Self.recentKey)
                 }
             } else {
                 Text("搜歌名、歌手或专辑。")
@@ -497,6 +546,18 @@ struct SearchView: View {
         }
     }
 
+    /// 8.2 收藏 / 取消收藏当前搜索词。
+    private func toggleBookmark() {
+        let word = keyword.trimmingCharacters(in: .whitespaces)
+        guard !word.isEmpty else { return }
+        if let idx = bookmarks.firstIndex(of: word) {
+            bookmarks.remove(at: idx)
+        } else {
+            bookmarks.insert(word, at: 0)
+        }
+        UserDefaults.standard.set(bookmarks, forKey: Self.bookmarkKey)
+    }
+
     private func remember(_ word: String) {
         var list = recent.filter { $0 != word }
         list.insert(word, at: 0)
@@ -511,6 +572,8 @@ struct FlowChips: View {
 
     let words: [String]
     let action: (String) -> Void
+    /// 8.1 单条删除（长按胶囊）。
+    var onDelete: ((String) -> Void)? = nil
 
     private var rows: [[String]] {
         var rows: [[String]] = [[]]
@@ -548,6 +611,15 @@ struct FlowChips: View {
                                 .background(TF.ink.opacity(0.08), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            if let onDelete {
+                                Button(role: .destructive) {
+                                    onDelete(word)
+                                } label: {
+                                    Label("删除这条", systemImage: "trash")
+                                }
+                            }
+                        }
                     }
                 }
             }
