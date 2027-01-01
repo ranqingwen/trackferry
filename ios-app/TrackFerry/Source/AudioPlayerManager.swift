@@ -233,12 +233,12 @@ final class AudioPlayerManager: ObservableObject {
         updateRemoteCommandAvailability()
     }
 
-    /// 队列内移动（拖动排序用）。
-    func moveInQueue(from: Int, to: Int) {
-        guard queue.indices.contains(from) else { return }
+    /// 队列内移动（拖动排序用，直接接 List 的 onMove 参数）。
+    func moveInQueue(_ source: IndexSet, to target: Int) {
+        guard let from = source.first, queue.indices.contains(from) else { return }
         var list = queue
         let song = list.remove(at: from)
-        list.insert(song, at: min(max(to, 0), list.count))
+        list.insert(song, at: min(max(target, 0), list.count))
         queue = list
         updateRemoteCommandAvailability()
     }

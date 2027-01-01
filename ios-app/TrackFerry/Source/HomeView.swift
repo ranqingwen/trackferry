@@ -978,7 +978,7 @@ struct QueueSheet: View {
                         player.removeFromQueue(song)
                     }
                 }
-                .onMove { player.moveInQueue(from: $0, to: $1) }
+                .onMove { player.moveInQueue($0, to: $1) }
             } header: {
                 if let original {
                     Text("只保留了当前曲目，原来的列表还在")
