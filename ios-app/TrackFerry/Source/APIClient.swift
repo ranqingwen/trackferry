@@ -1325,6 +1325,60 @@ final class APIClient {
         return try await send(req, as: HookResult.self)
     }
 
+    // MARK: - 这台设备与小米账号
+
+    /// 我这个账号登过的所有设备（浏览器会话 + 客户端）。
+    func myDevices() async throws -> [MyDevice] {
+        struct Out: Decodable { let devices: [MyDevice] }
+        let out: Out = try await webGet("me/devices")
+        return out.devices
+    }
+
+    /// 把某台设备踢下线。`kind` 是 `web` 或 `client`。
+    func kickMyDevice(kind: String, id: String) async throws {
+        try await webDelete("me/devices/\(encodePathComponent(kind))/\(encodePathComponent(id))")
+    }
+
+    func xiaomiStatus() async throws -> XiaomiStatus {
+        try await webGet("xiaomi")
+    }
+
+    func unlinkXiaomi() async throws -> XiaomiStatus {
+        try await send(request(try webURL("xiaomi"), method: "DELETE"), as: XiaomiStatus.self)
+    }
+
+    /// 开始一次扫码登录。二维码图片在 `xiaomi/qr.png`。
+    func startXiaomiQR() async throws -> XiaomiQR {
+        try await webPost("xiaomi/qr", body: EmptyBody())
+    }
+
+    func xiaomiQR() async throws -> XiaomiQR {
+        try await webGet("xiaomi/qr")
+    }
+
+    func cancelXiaomiQR() async throws {
+        try await webDelete("xiaomi/qr")
+    }
+
+    /// 扫码用的二维码图片。
+    func xiaomiQRImage() async throws -> Data {
+        let req = request(try webURL("xiaomi/qr.png"))
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("不是 HTTP 响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.http(status: http.statusCode, code: "http_\(http.statusCode)", message: "二维码没取到（\(http.statusCode)）")
+        }
+        return data
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

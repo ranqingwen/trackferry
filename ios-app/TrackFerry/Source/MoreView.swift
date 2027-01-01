@@ -282,6 +282,11 @@ struct SettingsView: View {
                         }
                         if me?.user.role == "admin" {
                             NavigationLink {
+                                XiaomiAccountView()
+                            } label: {
+                                Text("小米账号")
+                            }
+                            NavigationLink {
                                 VoiceFormatView()
                             } label: {
                                 Text("点歌格式")
@@ -291,6 +296,11 @@ struct SettingsView: View {
                 }
 
                 Section("账号") {
+                    NavigationLink {
+                        MyDevicesView()
+                    } label: {
+                        Text("这台设备")
+                    }
                     NavigationLink {
                         PasswordView()
                     } label: {

@@ -334,13 +334,13 @@ struct HooksView: View {
                         .foregroundStyle(TF.ink3)
                 }
                 ForEach(response.hooks) { hook in
-                    HookRow(hook: hook, last: response.last?[hook.id]) {
-                        Task { await toggle(hook, on: $0) }
-                    } onTry: {
+                    HookRow(hook: hook, last: response.last?[hook.id], onToggle: { value in
+                        Task { await toggle(hook, on: value) }
+                    }, onTry: {
                         Task { await trySend(hook) }
-                    } onDelete: {
+                    }, onDelete: {
                         Task { await remove(hook) }
-                    }
+                    })
                 }
 
                 if let header = response.header, !header.isEmpty {
