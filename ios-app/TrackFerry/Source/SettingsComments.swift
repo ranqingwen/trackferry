@@ -59,7 +59,7 @@ struct CommentsSettingsView: View {
         }
         .navigationTitle("歌曲热评")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

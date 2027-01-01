@@ -200,7 +200,7 @@ struct MVSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task { await load() }
             .sheet(isPresented: $showPool) {
                 MVPoolSheet(trackID: trackID) { picked in
@@ -332,7 +332,7 @@ private struct MVPoolSheet: View {
                     Button("取消") { dismiss() }
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task { await load() }
         }
     }

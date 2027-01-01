@@ -53,7 +53,7 @@ struct LyricsPickerSheet: View {
             }
             .task { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 当前歌词

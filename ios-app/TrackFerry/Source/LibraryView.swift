@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// 千分位：1119 → 「1,119」。跟 PWA 的 `toLocaleString('zh-CN')` 一样。
@@ -9,24 +10,53 @@ func tfCount(_ value: Int) -> String {
     return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
 }
 
+/// 曲库页首屏的一份缓存：再进页面先拿它画出来，后台再问一遍。
+///
+/// 专辑墙、歌手这些每次进页面都重画，没有缓存的话每次都要重新问一遍、封面重新下载一遍，
+/// 页面就一直转圈。
+final class LibraryFrontCache: ObservableObject {
+
+    static let shared = LibraryFrontCache()
+
+    @Published var status: LibraryStatus?
+    @Published var sources: LibrarySources?
+    @Published var shelf: Shelf?
+    @Published var lack = 0
+    /// 上一次问成功是什么时候。
+    @Published var at = Date.distantPast
+
+    private init() {}
+
+    var hasData: Bool { status != nil }
+
+    func adopt(status: LibraryStatus, sources: LibrarySources?, shelf: Shelf, lack: Int) {
+        self.status = status
+        self.sources = sources
+        self.shelf = shelf
+        self.lack = lack
+        at = Date()
+    }
+}
+
 /// 「曲库」页。
 ///
 /// 版式跟 PWA 手机端的 `Front` 一致：「播放到 本机」胶囊 → 大标题「N 首歌」→ 副标题
-/// （专辑数、歌手数、来源）→ 搜索入口 → 三行专辑封面墙 → 「缺歌 N / 换一批」
+/// （专辑数、歌手数、来源）→ 搜索入口 → 三行自动漂移的专辑封面墙 → 「缺歌 N / 换一批」
 /// → 新到的专辑 → 歌手 → 全部歌曲（分页）。
 struct LibraryView: View {
 
     var onOpenSearch: () -> Void
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    /// 首屏数据放在缓存里：进页面先画缓存，再后台刷新。
+    @ObservedObject private var cache = LibraryFrontCache.shared
 
-    @State private var status: LibraryStatus?
-    @State private var sources: LibrarySources?
-    @State private var shelf: Shelf?
-    @State private var lack = 0
     @State private var errorText: String?
     @State private var isLoading = false
     @State private var isRedrawing = false
+    @State private var showOutputs = false
+    /// 手指按在专辑墙上时整面墙停住（PWA 是鼠标悬停时停）。
+    @State private var wallPaused = false
 
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
@@ -41,6 +71,11 @@ struct LibraryView: View {
     @State private var allSongsError: String?
 
     // MARK: 取数
+
+    private var status: LibraryStatus? { cache.status }
+    private var sources: LibrarySources? { cache.sources }
+    private var shelf: Shelf? { cache.shelf }
+    private var lack: Int { cache.lack }
 
     private var tracks: Int { status?.tracks ?? 0 }
     private var running: Bool { status?.running ?? false }
@@ -83,25 +118,30 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                TFPill(icon: "display", label: "播放到", value: "本机")
+                VStack(alignment: .leading, spacing: 16) {
+                    TFPill(icon: "display", label: "播放到", value: "本机") {
+                        showOutputs = true
+                    }
 
-                TFPageTitle(text: "\(tfCount(titleCount)) 首歌")
+                    TFPageTitle(text: "\(tfCount(titleCount)) 首歌")
 
-                Text(subtitle)
-                    .font(.system(size: 14))
-                    .foregroundStyle(TF.ink2)
+                    Text(subtitle)
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink2)
 
-                Button(action: onOpenSearch) {
-                    TFSearchField(placeholder: "歌名、歌手、专辑", text: .constant(""))
-                        .allowsHitTesting(false)
+                    Button(action: onOpenSearch) {
+                        TFSearchField(placeholder: "歌名、歌手、专辑", text: .constant(""))
+                            .allowsHitTesting(false)
+                    }
+                    .buttonStyle(.plain)
+
+                    if let errorText {
+                        Text(errorText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.bad)
+                    }
                 }
-                .buttonStyle(.plain)
-
-                if let errorText {
-                    Text(errorText)
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.bad)
-                }
+                .padding(.horizontal, 16)
 
                 if status == nil && isLoading {
                     ProgressView("正在读取曲库…")
@@ -109,28 +149,32 @@ struct LibraryView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 60)
                 } else {
+                    // 专辑墙是通栏的，不跟别的内容一样留边，所以单摆一层。
                     if showWall {
                         wallView
                     }
 
                     if shelf != nil || lack > 0 {
                         pills
+                            .padding(.horizontal, 16)
                     }
 
                     if let albums = shelf?.albums, albums > 0 {
                         newestSection
+                            .padding(.horizontal, 16)
                     }
 
                     if (status?.artists ?? 0) > 0 {
                         artistSection
+                            .padding(.horizontal, 16)
                     }
 
                     if tracks > 0 && !running {
                         allSongsSection
+                            .padding(.horizontal, 16)
                     }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 150)
         }
@@ -145,6 +189,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showMissing) {
             MissingSongsView()
         }
+        .sheet(isPresented: $showOutputs) {
+            OutputPickerSheet()
+        }
         .sheet(item: $catalogKind) { kind in
             CatalogListView(kind: kind)
         }
@@ -152,31 +199,45 @@ struct LibraryView: View {
 
     // MARK: 封面墙
 
-    /// 三行专辑墙：第 r 行放第 r、r+3、r+6… 张，横向滚动。
+    /// 专辑墙占的高度：三行 104 的封面、两行 14 的缝，上下再各留 26（PWA 的 `padding-block`）。
+    private static let wallHeight: CGFloat = 3 * 104 + 2 * 14 + 2 * 26
+
+    /// 三行专辑墙：第 r 行放第 r、r+3、r+6… 张，整面墙自己慢慢漂，斜着摆。
+    ///
+    /// 跟 PWA 的 `.wall` 一样：三行各自横着漂（奇偶行反向），整体左倾 2.2°、放大 3%，
+    /// 手指按上去就停住。墙比屏幕宽，所以放在一个固定高度的框里裁掉，页面宽度不受它影响。
     private var wallView: some View {
         let rows: [[Album]] = (0..<3).map { r in
             wall.enumerated().compactMap { item in
                 item.offset % 3 == r ? item.element : nil
             }
         }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 10) {
+        return GeometryReader { geo in
+            VStack(spacing: 14) {
                 ForEach(rows.indices, id: \.self) { index in
-                    VStack(spacing: 10) {
-                        ForEach(rows[index]) { album in
-                            Button {
-                                selectedAlbum = album
-                            } label: {
-                                CoverImage(id: album.cover ?? album.id, size: .medium, corner: 8)
-                                    .frame(width: 118, height: 118)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    WallDriftRow(
+                        albums: rows[index],
+                        size: 104,
+                        gap: 14,
+                        reverse: index % 2 == 1,
+                        paused: wallPaused
+                    ) { album in
+                        selectedAlbum = album
                     }
                 }
             }
-            .padding(.horizontal, 2)
+            .fixedSize()
+            .rotationEffect(.degrees(-2.2))
+            .scaleEffect(1.03)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
+        .frame(height: Self.wallHeight)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in wallPaused = true }
+                .onEnded { _ in wallPaused = false }
+        )
     }
 
     // MARK: 缺歌 / 换一批
@@ -233,6 +294,7 @@ struct LibraryView: View {
 
     // MARK: 新到的专辑
 
+    /// 新到的专辑：横着摆，一格 150（PWA 手机端 `.newest` 的 `grid-auto-columns`）。
     private var newestSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             TFSectionHead(
@@ -247,12 +309,12 @@ struct LibraryView: View {
                     .foregroundStyle(TF.ink3)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: 14) {
                         ForEach(newest.prefix(20)) { album in
                             Button {
                                 selectedAlbum = album
                             } label: {
-                                AlbumTile(album: album, width: 118)
+                                AlbumTile(album: album, width: 150)
                             }
                             .buttonStyle(.plain)
                         }
@@ -264,6 +326,7 @@ struct LibraryView: View {
 
     // MARK: 歌手
 
+    /// 歌手：一排四个，往下排满，不横着滑（PWA 手机端 `.artists` 的四列）。
     private var artistSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             TFSectionHead(title: "歌手", more: "看全部歌手") {
@@ -274,16 +337,20 @@ struct LibraryView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(TF.ink3)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(artists) { artist in
-                            Button {
-                                selectedArtist = artist
-                            } label: {
-                                ArtistTile(artist: artist, width: 92)
-                            }
-                            .buttonStyle(.plain)
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                        count: 4
+                    ),
+                    spacing: 22
+                ) {
+                    ForEach(artists) { artist in
+                        Button {
+                            selectedArtist = artist
+                        } label: {
+                            ArtistTile(artist: artist)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -384,19 +451,21 @@ struct LibraryView: View {
 
     // MARK: 动作
 
+    /// 进页面时：有缓存先画缓存；刚看过（半分钟内）就不再问，否则后台悄悄刷新一遍。
     private func load(force: Bool = false) async {
-        if status != nil && !force { return }
-        isLoading = true
+        let fresh = Date().timeIntervalSince(cache.at) < 30
+        if !force, cache.hasData, fresh {
+            await loadAllSongs()
+            return
+        }
+        isLoading = !cache.hasData
         errorText = nil
         do {
             async let statusTask = APIClient.shared.libraryStatus()
             async let shelfTask = APIClient.shared.shelf()
             async let lackTask = APIClient.shared.missingSongs()
             let (s, sh, missing) = try await (statusTask, shelfTask, lackTask)
-            status = s.library
-            sources = s.use
-            shelf = sh
-            lack = missing.count
+            cache.adopt(status: s.library, sources: s.use, shelf: sh, lack: missing.count)
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             if let apiError = error as? APIError, case .unauthorized = apiError {
@@ -415,8 +484,8 @@ struct LibraryView: View {
         defer { isRedrawing = false }
         do {
             let next = try await APIClient.shared.wall()
-            if let current = shelf {
-                shelf = Shelf(
+            if let current = cache.shelf {
+                cache.shelf = Shelf(
                     newest: current.newest,
                     wall: next,
                     artists: current.artists,
@@ -433,7 +502,7 @@ struct LibraryView: View {
     }
 
     private func loadAllSongs() async {
-        allSongsLoading = true
+        allSongsLoading = allSongs == nil
         allSongsError = nil
         do {
             allSongs = try await APIClient.shared.catalogTracks(page: allSongsPage, sort: allSongsSort)
@@ -441,6 +510,87 @@ struct LibraryView: View {
             allSongsError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         allSongsLoading = false
+    }
+}
+
+// MARK: - 专辑墙的一行
+
+/// 专辑墙里自己慢慢漂的一行封面。
+///
+/// 跟 PWA 的 `.wall-row` 一样：同一排封面摆两遍，漂过一遍的宽度就接回开头，看不出接缝；
+/// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。手指按上去时停住，
+/// 停住时底下露出专辑名和歌手。
+struct WallDriftRow: View {
+
+    let albums: [Album]
+    let size: CGFloat
+    let gap: CGFloat
+    let reverse: Bool
+    let paused: Bool
+    let onOpen: (Album) -> Void
+
+    /// 已经漂了多少秒。
+    @State private var elapsed: Double = 0
+
+    private let tick = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
+
+    /// 一排的宽度：摆两遍，漂过一份就接回开头。
+    private var span: CGFloat {
+        CGFloat(albums.count) * (size + gap)
+    }
+
+    private var period: Double {
+        Double(albums.count) * 6
+    }
+
+    private var offset: CGFloat {
+        guard span > 0, period > 0 else { return 0 }
+        let phase = (elapsed / period).truncatingRemainder(dividingBy: 1)
+        return reverse ? -(1 - phase) * span : -phase * span
+    }
+
+    var body: some View {
+        HStack(spacing: gap) {
+            ForEach(0..<2, id: \.self) { pass in
+                ForEach(albums) { album in
+                    tile(album)
+                        .accessibilityHidden(pass == 1)
+                }
+            }
+        }
+        .offset(x: offset)
+        .onReceive(tick) { _ in
+            guard !paused else { return }
+            elapsed += 1.0 / 30.0
+        }
+    }
+
+    private func tile(_ album: Album) -> some View {
+        Button {
+            onOpen(album)
+        } label: {
+            CoverImage(id: album.cover ?? album.id, size: .medium, corner: 4)
+                .frame(width: size, height: size)
+                .overlay(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(album.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                            .lineLimit(1)
+                        Text(album.artist)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(TF.bg.opacity(0.88))
+                    .opacity(paused ? 1 : 0)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -531,7 +681,7 @@ struct CatalogListView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .sheet(item: $selectedAlbum) { album in AlbumSongsView(album: album) }
         .sheet(item: $selectedArtist) { artist in ArtistSongsView(artist: artist) }

@@ -113,7 +113,7 @@ struct ListsSettingsView: View {
         }
         .navigationTitle("收藏和歌单")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

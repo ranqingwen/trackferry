@@ -78,7 +78,7 @@ struct FlowView: View {
             }
             .refreshable { await reload() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 设备胶囊

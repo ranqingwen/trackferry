@@ -179,7 +179,7 @@ struct BrandSettingsView: View {
         }
         .navigationTitle("界面形象")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -269,7 +269,7 @@ struct HomeAssistantView: View {
         }
         .navigationTitle("Home Assistant")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -366,7 +366,7 @@ struct HooksView: View {
                 .disabled(busy)
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .sheet(isPresented: $showAdd) {
             HookEditor(events: response?.events ?? []) { await load() }
@@ -559,7 +559,7 @@ private struct HookEditor: View {
                     .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || picked.isEmpty)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
         }
     }
 

@@ -94,7 +94,7 @@ struct ChartsView: View {
             }
             .task { await bootstrap() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 1 平台

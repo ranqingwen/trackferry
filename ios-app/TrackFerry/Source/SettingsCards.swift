@@ -158,7 +158,7 @@ struct OnlineSourcesView: View {
             }
         }
         .task { await load() }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func fillNote(_ fill: FillStatus) -> String {
@@ -320,7 +320,7 @@ struct LogsView: View {
             }
         }
         .task { await load() }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func color(of level: String) -> Color {
@@ -421,7 +421,7 @@ struct UpdateView: View {
             }
         }
         .task { await load() }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     /// 毫秒时间戳 → 「12 分钟前」。
@@ -499,7 +499,7 @@ struct PasswordView: View {
         }
         .navigationTitle("我的账号")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func save() async {

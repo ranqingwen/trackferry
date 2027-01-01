@@ -35,7 +35,7 @@ struct RootView: View {
             )
             .padding(.bottom, 6)
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .sheet(isPresented: $showSearch) {
             SearchView()
         }

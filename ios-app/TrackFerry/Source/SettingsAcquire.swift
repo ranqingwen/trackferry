@@ -307,7 +307,7 @@ struct AcquireSettingsView: View {
         }
         .navigationTitle("下载转存")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task {
             await load()
             // 队列里有活儿就隔几秒看一眼。

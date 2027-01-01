@@ -133,7 +133,7 @@ struct SpeakersView: View {
             .task { await reload() }
             .refreshable { await reload() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .sheet(isPresented: $showAI) { AIModeView() }
         .sheet(isPresented: $showNewAlarm) {
             AlarmEditorView(

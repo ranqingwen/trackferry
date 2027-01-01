@@ -131,7 +131,7 @@ struct BackupSettingsView: View {
         }
         .navigationTitle("备份")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { picked in
             switch picked {
             case .success(let url):

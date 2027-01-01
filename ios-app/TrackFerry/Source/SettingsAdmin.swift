@@ -215,7 +215,7 @@ struct PublicURLView: View {
         }
         .navigationTitle("取歌地址")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -406,7 +406,7 @@ struct StorageSettingsView: View {
         }
         .navigationTitle("缓存与空间")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .confirmationDialog("清空后下次用到会重新生成。", isPresented: Binding(
             get: { confirmClear != nil },
@@ -544,7 +544,7 @@ struct FamilyMembersView: View {
                 .disabled(busy)
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .sheet(isPresented: $showAdd) {
             FamilyMemberEditor(existing: nil) { await load() }
@@ -644,7 +644,7 @@ struct FamilyMemberEditor: View {
                     .disabled(busy || !canSave)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .confirmationDialog("删除后这个账号和它的登录状态都会没了。", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("删除", role: .destructive) {
                     Task { await remove() }

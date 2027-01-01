@@ -272,7 +272,7 @@ struct AlarmEditorView: View {
                 Text("删除后无法恢复。")
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 时间与名称

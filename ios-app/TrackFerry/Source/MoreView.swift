@@ -7,6 +7,8 @@ import SwiftUI
 struct MoreView: View {
 
     @State private var opened: MoreRoute?
+    @State private var showTheme = false
+    @ObservedObject private var theme = TFTheme.shared
 
     /// 第一组：跟 PWA 一致。
     private let mainRows: [MoreRoute] = [.speakers, .tv, .say, .flow, .settings]
@@ -21,16 +23,22 @@ struct MoreView: View {
                 HStack(alignment: .center) {
                     TFPageTitle(text: "更多")
                     Spacer(minLength: 0)
-                    // 主题切换后面接；现在只有「夜渡深青」这一套。
-                    HStack(spacing: 6) {
-                        Image(systemName: "circle.lefthalf.filled")
-                        Text("夜渡深青")
+                    // 界面颜色：四套预设（两深两浅），和 PWA 的「界面颜色」一样。
+                    Button {
+                        showTheme = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "circle.lefthalf.filled")
+                            Text(theme.preset.label)
+                        }
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink2)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .tfGlass(corner: 16, stroke: 0.18)
                     }
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.ink2)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .tfGlass(corner: 16, stroke: 0.18)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("界面颜色：\(theme.preset.label)")
                 }
 
                 group(mainRows)
@@ -59,6 +67,11 @@ struct MoreView: View {
             case .playerSettings: PlayerSettingsView()
             case .sound: SoundSettingsView()
             case .about: AboutView()
+            }
+        }
+        .sheet(isPresented: $showTheme) {
+            ThemePickerSheet { id in
+                TFTheme.shared.pick(id)
             }
         }
     }
@@ -441,7 +454,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task {
             do {
                 me = try await APIClient.shared.me()

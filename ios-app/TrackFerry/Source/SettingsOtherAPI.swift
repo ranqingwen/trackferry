@@ -152,7 +152,7 @@ struct OtherAPIsView: View {
         }
         .navigationTitle("扩展与接口")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .sheet(item: $editing) { item in
             OtherAPIEditor(item: item) { name, url in
@@ -294,7 +294,7 @@ struct OtherAPIEditor: View {
                     .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .onAppear {
                 name = item?.name ?? ""
                 url = item?.url ?? ""

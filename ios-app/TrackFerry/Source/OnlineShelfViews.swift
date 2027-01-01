@@ -69,7 +69,7 @@ struct OnlineAlbumView: View {
             }
             .task { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private var header: some View {
@@ -222,7 +222,7 @@ struct OnlineArtistView: View {
                 OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name)
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func loadMore() async {

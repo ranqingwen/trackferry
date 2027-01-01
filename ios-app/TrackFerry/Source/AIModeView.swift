@@ -160,7 +160,7 @@ struct AIModeView: View {
             .task { await load() }
             .refreshable { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func load() async {

@@ -9,14 +9,27 @@ final class PlayerPrefs: ObservableObject {
 
     private static let fontKey = "tf.lyricFont"
 
-    /// 歌词字号：小 14 / 中 17 / 大 21。
+    /// 歌词字号三档：小 18 / 中 23 / 大 29（PWA 手机播放页是 6vw，390 宽的屏上约 23）。
+    static let sizes: [CGFloat] = [18, 23, 29]
+
+    static func label(_ size: CGFloat) -> String {
+        size <= 19 ? "小" : (size <= 25 ? "中" : "大")
+    }
+
     @Published var lyricFont: CGFloat {
         didSet { UserDefaults.standard.set(Double(lyricFont), forKey: Self.fontKey) }
     }
 
     private init() {
-        let saved = UserDefaults.standard.double(forKey: Self.fontKey)
-        lyricFont = saved > 0 ? CGFloat(saved) : 17
+        let saved = CGFloat(UserDefaults.standard.double(forKey: Self.fontKey))
+        // 老版本存下来的字号不在三档里，就近归到一档。
+        if let hit = Self.sizes.first(where: { abs($0 - saved) < 0.5 }) {
+            lyricFont = hit
+        } else if saved > 0 {
+            lyricFont = Self.sizes.min(by: { abs($0 - saved) < abs($1 - saved) }) ?? 23
+        } else {
+            lyricFont = 23
+        }
     }
 }
 
@@ -149,11 +162,11 @@ struct PlayerSettingsView: View {
 
                 Section("歌词大小") {
                     HStack(spacing: 8) {
-                        ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
+                        ForEach(PlayerPrefs.sizes, id: \.self) { size in
                             Button {
                                 prefs.lyricFont = size
                             } label: {
-                                Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
+                                Text(PlayerPrefs.label(size))
                                     .font(.system(size: 15, weight: .medium))
                                     .foregroundStyle(prefs.lyricFont == size ? TF.ink : TF.ink2)
                                     .frame(maxWidth: .infinity)
@@ -177,7 +190,7 @@ struct PlayerSettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }
 
@@ -222,7 +235,7 @@ struct SoundSettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func label(_ item: StreamQuality) -> String {
@@ -275,7 +288,7 @@ struct HistoryView: View {
                 Button("取消", role: .cancel) {}
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }
 
@@ -316,6 +329,6 @@ struct AboutView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }

@@ -195,7 +195,7 @@ struct AIModeEditView: View {
                         .disabled(busy)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task { await prepare() }
         }
     }

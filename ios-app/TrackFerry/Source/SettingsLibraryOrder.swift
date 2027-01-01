@@ -95,7 +95,7 @@ struct LibraryOrderView: View {
         }
         .navigationTitle("来源顺序")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

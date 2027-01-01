@@ -19,6 +19,8 @@ struct HomeView: View {
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
+    /// 底下的「词」把歌词收起来（PWA 的 `trackferry.lyrics.off`），收起时舞台放大封面。
+    @AppStorage("tf.lyrics.off") private var lyricsOff = false
     @State private var showQueue = false
     @State private var showAddToList = false
     @State private var showOutputs = false
@@ -173,7 +175,10 @@ struct HomeView: View {
         }
     }
 
-    /// 左上封面 + 右侧歌名、歌手专辑、音质胶囊与收藏 / 加歌单。
+    /// 左上 76pt 封面 + 歌名 / 歌手专辑 / 音质胶囊；收藏、加歌单、MV、找歌词在右边竖着排一列。
+    ///
+    /// 跟 PWA 手机播放页 `.player .title` 一样：文字块高 76pt、垂直居中，
+    /// 右边留出 52pt 给那列按钮（`.player .acts { position: absolute; right: -10px; top: -6px; flex-direction: column }`）。
     private func head(_ song: Song) -> some View {
         HStack(alignment: .top, spacing: 16) {
             ReflectedCover(
@@ -182,10 +187,12 @@ struct HomeView: View {
                 size: 76
             )
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.24)) { largeCover.toggle() }
+                withAnimation(.easeInOut(duration: 0.24)) {
+                    if lyricsOff { lyricsOff = false } else { largeCover.toggle() }
+                }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(TF.inkBright)
@@ -196,29 +203,35 @@ struct HomeView: View {
                     .foregroundStyle(TF.ink2)
                     .lineLimit(1)
 
-                metaRow
-                    .padding(.top, 2)
+                if hasTech {
+                    techPill
+                        .padding(.top, 3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 76, alignment: .center)
+            .padding(.trailing, 46)
+            .overlay(alignment: .topTrailing) {
+                acts
+                    .offset(x: 10, y: -6)
             }
         }
     }
 
-    /// 音质胶囊 + 收藏 + 加歌单。
-    private var metaRow: some View {
-        HStack(spacing: 4) {
-            if !sourceLabel.isEmpty || !(tech?.shortText ?? "").isEmpty {
-                techPill
-                    .layoutPriority(1)
-            }
+    private var hasTech: Bool {
+        !sourceLabel.isEmpty || !(tech?.shortText ?? "").isEmpty
+    }
 
-            Spacer(minLength: 0)
-
+    /// 右边那一列：收藏、加歌单、MV（曲库里有 MV 时）、找歌词（还没歌词时）。
+    private var acts: some View {
+        VStack(spacing: 0) {
             Button {
                 Task { await toggleFavorite() }
             } label: {
                 Image(systemName: favorite ? "heart.fill" : "heart")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(favorite ? TF.heart : TF.ink2)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
             .disabled(favoriteBusy)
@@ -228,12 +241,43 @@ struct HomeView: View {
                 showAddToList = true
             } label: {
                 Image(systemName: "text.badge.plus")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(TF.ink2)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("加入歌单")
+
+            if hasMV {
+                Button {
+                    showMV = true
+                } label: {
+                    Text("MV")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 34, height: 18)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(TF.ink.opacity(0.3), lineWidth: 1)
+                        )
+                        .frame(width: 40, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("看 MV")
+            }
+
+            if player.lyrics.isEmpty && player.currentOnlineKey == nil {
+                Button {
+                    showLyricsPicker = true
+                } label: {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("找歌词")
+            }
         }
     }
 
@@ -273,8 +317,10 @@ struct HomeView: View {
     // MARK: 中间舞台：歌词 ↔ 大封面
 
     private func stage(_ song: Song) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            if largeCover {
+        // 「词」收起来时和点封面一样：放大封面。
+        let showCover = largeCover || lyricsOff
+        return ZStack(alignment: .bottomTrailing) {
+            if showCover {
                 VStack(spacing: 16) {
                     CoverImage(
                         id: song.cover ?? song.albumId,
@@ -294,7 +340,9 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.24)) { largeCover = false }
+                    withAnimation(.easeInOut(duration: 0.24)) {
+                        if lyricsOff { lyricsOff = false } else { largeCover = false }
+                    }
                 }
             } else if player.lyrics.isEmpty {
                 VStack(spacing: 8) {
@@ -313,7 +361,7 @@ struct HomeView: View {
                 }
             }
 
-            if !largeCover {
+            if !showCover {
                 lyricTools
             }
         }
@@ -325,11 +373,11 @@ struct HomeView: View {
             if showLyricTools {
                 VStack(alignment: .trailing, spacing: 8) {
                     HStack(spacing: 2) {
-                        ForEach([CGFloat(14), CGFloat(17), CGFloat(21)], id: \.self) { size in
+                        ForEach(PlayerPrefs.sizes, id: \.self) { size in
                             Button {
                                 prefs.lyricFont = size
                             } label: {
-                                Text(size == 14 ? "小" : (size == 17 ? "中" : "大"))
+                                Text(PlayerPrefs.label(size))
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(prefs.lyricFont == size ? TF.ink : TF.ink2)
                                     .frame(width: 40, height: 32)
@@ -368,7 +416,7 @@ struct HomeView: View {
             Button {
                 withAnimation(.easeOut(duration: 0.18)) { showLyricTools.toggle() }
             } label: {
-                Image(systemName: showLyricTools ? "xmark" : "textformat.size")
+                Image(systemName: showLyricTools ? "xmark" : "slider.horizontal.3")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(TF.ink2)
                     .frame(width: 40, height: 40)
@@ -525,17 +573,18 @@ struct HomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
 
-                if hasMV {
+                // 跟 PWA 底栏那颗「词」一样：收着灰、开着金。
+                if !player.lyrics.isEmpty {
                     Button {
-                        showMV = true
+                        withAnimation(.easeInOut(duration: 0.2)) { lyricsOff.toggle() }
                     } label: {
-                        Image(systemName: "film")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(TF.ink2)
+                        Text("词")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(lyricsOff ? TF.ink3 : TF.stone)
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("这首歌的 MV")
+                    .accessibilityLabel(lyricsOff ? "显示歌词" : "收起歌词")
                 }
             }
         }
@@ -697,6 +746,12 @@ private struct ReflectedCover: View {
 // MARK: - 歌词舞台
 
 /// 滚动歌词：当前行高亮，点哪一行就跳到哪一行。
+///
+/// 跟 PWA 手机播放页的 `.sheet-words` 一样：
+/// - 当前行加粗、其余按离当前行的远近一点点变淡（`opacity: calc(.74 - var(--d) * .11)`，`--d` 最多算到 5）；
+/// - 非当前行缩到 94%（`transform: scale(.94)`，左边对齐）；
+/// - 上下两头渐隐，底下留 45% 的空白，让最后几行也能滚到中间；
+/// - 当前行停在框内 42% 的高度（`el.offsetTop + el.offsetHeight / 2 - clientHeight * .42`）。
 private struct LyricsStage: View {
 
     let lyrics: [LyricLine]
@@ -705,28 +760,53 @@ private struct LyricsStage: View {
     let onTap: (LyricLine) -> Void
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(lyrics) { line in
-                        Text(line.text.isEmpty ? " " : line.text)
-                            .font(.system(size: font, weight: line.id == active ? .semibold : .regular))
-                            .foregroundStyle(line.id == active ? TF.inkBright : TF.ink3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { onTap(line) }
-                            .id(line.id)
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: font * 0.6) {
+                        ForEach(lyrics) { line in
+                            let isNow = line.id == active
+                            let distance = active.map { min(5, abs(line.id - $0)) } ?? 0
+                            Text(line.text.isEmpty ? " " : line.text)
+                                .font(.system(size: font, weight: isNow ? .bold : .medium))
+                                .foregroundStyle(isNow ? TF.inkBright : TF.ink.opacity(fade(distance)))
+                                .scaleEffect(isNow ? 1 : 0.94, anchor: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture { onTap(line) }
+                                .id(line.id)
+                        }
                     }
+                    .padding(.top, 20)
+                    .padding(.bottom, max(60, geo.size.height * 0.45))
                 }
-                .padding(.vertical, 28)
-            }
-            .onChange(of: active) { index in
-                guard let index else { return }
-                withAnimation(.easeOut(duration: 0.3)) {
-                    proxy.scrollTo(index, anchor: .center)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.1),
+                            .init(color: .black, location: 0.8),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .onChange(of: active) { index in
+                    guard let index else { return }
+                    withAnimation(.easeOut(duration: 0.3)) {
+                        proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.42))
+                    }
                 }
             }
         }
+    }
+
+    /// 浅色主题下 PWA 用的是 `.86 - var(--d) * .13`。
+    private func fade(_ distance: Int) -> Double {
+        let base = TFTheme.shared.preset.dark ? 0.74 : 0.86
+        let step = TFTheme.shared.preset.dark ? 0.11 : 0.13
+        return max(0.16, base - Double(distance) * step)
     }
 }
 
@@ -868,7 +948,7 @@ struct QueueSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }
 
@@ -928,7 +1008,7 @@ struct AddToPlaylistSheet: View {
             }
             .task { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func load() async {
@@ -972,6 +1052,8 @@ struct OutputPickerSheet: View {
     @State private var devices: [OutputDevice] = []
     @State private var errorText: String?
     @State private var busy: String?
+    /// 设备列表问过没有：没问之前不显示「还没有找到」。
+    @State private var loaded = false
 
     var body: some View {
         NavigationStack {
@@ -982,19 +1064,34 @@ struct OutputPickerSheet: View {
                         .foregroundStyle(TF.bad)
                 }
 
-                HStack(spacing: 10) {
-                    Image(systemName: "iphone")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(TF.stone)
-                        .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("本机")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(TF.ink)
-                        Text("现在就在这台设备上放")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(TF.stone)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("本机")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(TF.ink)
+                            Text("现在就在这台设备上放")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(TF.stone)
                     }
+                }
+                .buttonStyle(.plain)
+
+                if player.current == nil {
+                    Text("先放一首歌，再把它交给音箱或电视接着放。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
                 }
 
                 ForEach(devices) { device in
@@ -1025,6 +1122,12 @@ struct OutputPickerSheet: View {
                     .buttonStyle(.plain)
                     .disabled(busy != nil || !device.online || player.current == nil)
                 }
+
+                if loaded && devices.isEmpty && errorText == nil {
+                    Text("还没有找到音箱或电视。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
+                }
             }
             .listStyle(.plain)
             .navigationTitle("播放到")
@@ -1036,7 +1139,7 @@ struct OutputPickerSheet: View {
             }
             .task { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func load() async {
@@ -1046,6 +1149,7 @@ struct OutputPickerSheet: View {
         } catch {
             errorText = "设备没取到：\(error.localizedDescription)"
         }
+        loaded = true
     }
 
     private func hand(to device: OutputDevice) async {
@@ -1108,6 +1212,6 @@ struct CommentsSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }

@@ -127,7 +127,7 @@ struct OnlineView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func run() async {

@@ -25,6 +25,8 @@ struct SearchView: View {
     @State private var onlineAlbums: [OnlineShelf] = []
     @State private var selectedOnlineArtist: IdentifiedShelf?
     @State private var selectedOnlineAlbum: IdentifiedShelf?
+    /// 「播放到」面板。
+    @State private var showOutputs = false
 
     /// 一级：看在线音源还是看曲库。
     @State private var side: Side = .here
@@ -66,7 +68,9 @@ struct SearchView: View {
                 HStack(alignment: .center, spacing: 10) {
                     TFPageTitle(text: "搜索")
                     Spacer(minLength: 0)
-                    TFPill(icon: "display", label: "播放到", value: "本机")
+                    TFPill(icon: "display", label: "播放到", value: "本机") {
+                        showOutputs = true
+                    }
                     Button {
                         dismiss()
                     } label: {
@@ -107,7 +111,7 @@ struct SearchView: View {
             .padding(.bottom, 40)
         }
         .background(TFBackground())
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .sheet(item: $selectedAlbum) { album in
             AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id))
         }
@@ -120,6 +124,7 @@ struct SearchView: View {
         .sheet(item: $selectedOnlineAlbum) { item in
             OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name)
         }
+        .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
     }
 
     // MARK: 最近搜过

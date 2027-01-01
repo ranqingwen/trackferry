@@ -172,7 +172,7 @@ struct SubsonicServersView: View {
         }
         .navigationTitle("曲库服务器")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $adding) {
@@ -288,7 +288,7 @@ private struct SubsonicServerDetail: View {
         }
         .navigationTitle(server.name)
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .sheet(isPresented: $showEditor) {
             SubsonicEditor(server: server) { await onChanged() }
         }
@@ -437,7 +437,7 @@ private struct SubsonicEditor: View {
                         .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task {
                 if let server {
                     name = server.name

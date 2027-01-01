@@ -39,6 +39,21 @@ enum ListsPick: String, CaseIterable, Hashable {
     }
 }
 
+/// 歌单页那份列表的缓存：再进页面先拿它画出来，后台再问一遍。
+final class PlaylistsCache: ObservableObject {
+
+    static let shared = PlaylistsCache()
+
+    @Published var mine: [NeteaseMineList] = []
+    @Published var local: [PlaylistInfo] = []
+    @Published var mineLoaded = false
+    @Published var localLoaded = false
+    /// 上一次问成功是什么时候。
+    @Published var at = Date.distantPast
+
+    private init() {}
+}
+
 /// 「歌单」页。
 ///
 /// 版式跟 PWA 手机端的 `PlaylistsPage` 一致：播放到胶囊 → 大标题带数量 → 一句说明
@@ -46,16 +61,19 @@ enum ListsPick: String, CaseIterable, Hashable {
 struct PlaylistsView: View {
 
     @State private var pick: ListsPick = .all
-    @State private var mine: [NeteaseMineList] = []
+    @ObservedObject private var cache = PlaylistsCache.shared
     @State private var mineError: String?
-    @State private var mineLoaded = false
-    @State private var local: [PlaylistInfo] = []
     @State private var localError: String?
-    @State private var localLoaded = false
     @State private var busy = ""
     @State private var keyword = ""
     @State private var shown = 24
     @State private var opened: OpenedList?
+    @State private var showOutputs = false
+
+    private var mine: [NeteaseMineList] { cache.mine }
+    private var local: [PlaylistInfo] { cache.local }
+    private var mineLoaded: Bool { cache.mineLoaded }
+    private var localLoaded: Bool { cache.localLoaded }
 
     @State private var showNew = false
     @State private var newName = ""
@@ -175,7 +193,9 @@ struct PlaylistsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                TFPill(icon: "display", label: "播放到", value: "本机")
+                TFPill(icon: "display", label: "播放到", value: "本机") {
+                    showOutputs = true
+                }
 
                 TFPageTitle(text: "歌单", count: (total ?? 0) > 0 ? "\(total ?? 0) 个" : nil)
 
@@ -235,10 +255,11 @@ struct PlaylistsView: View {
             .padding(.bottom, 150)
         }
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable { await load(force: true) }
         .sheet(item: $opened) { item in
             PlaylistDetailView(opened: item)
         }
+        .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(isPresented: $showImport) { ImportPlaylistSheet() }
         .sheet(item: $exported) { file in ShareSheet(items: [file.url]) }
         .alert("新建歌单", isPresented: $showNew) {
@@ -263,6 +284,8 @@ struct PlaylistsView: View {
                         Text(item.label)
                             .font(.system(size: 15, weight: pick == item ? .semibold : .regular))
                             .foregroundStyle(pick == item ? TF.stone : TF.ink2)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Rectangle()
                             .fill(pick == item ? TF.stone : Color.clear)
                             .frame(height: 2)
@@ -368,36 +391,39 @@ struct PlaylistsView: View {
 
     // MARK: 动作
 
-    private func load() async {
+    /// 进页面时：有缓存先画缓存；刚看过（一分钟内）就不再问，否则后台悄悄刷新一遍。
+    private func load(force: Bool = false) async {
+        let fresh = Date().timeIntervalSince(cache.at) < 60
+        if !force, cache.mineLoaded, cache.localLoaded, fresh { return }
         async let a: Void = loadMine()
         async let b: Void = loadLocal()
         _ = await (a, b)
+        cache.at = Date()
     }
 
     /// 刷新只重读网易云那边的列表，本地那一栏不用动。
     private func loadMine() async {
         busy = "refresh"
         do {
-            mine = try await APIClient.shared.neteaseMine()
+            cache.mine = try await APIClient.shared.neteaseMine()
             mineError = nil
         } catch {
-            mine = []
+            // 取不到就留着上一份，别把页面清空。
             mineError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        mineLoaded = true
+        cache.mineLoaded = true
         busy = ""
     }
 
     private func loadLocal() async {
         do {
             let response = try await APIClient.shared.playlistsWeb()
-            local = response.playlists
+            cache.local = response.playlists
             localError = nil
         } catch {
-            local = []
             localError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        localLoaded = true
+        cache.localLoaded = true
     }
 
     /// 点开一张网易云的：同步过就直接看，没同步过的先拿一份再进去。
@@ -610,7 +636,7 @@ struct PlaylistDetailView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .refreshable { await load() }
         .alert("重命名歌单", isPresented: $showRename) {

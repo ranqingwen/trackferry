@@ -86,7 +86,7 @@ struct LibrarySourcesView: View {
         }
         .navigationTitle("曲库来源")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

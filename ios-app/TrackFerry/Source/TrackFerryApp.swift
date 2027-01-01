@@ -8,10 +8,24 @@ import SwiftUI
 @main
 struct TrackFerryApp: App {
 
-    @State private var isConnected = APIClient.shared.isAuthenticated
-
     var body: some Scene {
         WindowGroup {
+            ThemedRoot()
+        }
+    }
+}
+
+/// 外面这一层只管一件事：换了界面颜色就把整棵界面重画一遍。
+///
+/// 颜色都是 `TF` 按当前预设现算的，页面里算好的颜色要等重画才更新，
+/// 所以用主题的 `revision` 当 `id`。
+private struct ThemedRoot: View {
+
+    @ObservedObject private var theme = TFTheme.shared
+    @State private var isConnected = APIClient.shared.isAuthenticated
+
+    var body: some View {
+        Group {
             if isConnected {
                 RootView()
                     .onReceive(
@@ -25,6 +39,7 @@ struct TrackFerryApp: App {
                 }
             }
         }
+        .id(theme.revision)
     }
 }
 

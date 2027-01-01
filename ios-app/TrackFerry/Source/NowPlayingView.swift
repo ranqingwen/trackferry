@@ -31,6 +31,6 @@ struct NowPlayingView: View {
             .padding(.top, 6)
             .padding(.trailing, 10)
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 }

@@ -175,7 +175,7 @@ struct StereoLabView: View {
                 Text("解散后两台音箱恢复各自独立接管。")
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 卡片

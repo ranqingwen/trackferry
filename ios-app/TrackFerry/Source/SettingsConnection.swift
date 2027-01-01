@@ -141,7 +141,7 @@ struct ConnectionSettingsView: View {
         }
         .navigationTitle("连接")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $showAwayEditor) {
@@ -412,7 +412,7 @@ private struct AwayAddressEditor: View {
                     Button("取消") { dismiss() }
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task {
                 if draft.isEmpty { draft = prefill }
             }

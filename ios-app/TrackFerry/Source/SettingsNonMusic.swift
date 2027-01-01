@@ -136,7 +136,7 @@ struct NonMusicWordsView: View {
         }
         .navigationTitle("非音乐放行")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .overlay(alignment: .top) {
             if let okTip {

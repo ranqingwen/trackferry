@@ -274,7 +274,7 @@ struct ImportPlaylistSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func statsLine(_ list: PreviewPlaylist) -> String {

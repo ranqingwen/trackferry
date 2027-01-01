@@ -152,7 +152,7 @@ struct QualitySettingsView: View {
         }
         .navigationTitle("音质")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

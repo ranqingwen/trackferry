@@ -88,6 +88,29 @@ func tfTechLine(_ song: Song) -> String {
 
 // MARK: - 封面
 
+/// 封面图的内存缓存：同一张封面只下载一次。
+///
+/// 曲库页、歌单页每次进去都要重画一遍封面墙，没有缓存的话每次都重新下载一遍，
+/// 页面就一直转圈。
+final class TFCoverCache {
+
+    static let shared = TFCoverCache()
+
+    private let store = NSCache<NSString, UIImage>()
+
+    private init() {
+        store.countLimit = 600
+    }
+
+    func image(for url: URL) -> UIImage? {
+        store.object(forKey: url.absoluteString as NSString)
+    }
+
+    func put(_ image: UIImage, for url: URL) {
+        store.setObject(image, forKey: url.absoluteString as NSString)
+    }
+}
+
 /// 带鉴权头的封面图。
 ///
 /// `AsyncImage` 不能自定义请求头，而 `/cover/{id}` 要 Bearer 令牌，所以自己拉。
@@ -132,10 +155,12 @@ struct CoverImage: View {
     private func load() async {
         image = nil
         if let id, !id.isEmpty, let url = try? APIClient.shared.coverURL(id: id, size: size) {
+            if let cached = TFCoverCache.shared.image(for: url) { image = cached; return }
             if let loaded = await fetch(url) { image = loaded; return }
         }
         // 自己没有封面：让服务端按歌名歌手给一张（不现去线上找，列表里不能每首都问）。
         if let find, let url = try? APIClient.shared.coverFindURL(title: find.title, artist: find.artist, size: size, quick: true) {
+            if let cached = TFCoverCache.shared.image(for: url) { image = cached; return }
             if let loaded = await fetch(url) { image = loaded; return }
         }
     }
@@ -148,6 +173,7 @@ struct CoverImage: View {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let loaded = UIImage(data: data), !Task.isCancelled else { return nil }
+        TFCoverCache.shared.put(loaded, for: url)
         return loaded
     }
 }
@@ -188,14 +214,20 @@ struct AlbumTile: View {
 /// 一位歌手的方块：圆头像 + 名字 + 几首。
 struct ArtistTile: View {
     let artist: Artist
-    var width: CGFloat = 108
+    /// 固定宽度；不给就跟着外面的格子走（曲库页那排四个的歌手）。
+    var width: CGFloat? = nil
 
     var body: some View {
         VStack(spacing: 6) {
-            CoverImage(id: artist.cover, size: .medium, corner: width / 2, find: (artist.name, artist.name))
-                .frame(width: width, height: width)
+            if let width {
+                CoverImage(id: artist.cover, size: .medium, corner: width / 2, find: (artist.name, artist.name))
+                    .frame(width: width, height: width)
+            } else {
+                CoverImage(id: artist.cover, size: .medium, corner: 999, find: (artist.name, artist.name))
+                    .aspectRatio(1, contentMode: .fit)
+            }
             Text(artist.name)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(TF.ink)
                 .lineLimit(1)
             Text("\(artist.tracks) 首")
@@ -431,7 +463,7 @@ struct AlbumSongsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task {
             await load()
         }
@@ -644,7 +676,7 @@ struct ArtistSongsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task {
             do {
                 loaded = try await APIClient.shared.artistDetail(name: artist.name)
@@ -757,7 +789,7 @@ struct MissingSongsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .refreshable { await load() }
     }

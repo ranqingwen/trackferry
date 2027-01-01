@@ -148,7 +148,7 @@ struct AnnounceView: View {
                 recorder.discard()
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func notice(_ text: String) -> some View {

@@ -160,7 +160,7 @@ struct SayView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 1 说法卡

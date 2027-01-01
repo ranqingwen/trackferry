@@ -231,7 +231,7 @@ struct ExperienceModeView: View {
         }
         .navigationTitle("使用模式")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -302,7 +302,7 @@ struct PlayingPrefsView: View {
         }
         .navigationTitle("连续播放")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -456,7 +456,7 @@ struct ListeningPrefsView: View {
         }
         .navigationTitle("听歌识别")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -633,7 +633,7 @@ struct VoiceFormatView: View {
         }
         .navigationTitle("点歌格式")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

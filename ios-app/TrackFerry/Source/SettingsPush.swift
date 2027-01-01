@@ -130,7 +130,7 @@ struct PushAudioView: View {
         }
         .navigationTitle("推送音频")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

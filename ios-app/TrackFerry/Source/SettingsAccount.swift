@@ -119,7 +119,7 @@ struct MyDevicesView: View {
         }
         .navigationTitle("这台设备")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 
@@ -229,7 +229,7 @@ struct XiaomiAccountView: View {
         }
         .navigationTitle("小米账号")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .task(id: qrState) {
             // 二维码挂出来之后每两秒问一次进度；扫成功或过期就停。

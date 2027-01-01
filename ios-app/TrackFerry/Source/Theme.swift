@@ -3,45 +3,48 @@ import SwiftUI
 /// 主题：颜色、材质、背景。
 ///
 /// 数值对齐 `web/src/app.css` 的 `:root` 变量，原生界面和 PWA 放在一起看是同一套配色。
+/// 具体是哪一套由 `TFTheme` 决定（设置页右上角的「界面颜色」），这里现算，所以换主题后重画就跟着变。
 enum TF {
+
+    private static var p: TFPreset { TFTheme.shared.preset }
 
     // MARK: 底
 
-    static let bg = Color(hex: 0x0D1417)
-    static let waterTop = Color(hex: 0x17323A)
-    static let solid = Color(hex: 0x11181B)
-    static let elevated = Color(hex: 0x182226)
-    static let elevated2 = Color(hex: 0x1B2A30)
-    static let cardSolid = Color(hex: 0x141E22)
-    static let sheetSolid = Color(hex: 0x1A262A)
+    static var bg: Color { Color(hex: p.bg) }
+    static var waterTop: Color { Color(hex: p.waterTop) }
+    static var solid: Color { Color(hex: p.solid) }
+    static var elevated: Color { Color(hex: p.elevated) }
+    static var elevated2: Color { Color(hex: p.elevated2) }
+    static var cardSolid: Color { Color(hex: p.cardSolid) }
+    static var sheetSolid: Color { Color(hex: p.sheetSolid) }
 
     // MARK: 字
 
-    static let ink = Color(hex: 0xF6F3EC)
-    static let inkBright = Color.white
-    static let ink2 = ink.opacity(0.74)
-    static let ink3 = ink.opacity(0.5)
-    static let line = ink.opacity(0.16)
-    static let lineSoft = ink.opacity(0.08)
+    static var ink: Color { Color(hex: p.ink) }
+    static var inkBright: Color { Color(hex: p.inkBright) }
+    static var ink2: Color { ink.opacity(0.74) }
+    static var ink3: Color { ink.opacity(0.5) }
+    static var line: Color { ink.opacity(0.16) }
+    static var lineSoft: Color { ink.opacity(0.08) }
 
     // MARK: 强调
 
-    static let stone = Color(hex: 0xF4C95D)
-    static let stoneHi = Color(hex: 0xF8D781)
-    static let stoneDeep = Color(hex: 0xB99342)
-    static let teal = Color(hex: 0x8FD3D6)
+    static var stone: Color { Color(hex: p.stone) }
+    static var stoneHi: Color { Color(hex: p.stoneHi) }
+    static var stoneDeep: Color { Color(hex: p.stoneDeep) }
+    static var teal: Color { Color(hex: p.teal) }
     /// 进度条已播段的尾巴颜色（青 → 蜜桃）。
-    static let peach = Color(hex: 0xFFC2A4)
-    static let ok = Color(hex: 0x9FE0B4)
-    static let bad = Color(hex: 0xFF8D78)
-    static let heart = Color(hex: 0xEC6A5C)
+    static var peach: Color { Color(hex: p.peach) }
+    static var ok: Color { Color(hex: p.ok) }
+    static var bad: Color { Color(hex: p.bad) }
+    static var heart: Color { Color(hex: p.heart) }
 
     // MARK: 浮层
 
-    static let barBg = Color(hex: 0x0C1215).opacity(0.83)
-    static let barBgSolid = Color(hex: 0x0C1215).opacity(0.93)
-    static let btnBg = ink.opacity(0.12)
-    static let btnHover = ink.opacity(0.2)
+    static var barBg: Color { Color(hex: p.bar).opacity(0.83) }
+    static var barBgSolid: Color { Color(hex: p.bar).opacity(0.93) }
+    static var btnBg: Color { ink.opacity(0.12) }
+    static var btnHover: Color { ink.opacity(0.2) }
 }
 
 extension Color {

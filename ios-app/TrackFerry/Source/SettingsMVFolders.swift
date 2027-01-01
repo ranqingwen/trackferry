@@ -129,7 +129,7 @@ struct MVFoldersView: View {
         }
         .navigationTitle("MV 文件夹")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
     }
 

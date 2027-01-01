@@ -245,7 +245,7 @@ struct MusicFolderSettingsView: View {
         }
         .navigationTitle("音乐文件夹")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: Binding(
@@ -465,7 +465,7 @@ private struct FolderPickerSheet: View {
                     .disabled(current.isEmpty)
                 }
             }
-            .preferredColorScheme(.dark)
+            .tfScheme()
             .task { await browse("") }
         }
     }

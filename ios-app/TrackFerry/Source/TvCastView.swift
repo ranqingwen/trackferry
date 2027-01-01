@@ -76,7 +76,7 @@ struct TvCastView: View {
             .task { await reload() }
             .refreshable { await reload() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
         .sheet(item: $remoteTarget) { device in
             TvRemoteView(device: device)
         }
@@ -350,7 +350,7 @@ struct TvCastView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     // MARK: 动作
@@ -529,7 +529,7 @@ struct TvRemoteView: View {
             .task { await load() }
             .refreshable { await load() }
         }
-        .preferredColorScheme(.dark)
+        .tfScheme()
     }
 
     private func nowPlaying(_ playback: TVPlayback) -> some View {
