@@ -827,6 +827,49 @@ final class APIClient {
         try await webGet("ai-mode")
     }
 
+    // MARK: 歌单导入导出（网页端接口）
+
+    /// 导入第一步：把内容交给服务端预检，看每一条能不能对上。
+    func importPreview(content: String, filename: String? = nil, format: String = "auto", name: String? = nil) async throws -> ImportPreview {
+        struct Body: Encodable {
+            let content: String
+            let filename: String?
+            let format: String
+            let playlistName: String?
+        }
+        return try await webPost(
+            "lists/import/preview",
+            body: Body(content: content, filename: filename, format: format, playlistName: name)
+        )
+    }
+
+    /// 导入第二步：按预检结果和选的冲突策略落库。
+    func importCommit(_ body: ImportCommitReq) async throws -> ImportCommitResult {
+        try await webPost("lists/import/commit", body: body)
+    }
+
+    /// 把所有能导的歌单打成一个 zip，存到临时目录，返回文件地址。
+    func exportAllPlaylists() async throws -> URL {
+        let req = request(try webURL("lists/export.zip"))
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("不是 HTTP 响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw APIError.unauthorized }
+            throw APIError.http(status: http.statusCode, code: "http_\(http.statusCode)", message: "导出没成功（\(http.statusCode)）")
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("trackferry-playlists.zip")
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。

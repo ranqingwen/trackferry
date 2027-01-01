@@ -62,6 +62,12 @@ struct PlaylistsView: View {
     @State private var newError: String?
     @State private var isCreating = false
 
+    /// 「···」里的导入导出。
+    @State private var showImport = false
+    @State private var exported: ExportedFile?
+    @State private var exporting = false
+    @State private var transferError: String?
+
     /// 网格里的一格。
     private struct Row: Identifiable {
         let id: String
@@ -189,6 +195,11 @@ struct PlaylistsView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(TF.bad)
                 }
+                if let transferError {
+                    Text(transferError)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
 
                 if (total ?? 0) > 12 {
                     TFSearchField(placeholder: "找歌单", text: $keyword)
@@ -228,6 +239,8 @@ struct PlaylistsView: View {
         .sheet(item: $opened) { item in
             PlaylistDetailView(opened: item)
         }
+        .sheet(isPresented: $showImport) { ImportPlaylistSheet() }
+        .sheet(item: $exported) { file in ShareSheet(items: [file.url]) }
         .alert("新建歌单", isPresented: $showNew) {
             TextField("歌单名称", text: $newName)
             Button("取消", role: .cancel) {}
@@ -286,6 +299,42 @@ struct PlaylistsView: View {
                 .buttonStyle(.plain)
                 .disabled(!busy.isEmpty)
             }
+
+            Menu {
+                Button {
+                    showImport = true
+                } label: {
+                    Label("导入歌单", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    Task { await exportAll() }
+                } label: {
+                    Label("导出全部歌单", systemImage: "square.and.arrow.up")
+                }
+                .disabled(exporting)
+            } label: {
+                if exporting {
+                    ProgressView().tint(TF.ink).frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 28, height: 28)
+                }
+            }
+        }
+    }
+
+    /// 把能导的歌单全部打成一个 zip，交给分享面板。
+    private func exportAll() async {
+        exporting = true
+        defer { exporting = false }
+        do {
+            let url = try await APIClient.shared.exportAllPlaylists()
+            transferError = nil
+            exported = ExportedFile(url: url)
+        } catch {
+            transferError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 
