@@ -952,78 +952,69 @@ struct QueueSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(player.queue) { song in
-                        HStack(spacing: 8) {
-                            SongRow(
-                                song: song,
-                                isCurrent: player.current?.id == song.id
-                            ) {
-                                player.play(song, queue: player.queue)
-                            }
-                            // 逐条移除（原作者 iOS 的「移除当前曲目」）。
-                            Button {
-                                player.removeFromQueue(song)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(TF.ink3)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("移除")
-                        }
-                    }
-                    .onMove { player.moveInQueue(from: $0, to: $1) }
-                } header: {
-                    if let original {
-                        Text("只保留了当前曲目，原来的列表还在")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
+            queueList
+                .listStyle(.plain)
+                .environment(\.editMode, .constant(editing ? .active : .inactive))
+                .navigationTitle("播放列表")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button(editing ? "完成" : "调整顺序") { withAnimation { editing.toggle() } }
                     }
                 }
-            }
-            .listStyle(.plain)
-            .environment(\.editMode, .constant(editing ? .active : .inactive))
-            .navigationTitle("播放列表")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(editing ? "完成" : "调整顺序") { withAnimation { editing.toggle() } }
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if let original {
-                            actionChip("原来的列表", icon: "arrow.counterclockwise") {
-                                player.replaceQueue(original)
-                                self.original = nil
-                            }
-                        }
-                        actionChip("仅保留当前曲目", icon: "arrow.down.forward") {
-                            if let now = player.current, player.queue.count > 1 {
-                                original = player.queue
-                                player.replaceQueue([now])
-                            }
-                        }
-                        actionChip("保存当前播放列表", icon: "square.and.arrow.down") {
-                            showSave = true
-                        }
-                        actionChip("停止播放", icon: "stop.fill", tint: TF.bad) {
-                            player.stop()
-                            dismiss()
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-            }
-            .sheet(isPresented: $showSave) {
-                SaveQueueSheet()
-            }
+                .safeAreaInset(edge: .top) { chipsBar }
+                .sheet(isPresented: $showSave) { SaveQueueSheet() }
         }
         .tfScheme()
+    }
+
+    private var queueList: some View {
+        List {
+            Section {
+                ForEach(player.queue) { song in
+                    QueueRow(song: song, isCurrent: player.current?.id == song.id) {
+                        player.play(song, queue: player.queue)
+                    } onRemove: {
+                        player.removeFromQueue(song)
+                    }
+                }
+                .onMove { player.moveInQueue(from: $0, to: $1) }
+            } header: {
+                if let original {
+                    Text("只保留了当前曲目，原来的列表还在")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.ink3)
+                }
+            }
+        }
+    }
+
+    private var chipsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let original {
+                    actionChip("原来的列表", icon: "arrow.counterclockwise") {
+                        player.replaceQueue(original)
+                        self.original = nil
+                    }
+                }
+                actionChip("仅保留当前曲目", icon: "arrow.down.forward") {
+                    if let now = player.current, player.queue.count > 1 {
+                        original = player.queue
+                        player.replaceQueue([now])
+                    }
+                }
+                actionChip("保存当前播放列表", icon: "square.and.arrow.down") {
+                    showSave = true
+                }
+                actionChip("停止播放", icon: "stop.fill", tint: TF.bad) {
+                    player.stop()
+                    dismiss()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
     }
 
     private func actionChip(_ title: String, icon: String, tint: Color = TF.ink, action: @escaping () -> Void) -> some View {
@@ -1395,5 +1386,27 @@ struct CommentsSheet: View {
             }
         }
         .tfScheme()
+    }
+}
+
+/// 队列面板里的一行：歌行 + 逐条移除。
+struct QueueRow: View {
+
+    let song: Song
+    let isCurrent: Bool
+    let action: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SongRow(song: song, isCurrent: isCurrent, action: action)
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(TF.ink3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("移除")
+        }
     }
 }
