@@ -312,6 +312,21 @@ struct SettingsView: View {
                         } label: {
                             Text("更新")
                         }
+                        NavigationLink {
+                            PublicURLView()
+                        } label: {
+                            Text("取歌地址")
+                        }
+                        NavigationLink {
+                            StorageSettingsView()
+                        } label: {
+                            Text("缓存与空间")
+                        }
+                        NavigationLink {
+                            FamilyMembersView()
+                        } label: {
+                            Text("家庭成员")
+                        }
                     }
                 }
 

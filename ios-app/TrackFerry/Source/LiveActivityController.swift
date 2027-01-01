@@ -6,8 +6,8 @@ import Foundation
 /// 只在 iOS 16.1 及以上可用（ActivityKit 的实时活动 16.1 才有），
 /// 16.0 上调用方用 `if #available` 挡掉即可。
 ///
-/// 这里统一用 **16.1 的那套签名**（`contentState:` / `update(_:)`），
-/// 16.2 才引入的 `ActivityContent` 不用 —— 那样 16.1 的机器就上不了灵动岛。
+/// 这里统一用 **16.1 的那套签名**（`update(using:)` / `end(using:dismissalPolicy:)`），
+/// 16.2 才引入的 `ActivityContent` 与 `update(_:)` 不用 —— 那样 16.1 的机器就上不了灵动岛。
 ///
 /// 推送节奏：
 ///   - 换歌、暂停/继续 —— 立刻推；
@@ -44,7 +44,7 @@ final class LiveActivityController {
         )
 
         if let activity {
-            Task { await activity.update(state) }
+            Task { await activity.update(using: state) }
             return
         }
         // 没有活动时只在真在放的时候起一个；暂停状态下不起，免得挂个空壳。
@@ -63,6 +63,6 @@ final class LiveActivityController {
         guard let activity else { return }
         self.activity = nil
         lastKey = ""
-        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        Task { await activity.end(using: nil, dismissalPolicy: .immediate) }
     }
 }

@@ -1161,6 +1161,87 @@ final class APIClient {
         return try await webPut("voice-format", body: Body(mode: mode, order: order))
     }
 
+    // MARK: - 取歌地址、空间与家庭成员
+
+    /// 音箱被告知去哪取歌的地址。
+    func publicURLState() async throws -> PublicURLState {
+        try await webGet("public-url")
+    }
+
+    func savePublicURL(_ url: String) async throws -> PublicURLState {
+        struct Body: Encodable { let url: String }
+        return try await webPut("public-url", body: Body(url: url))
+    }
+
+    /// 清空页面里设的地址，回到配置文件里的值。
+    func resetPublicURL() async throws -> PublicURLState {
+        struct Body: Encodable { let empty: Bool }
+        return try await webPut("public-url", body: Body(empty: true))
+    }
+
+    /// 像音箱那样从 `/stream/` 探一下这个地址通不通。
+    func checkPublicURL(_ url: String) async throws -> PublicURLCheck {
+        struct Body: Encodable { let url: String }
+        return try await webPost("public-url/check", body: Body(url: url))
+    }
+
+    func storageState() async throws -> StorageView {
+        try await webGet("storage")
+    }
+
+    /// 所有缓存共用的上限（MB，-1 是不限）和「听过的线上歌要不要留着」。
+    /// 注意：这条接口回的是缓存自己的状态，不是整页的空间视图。
+    @discardableResult
+    func setCacheLimit(limitMB: Int?, on: Bool?) async throws -> CacheStatus {
+        struct Body: Encodable {
+            let limitMb: Int?
+            let on: Bool?
+        }
+        return try await webPut("cache", body: Body(limitMb: limitMB, on: on))
+    }
+
+    /// 清掉一类缓存（`songs` / `mp3` / `covers` / `thumbs`）。
+    func clearStorage(kind: String) async throws -> StorageView {
+        try await send(request(try webURL("storage/\(encodePathComponent(kind))"), method: "DELETE"), as: StorageView.self)
+    }
+
+    /// 家庭成员。
+    func familyMembers() async throws -> [FamilyMember] {
+        struct Out: Decodable { let users: [FamilyMember] }
+        return try await webGet("users").users
+    }
+
+    func addFamilyMember(username: String, displayName: String, password: String) async throws {
+        struct Body: Encodable {
+            let username: String
+            let displayName: String
+            let password: String
+        }
+        struct Out: Decodable { let id: Int64? }
+        let _: Out = try await webPost("users", body: Body(username: username, displayName: displayName, password: password))
+    }
+
+    func updateFamilyMember(id: Int64, displayName: String?, disabled: Bool?) async throws {
+        struct Body: Encodable {
+            let displayName: String?
+            let disabled: Bool?
+        }
+        struct Out: Decodable { let id: Int64? }
+        var req = request(try webURL("users/\(id)"), method: "PATCH")
+        req.httpBody = try encoder.encode(Body(displayName: displayName, disabled: disabled))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let _: Out = try await send(req, as: Out.self)
+    }
+
+    func deleteFamilyMember(id: Int64) async throws {
+        try await webDelete("users/\(id)")
+    }
+
+    func resetFamilyMemberPassword(id: Int64, password: String) async throws {
+        struct Body: Encodable { let password: String }
+        try await webPutVoid("users/\(id)/password", body: Body(password: password))
+    }
+
     // MARK: - 内部
 
     /// 拼一个完整地址。`path` 里的动态片段要已经过 `encodePathComponent`。
