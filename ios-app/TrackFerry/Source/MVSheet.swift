@@ -99,6 +99,7 @@ struct MVSheet: View {
     @State private var playing: MVItem?
     @State private var loading = true
     @State private var errorText: String?
+    @State private var showPool = false
 
     var body: some View {
         NavigationStack {
@@ -145,6 +146,11 @@ struct MVSheet: View {
                                     .font(.system(size: 12))
                                     .foregroundStyle(TF.ink3)
                                     .lineLimit(1)
+                                if !item.auto {
+                                    Text("管理员指定的")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(TF.teal)
+                                }
                             }
                             Spacer(minLength: 8)
                             Image(systemName: playing?.id == item.id ? "play.circle.fill" : "play.circle")
@@ -154,18 +160,63 @@ struct MVSheet: View {
                         .padding(.vertical, 2)
                     }
                     .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing) {
+                        Button {
+                            Task { await pin(item.id) }
+                        } label: {
+                            Text("指定这支")
+                        }
+                        .tint(TF.teal)
+                    }
                 }
                 .listStyle(.plain)
             }
             .navigationTitle(songTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Menu {
+                        Button {
+                            showPool = true
+                        } label: {
+                            Text("从全部 MV 里选…")
+                        }
+                        Button {
+                            Task { await pin(nil) }
+                        } label: {
+                            Text("恢复自动匹配")
+                        }
+                        Button(role: .destructive) {
+                            Task { await pin(0) }
+                        } label: {
+                            Text("这首歌不要 MV")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("管理员操作")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
                 }
             }
             .preferredColorScheme(.dark)
             .task { await load() }
+            .sheet(isPresented: $showPool) {
+                MVPoolSheet(trackID: trackID) { picked in
+                    await pin(picked)
+                }
+            }
+        }
+    }
+
+    /// 管理员指定用哪一支：`nil` 恢复自动，`0` 不要 MV。
+    private func pin(_ video: Int64?) async {
+        errorText = nil
+        do {
+            items = try await APIClient.shared.setMV(trackID: trackID, video: video)
+        } catch {
+            errorText = tfMVSheetMessage(of: error)
         }
     }
 
@@ -199,5 +250,104 @@ struct MVSheet: View {
         player = next
         playing = item
         next.play()
+    }
+}
+
+// MARK: - 全部 MV
+
+/// `GET /mv/pool`：服务端找到的全部 MV，管理员从里面挑一支给这首歌。
+struct MVPoolResponse: Decodable {
+    let items: [MVItem]
+    let total: Int
+}
+
+private struct MVPoolSheet: View {
+
+    let trackID: Int64
+    /// 选中之后把编号交出去。
+    let onPick: (Int64) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ""
+    @State private var items: [MVItem] = []
+    @State private var total = 0
+    @State private var busy = false
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+
+                Section {
+                    TextField("搜 MV 的名字", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit { Task { await load() } }
+                    Button {
+                        Task { await load() }
+                    } label: {
+                        Text(busy ? "正在找…" : "搜索")
+                    }
+                    .disabled(busy)
+                }
+
+                Section("一共 \(total) 支") {
+                    if items.isEmpty && !busy {
+                        Text("没有找到。")
+                            .foregroundStyle(TF.ink3)
+                    }
+                    ForEach(items) { item in
+                        Button {
+                            Task {
+                                await onPick(item.id)
+                                dismiss()
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                    .lineLimit(2)
+                                Text([item.durationText, item.sizeText, item.specText].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .navigationTitle("全部 MV")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        busy = true
+        errorText = nil
+        defer { busy = false }
+        do {
+            let result = try await APIClient.shared.mvPool(query: query.trimmingCharacters(in: .whitespaces))
+            items = result.items
+            total = result.total
+        } catch {
+            items = []
+            errorText = tfMVSheetMessage(of: error)
+        }
     }
 }

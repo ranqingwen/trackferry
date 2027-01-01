@@ -746,6 +746,35 @@ final class APIClient {
         return payload.items
     }
 
+    /// 管理员：服务端找到的全部 MV（最多 50 支）。
+    func mvPool(query: String) async throws -> MVPoolResponse {
+        let items = query.isEmpty ? [] : [URLQueryItem(name: "q", value: query)]
+        return try await send(request(try url("mv/pool", query: items)), as: MVPoolResponse.self)
+    }
+
+    /// 管理员：指定这首歌用哪一支 MV。`video` 传 nil 恢复自动匹配，传 0 表示不要 MV。
+    func setMV(trackID: Int64, video: Int64?) async throws -> [MVItem] {
+        struct Body: Encodable {
+            let video: Int64?
+
+            enum CodingKeys: String, CodingKey { case video }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if let video {
+                    try container.encode(video, forKey: .video)
+                } else {
+                    try container.encodeNil(forKey: .video)
+                }
+            }
+        }
+        var req = request(try url("mv/\(trackID)"), method: "PUT")
+        req.httpBody = try encoder.encode(Body(video: video))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: MVItemsResponse = try await send(req, as: MVItemsResponse.self)
+        return payload.items
+    }
+
     /// MV 的流地址。`AVURLAsset` 要自己带 `authHeaders`。
     func mvStreamURL(trackID: Int64, videoID: Int64) throws -> URL {
         try url("mv/\(trackID)/stream", query: [URLQueryItem(name: "v", value: String(videoID))])
@@ -1583,6 +1612,54 @@ final class APIClient {
             throw APIError.http(status: http.statusCode, code: "http_\(http.statusCode)", message: "二维码没取到（\(http.statusCode)）")
         }
         return data
+    }
+
+    // MARK: Subsonic 系服务器（网页端接口，需要管理员）
+
+    func subsonicServers() async throws -> SubsonicServersResponse {
+        try await webGet("sources/subsonic")
+    }
+
+    /// 按表单去试一台服务器，不保存。`id` 是改已有那台时用来沿用密码的。
+    func trySubsonic(id: String?, draft: SubsonicDraft) async throws -> SubsonicReport {
+        struct Body: Encodable {
+            let id: String?
+            let name: String
+            let url: String
+            let user: String
+            let password: String
+            let adminPass: String
+        }
+        return try await webPost("sources/subsonic/try", body: Body(
+            id: id,
+            name: draft.name,
+            url: draft.url,
+            user: draft.user,
+            password: draft.password,
+            adminPass: draft.adminPass
+        ))
+    }
+
+    /// 新加（`id` 为空）或改一台。
+    func saveSubsonic(id: String?, draft: SubsonicDraft) async throws -> SubsonicSaveResponse {
+        if let id, !id.isEmpty {
+            return try await webPut("sources/subsonic/\(encodePathComponent(id))", body: draft)
+        }
+        return try await webPost("sources/subsonic", body: draft)
+    }
+
+    func deleteSubsonic(id: String) async throws -> SubsonicServersResponse {
+        try await webDelete("sources/subsonic/\(encodePathComponent(id))")
+    }
+
+    /// 听过的歌留不留、留成什么。
+    func setSubsonicAudio(id: String, keep: Bool, mp3: Bool, castMp3: Bool) async throws -> SubsonicServersResponse {
+        struct Body: Encodable {
+            let keep: Bool
+            let mp3: Bool
+            let castMp3: Bool
+        }
+        return try await webPut("sources/subsonic/\(encodePathComponent(id))/keep", body: Body(keep: keep, mp3: mp3, castMp3: castMp3))
     }
 
     // MARK: 音乐文件夹（网页端接口，需要管理员）

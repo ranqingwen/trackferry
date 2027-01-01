@@ -348,6 +348,11 @@ struct SettingsView: View {
                             Text("音乐文件夹")
                         }
                         NavigationLink {
+                            SubsonicServersView()
+                        } label: {
+                            Text("曲库服务器")
+                        }
+                        NavigationLink {
                             PublicURLView()
                         } label: {
                             Text("取歌地址")
