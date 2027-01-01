@@ -2003,21 +2003,6 @@ enum Keychain {
 
 // MARK: - 运维（批次 6）
 
-/// `GET /api/update` 的状态（internal/update.Status 的子集）。
-struct UpdateStatus: Decodable {
-    let enabled: Bool?
-    let current: String?
-    let latest: String?
-    let newer: Bool?
-    let url: String?
-    let notes: String?
-    let published: String?
-    let error: String?
-    let proxy: String?
-    let early: Bool?
-    let installable: Bool?
-}
-
 extension APIClient {
 
     /// 原样取回一段 JSON（诊断包用）。
@@ -2028,27 +2013,5 @@ extension APIClient {
             throw APIError.http(status: http.statusCode, code: "raw", message: "请求没成功（\(http.statusCode)）")
         }
         return data
-    }
-
-    func updateStatus() async throws -> UpdateStatus {
-        try await webGet("api/update")
-    }
-
-    /// 手动触发一次服务端更新检查。
-    func updateCheck() async throws -> UpdateStatus {
-        var req = request(try url("api/update"), method: "POST")
-        for (k, v) in authHeaders { req.setValue(v, forHTTPHeaderField: k) }
-        return try await send(req, as: UpdateStatus.self)
-    }
-
-    func setUpdateProxy(_ proxy: String) async throws {
-        struct Body: Encodable { let proxy: String }
-        try await webPutVoid("api/update/proxy", body: Body(proxy: proxy))
-    }
-
-    /// 抢先更新：装包管理器还没升级的版本。
-    func setUpdateEarly(_ on: Bool) async throws {
-        struct Body: Encodable { let on: Bool }
-        try await webPutVoid("api/update/early", body: Body(on: on))
     }
 }
