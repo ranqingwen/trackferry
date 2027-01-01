@@ -1,0 +1,55 @@
+import Foundation
+
+// MARK: - 拼音搜索
+
+/// 全拼、首字母都能命中的本地搜索（对齐安卓客户端的 `PinyinSearch`）。
+///
+/// 安卓那边背了一张小字典，iOS 这边直接用系统的 `CFStringTransform`
+/// 把汉字转成无声调拼音，不用字典，任何汉字都能转。
+enum TFPinyin {
+
+    /// 小写 + 汉字转无声调拼音，音节之间留空格（首字母按音节取）。
+    private static func syllables(_ text: String) -> String {
+        let mutable = NSMutableString(string: text.lowercased())
+        CFStringTransform(mutable, nil, kCFStringTransformMandarinLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+        return mutable as String
+    }
+
+    private static func keep(_ ch: Character) -> Bool {
+        ch.isASCII && (ch.isLetter || ch.isNumber)
+    }
+
+    /// 全拼：只留 ASCII 字母和数字，空格、标点、转不出来的都丢掉。
+    static func full(_ text: String) -> String {
+        String(syllables(text).filter(keep))
+    }
+
+    /// 首字母：每个音节取一个字母，数字原样保留。
+    static func initials(_ text: String) -> String {
+        var out = ""
+        var atWordStart = true
+        for ch in syllables(text) {
+            if keep(ch) {
+                if atWordStart {
+                    out.append(ch.isNumber ? ch : Character(ch.lowercased()))
+                    atWordStart = false
+                }
+            } else {
+                // 空格和标点都是音节边界。
+                atWordStart = true
+            }
+        }
+        return out
+    }
+
+    /// 直接写、全拼、首字母三路都能命中才算找到。
+    static func matches(_ target: String, query: String) -> Bool {
+        let key = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !key.isEmpty else { return true }
+        let lower = target.lowercased()
+        if lower.contains(key) { return true }
+        if full(lower).contains(key) { return true }
+        return initials(lower).contains(key)
+    }
+}

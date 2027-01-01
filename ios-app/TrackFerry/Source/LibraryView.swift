@@ -56,7 +56,6 @@ struct LibraryView: View {
     @State private var isRedrawing = false
     @State private var showOutputs = false
     /// 手指按在专辑墙上时整面墙停住（PWA 是鼠标悬停时停）。
-    @State private var wallPaused = false
 
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
@@ -209,15 +208,9 @@ struct LibraryView: View {
     private var wallView: some View {
         WallStage(
             albums: wall,
-            paused: wallPaused,
             onOpen: { album in selectedAlbum = album }
         )
         .frame(height: Self.wallHeight)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in wallPaused = true }
-                .onEnded { _ in wallPaused = false }
-        )
     }
 
     // MARK: 缺歌 / 换一批
@@ -501,7 +494,6 @@ struct LibraryView: View {
 struct WallStage: View {
 
     let albums: [Album]
-    let paused: Bool
     let onOpen: (Album) -> Void
 
     private static let tile: CGFloat = 104
@@ -529,7 +521,6 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: false,
-                    paused: paused,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -537,7 +528,6 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: true,
-                    paused: paused,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -545,7 +535,6 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: false,
-                    paused: paused,
                     onOpen: onOpen
                 )
             }
@@ -563,21 +552,15 @@ struct WallStage: View {
 /// 专辑墙里自己慢慢漂的一行封面。
 ///
 /// 跟 PWA 的 `.wall-row` 一样：同一排封面摆两遍，漂过一遍的宽度就接回开头，看不出接缝；
-/// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。手指按上去时停住，
-/// 停住时底下露出专辑名和歌手。
+/// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。用 `TimelineView(.animation)`
+/// 按真实时间取相位，所以一直连续滚动，跟渲染、手势都无关（PWA 手机端本来也没有暂停）。
 struct WallDriftRow: View {
 
     let albums: [Album]
     let size: CGFloat
     let gap: CGFloat
     let reverse: Bool
-    let paused: Bool
     let onOpen: (Album) -> Void
-
-    /// 已经漂了多少秒。
-    @State private var elapsed: Double = 0
-
-    private let tick = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
 
     /// 一排的宽度：摆两遍，漂过一份就接回开头。
     private var span: CGFloat {
@@ -585,28 +568,28 @@ struct WallDriftRow: View {
     }
 
     private var period: Double {
-        Double(albums.count) * 6
+        Double(max(albums.count, 1)) * 6
     }
 
-    private var offset: CGFloat {
+    /// 按当前时刻算这排该漂到哪儿。相位取自系统时钟，跟渲染帧无关，永远连续。
+    private func offset(at date: Date) -> CGFloat {
         guard span > 0, period > 0 else { return 0 }
-        let phase = (elapsed / period).truncatingRemainder(dividingBy: 1)
+        let phase = (date.timeIntervalSinceReferenceDate / period)
+            .truncatingRemainder(dividingBy: 1)
         return reverse ? -(1 - phase) * span : -phase * span
     }
 
     var body: some View {
-        HStack(spacing: gap) {
-            ForEach(0..<2, id: \.self) { pass in
-                ForEach(albums) { album in
-                    tile(album)
-                        .accessibilityHidden(pass == 1)
+        TimelineView(.animation) { timeline in
+            HStack(spacing: gap) {
+                ForEach(0..<2, id: \.self) { pass in
+                    ForEach(albums) { album in
+                        tile(album)
+                            .accessibilityHidden(pass == 1)
+                    }
                 }
             }
-        }
-        .offset(x: offset)
-        .onReceive(tick) { _ in
-            guard !paused else { return }
-            elapsed += 1.0 / 30.0
+            .offset(x: offset(at: timeline.date))
         }
     }
 
@@ -616,23 +599,6 @@ struct WallDriftRow: View {
         } label: {
             CoverImage(id: album.cover ?? album.id, size: .medium, corner: 4)
                 .frame(width: size, height: size)
-                .overlay(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(album.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(TF.ink)
-                            .lineLimit(1)
-                        Text(album.artist)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink2)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(TF.bg.opacity(0.88))
-                    .opacity(paused ? 1 : 0)
-                }
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -664,6 +630,9 @@ struct CatalogListView: View {
 
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
+    @State private var selecting = false
+    @StateObject private var batch = TrackBatch()
+    @State private var showBatchAdd = false
 
     init(kind: CatalogKind) {
         self.kind = kind
@@ -721,8 +690,32 @@ struct CatalogListView: View {
             .navigationTitle("全部\(kind.title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if kind == .tracks {
+                        Button(selecting ? "取消" : "选择") {
+                            selecting.toggle()
+                            if !selecting { batch.clear() }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if selecting && kind == .tracks {
+                    BatchBar(batch: batch, page: tracks?.items ?? [], onCancel: {
+                        selecting = false
+                        batch.clear()
+                    }, onAdd: { showBatchAdd = true })
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                }
+            }
+            .sheet(isPresented: $showBatchAdd) {
+                BatchAddSheet(songs: batch.picked) {
+                    selecting = false
+                    batch.clear()
                 }
             }
         }
@@ -795,8 +788,18 @@ struct CatalogListView: View {
         case .tracks:
             LazyVStack(spacing: 0) {
                 ForEach(tracks?.items ?? []) { song in
-                    SongRow(song: song, isCurrent: player.current?.id == song.id, tech: tfTechLine(song)) {
-                        player.play(song, queue: tracks?.items ?? [])
+                    SongRow(
+                        song: song,
+                        isCurrent: player.current?.id == song.id,
+                        tech: tfTechLine(song),
+                        selecting: selecting,
+                        checked: batch.contains(song)
+                    ) {
+                        if selecting {
+                            _ = batch.toggle(song)
+                        } else {
+                            player.play(song, queue: tracks?.items ?? [])
+                        }
                     }
                 }
             }

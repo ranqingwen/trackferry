@@ -155,7 +155,8 @@ struct PlaylistsView: View {
             }
         }
         guard !key.isEmpty else { return base }
-        return base.filter { $0.name.lowercased().contains(key) }
+        // 歌单名也支持全拼 / 首字母搜。
+        return base.filter { TFPinyin.matches($0.name, query: key) }
     }
 
     private var total: Int? {
@@ -522,10 +523,11 @@ struct PlaylistDetailView: View {
         let all = Array((detail?.entries ?? []).enumerated()).map { Line(offset: $0.offset, entry: $0.element) }
         let key = keyword.trimmingCharacters(in: .whitespaces).lowercased()
         guard !key.isEmpty else { return all }
+        // 直接写、全拼、首字母都能命中。
         return all.filter {
-            $0.entry.title.lowercased().contains(key)
-                || $0.entry.artist.lowercased().contains(key)
-                || ($0.entry.album?.lowercased().contains(key) ?? false)
+            TFPinyin.matches($0.entry.title, query: key)
+                || TFPinyin.matches($0.entry.artist, query: key)
+                || TFPinyin.matches($0.entry.album ?? "", query: key)
         }
     }
 

@@ -36,7 +36,9 @@ struct DockView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if player.current != nil {
+            // 此刻页本身就是播放页（PWA 的 `.scene.player`），那里不再叠一条 nowbar；
+            // 只有停在别的页签上才把迷你播放条带过来。
+            if player.current != nil && tab != .home {
                 DockNowBar(onOpen: onOpenPlayer)
             }
 

@@ -15,11 +15,18 @@ struct SongRow: View {
     var showAlbum: Bool = true
     /// 右侧的技术信息，例如 `FLAC 24bit 96k`。
     var tech: String? = nil
+    /// 批量选择模式：最前面摆一个圈，封面换成序号位。
+    var selecting: Bool = false
+    /// 批量选择模式下这一行有没有被选上。
+    var checked: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
+                if selecting {
+                    BatchCheckCircle(on: checked)
+                }
                 if let number {
                     Text("\(number)")
                         .font(.system(size: 13).monospacedDigit())
@@ -411,6 +418,9 @@ struct AlbumSongsView: View {
     @State private var loaded: AlbumDetailResponse?
     @State private var errorText: String?
     @State private var shown = 50
+    @State private var selecting = false
+    @StateObject private var batch = TrackBatch()
+    @State private var showBatchAdd = false
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
     private var visible: [Song] { Array(tracks.prefix(shown)) }
@@ -443,8 +453,20 @@ struct AlbumSongsView: View {
 
                     LazyVStack(spacing: 0) {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, song in
-                            SongRow(song: song, isCurrent: player.current?.id == song.id, number: index + 1, showAlbum: false, tech: tfTechLine(song)) {
-                                player.play(song, queue: tracks)
+                            SongRow(
+                                song: song,
+                                isCurrent: player.current?.id == song.id,
+                                number: selecting ? nil : index + 1,
+                                showAlbum: false,
+                                tech: tfTechLine(song),
+                                selecting: selecting,
+                                checked: batch.contains(song)
+                            ) {
+                                if selecting {
+                                    _ = batch.toggle(song)
+                                } else {
+                                    player.play(song, queue: tracks)
+                                }
                             }
                         }
                     }
@@ -458,8 +480,30 @@ struct AlbumSongsView: View {
             .navigationTitle(album.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(selecting ? "取消" : "选择") {
+                        selecting.toggle()
+                        if !selecting { batch.clear() }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if selecting {
+                    BatchBar(batch: batch, page: visible, onCancel: {
+                        selecting = false
+                        batch.clear()
+                    }, onAdd: { showBatchAdd = true })
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                }
+            }
+            .sheet(isPresented: $showBatchAdd) {
+                BatchAddSheet(songs: batch.picked) {
+                    selecting = false
+                    batch.clear()
                 }
             }
         }
@@ -570,15 +614,19 @@ struct ArtistSongsView: View {
     @State private var keyword = ""
     @State private var shown = 50
     @State private var selectedAlbum: Album?
+    @State private var selecting = false
+    @StateObject private var batch = TrackBatch()
+    @State private var showBatchAdd = false
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
 
     private var hit: [Song] {
         let key = keyword.trimmingCharacters(in: .whitespaces)
         guard !key.isEmpty else { return tracks }
+        // 直接写、全拼、首字母都能命中（安卓的 PinyinSearch 同款）。
         return tracks.filter {
-            $0.title.localizedCaseInsensitiveContains(key)
-                || ($0.album?.localizedCaseInsensitiveContains(key) ?? false)
+            TFPinyin.matches($0.title, query: key)
+                || TFPinyin.matches($0.album ?? "", query: key)
         }
     }
 
@@ -640,8 +688,18 @@ struct ArtistSongsView: View {
 
                     LazyVStack(spacing: 0) {
                         ForEach(visible) { song in
-                            SongRow(song: song, isCurrent: player.current?.id == song.id, tech: tfTechLine(song)) {
-                                player.play(song, queue: hit)
+                            SongRow(
+                                song: song,
+                                isCurrent: player.current?.id == song.id,
+                                tech: tfTechLine(song),
+                                selecting: selecting,
+                                checked: batch.contains(song)
+                            ) {
+                                if selecting {
+                                    _ = batch.toggle(song)
+                                } else {
+                                    player.play(song, queue: hit)
+                                }
                             }
                         }
                     }
@@ -671,8 +729,30 @@ struct ArtistSongsView: View {
             .navigationTitle(artist.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(selecting ? "取消" : "选择") {
+                        selecting.toggle()
+                        if !selecting { batch.clear() }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if selecting {
+                    BatchBar(batch: batch, page: visible, onCancel: {
+                        selecting = false
+                        batch.clear()
+                    }, onAdd: { showBatchAdd = true })
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                }
+            }
+            .sheet(isPresented: $showBatchAdd) {
+                BatchAddSheet(songs: batch.picked) {
+                    selecting = false
+                    batch.clear()
                 }
             }
         }

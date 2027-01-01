@@ -38,6 +38,8 @@ struct HomeView: View {
     @State private var favoriteBusy = false
     @State private var tech: SongTech?
     @State private var comments: [CommentItem] = []
+    /// 服务端把热评关掉了就不显示热评按钮（`GET /api/comments` 的 `on` 字段）。
+    @State private var commentsOn = true
     @State private var toast: String?
 
     var body: some View {
@@ -562,16 +564,19 @@ struct HomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("切换输出")
 
-                Button {
-                    showComments = true
-                } label: {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(comments.isEmpty ? TF.ink3 : TF.ink2)
-                        .frame(width: 44, height: 44)
+                // 服务端关了热评（设置 → 歌曲热评）就整颗不显示。
+                if commentsOn {
+                    Button {
+                        showComments = true
+                    } label: {
+                        Image(systemName: "bubble.left")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(comments.isEmpty ? TF.ink3 : TF.ink2)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
 
                 // 跟 PWA 底栏那颗「词」一样：收着灰、开着金。
                 if !player.lyrics.isEmpty {
@@ -614,6 +619,9 @@ struct HomeView: View {
 
         if let page = try? await APIClient.shared.comments(title: song.title, artist: song.artist, online: key) {
             comments = page.items ?? []
+            commentsOn = page.on ?? true
+        } else {
+            commentsOn = true
         }
 
         // MV 只认曲库里的歌。
@@ -725,16 +733,22 @@ private struct ReflectedCover: View {
         VStack(spacing: 0) {
             CoverImage(id: id, size: .medium, corner: 10, find: find)
                 .frame(width: size, height: size)
+                .shadow(color: .black.opacity(0.35), radius: 14, x: 0, y: 8)
 
             CoverImage(id: id, size: .medium, corner: 10, find: find)
                 .frame(width: size, height: size)
                 .scaleEffect(y: -1)
+                .blur(radius: 1.5)
                 .frame(width: size, height: size * 0.34, alignment: .top)
                 .clipped()
-                .opacity(0.22)
+                .opacity(0.35)
                 .mask(
                     LinearGradient(
-                        colors: [.black, .clear],
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black.opacity(0.45), location: 0.35),
+                            .init(color: .clear, location: 1),
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
