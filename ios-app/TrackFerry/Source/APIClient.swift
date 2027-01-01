@@ -1614,6 +1614,18 @@ final class APIClient {
         return data
     }
 
+    // MARK: 非音乐放行（网页端接口）
+
+    func nonMusicWords() async throws -> NonMusicWords {
+        try await webGet("intent/non-music")
+    }
+
+    /// 整份存回去（清空时传空数组）。需要管理员。
+    func saveNonMusicWords(_ words: [String]) async throws -> NonMusicWords {
+        struct Body: Encodable { let words: [String] }
+        return try await webPut("intent/non-music", body: Body(words: words))
+    }
+
     // MARK: Subsonic 系服务器（网页端接口，需要管理员）
 
     func subsonicServers() async throws -> SubsonicServersResponse {

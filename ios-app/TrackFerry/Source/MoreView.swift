@@ -353,6 +353,11 @@ struct SettingsView: View {
                             Text("曲库服务器")
                         }
                         NavigationLink {
+                            NonMusicWordsView()
+                        } label: {
+                            Text("非音乐放行")
+                        }
+                        NavigationLink {
                             PublicURLView()
                         } label: {
                             Text("取歌地址")
