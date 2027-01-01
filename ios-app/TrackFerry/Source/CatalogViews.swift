@@ -1227,10 +1227,25 @@ struct SongMenuButton: View {
             if offline.isOffline(APIClient.ref(for: song)) {
                 Label("已离线", systemImage: "arrow.down.circle.fill")
             } else {
+            Button {
+                offline.download(song)
+            } label: {
+                Label("下载这首歌", systemImage: "arrow.down.circle")
+            }
+            }
+
+            // 5.4 排除随机。
+            if ClientPlayPrefs.shared.excludedRandom.contains(song.id) {
                 Button {
-                    offline.download(song)
+                    ClientPlayPrefs.shared.excludedRandom.remove(song.id)
                 } label: {
-                    Label("下载这首歌", systemImage: "arrow.down.circle")
+                    Label("重新参与随机", systemImage: "shuffle.circle")
+                }
+            } else {
+                Button {
+                    ClientPlayPrefs.shared.excludedRandom.insert(song.id)
+                } label: {
+                    Label("不参与随机", systemImage: "shuffle")
                 }
             }
 

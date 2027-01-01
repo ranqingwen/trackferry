@@ -103,7 +103,7 @@ private func tfHHMM(_ minutes: Int) -> String {
 }
 
 /// 一行「标题 + 说明 + 右侧控件」的设置行，样式跟网页端的 `.kept` 一致。
-private struct TFKeptRow<Control: View>: View {
+struct TFKeptRow<Control: View>: View {
     let title: String
     let note: String?
     let control: () -> Control
@@ -135,7 +135,7 @@ private struct TFKeptRow<Control: View>: View {
 }
 
 /// 单选的胶囊组（网页端 `Pick` 的样子）。
-private struct TFPick<Value: Hashable>: View {
+struct TFPick<Value: Hashable>: View {
     struct Choice: Identifiable {
         let value: Value
         let label: String
@@ -177,7 +177,7 @@ private struct TFPick<Value: Hashable>: View {
     }
 }
 
-private extension TFPick {
+extension TFPick {
     init(_ pairs: [(Value, String)], value: Value, onPick: @escaping (Value) -> Void) {
         self.init(
             choices: pairs.map { Choice(value: $0.0, label: $0.1) },

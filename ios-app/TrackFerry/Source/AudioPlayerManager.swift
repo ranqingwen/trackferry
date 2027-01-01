@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import MediaPlayer
+import Network
 import UIKit
 
 /// 播放器总管：AVPlayer + 锁屏/灵动岛/耳机线控 + 歌词行跟随。
@@ -91,6 +92,15 @@ final class AudioPlayerManager: ObservableObject {
     /// 音质档位，默认原文件。改了之后要重新 `play` 才会生效。
     @Published var quality: StreamQuality = .original
 
+    /// 5.8 网络形态：出门（蜂窝/热点）就是 true，按「出门音质」拉流。
+    @Published private(set) var networkAway = false
+
+    /// 这一首已经完整播过的遍数（5.5 循环次数用），换歌归零。
+    private var loopsDone = 0
+
+    /// 已经预载过的下一首 ref（5.1 预加载去重）。
+    private var prefetchedRef: String?
+
     /// 播放模式。改了立刻生效，下次自动接歌按新模式走。
     @Published var repeatMode: RepeatMode {
         didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: Self.repeatKey) }
@@ -132,6 +142,7 @@ final class AudioPlayerManager: ObservableObject {
     private init() {
         repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: Self.repeatKey) ?? "") ?? .order
         observePlayer()
+        watchNetwork()
         observeSessionNotifications()
         addTimeObserver()
         installRemoteCommands()
@@ -293,6 +304,10 @@ final class AudioPlayerManager: ObservableObject {
         let onlineKey = onlineKeys[song.id]
         let ref = onlineKey.map { APIClient.ref(online: $0) } ?? APIClient.ref(for: song)
 
+        // 5.5 换歌时循环计数归零；5.2/5.8 按在家/出门取音质。
+        loopsDone = 0
+        quality = effectiveQuality()
+
         activateSession()
 
         // 离线优先：本地有下载好的音频就直接播本地文件（4.2）。
@@ -431,9 +446,14 @@ final class AudioPlayerManager: ObservableObject {
     func next() {
         guard let index = currentIndex else { return }
         if repeatMode == .shuffle, queue.count > 1 {
-            var pick = index
-            while pick == index { pick = Int.random(in: 0..<queue.count) }
-            play(queue[pick])
+            // 5.4 排除随机：被标记的歌不参与抽选。
+            let excluded = ClientPlayPrefs.shared.excludedRandom
+            let pool = queue.enumerated().filter { $0.offset != index && !excluded.contains($0.element.id) }
+            if let pick = pool.randomElement() {
+                play(pick.element)
+            } else {
+                play(queue[index])
+            }
             return
         }
         guard index + 1 < queue.count else {
@@ -451,6 +471,25 @@ final class AudioPlayerManager: ObservableObject {
 
     /// 一首放完自动接：单曲循环就从头再放这一首，其余按「下一首」的规矩走。
     private func advanceAtEnd() {
+        let prefs = ClientPlayPrefs.shared
+
+        // 5.6 播完这首暂停。
+        if prefs.pauseAtEnd {
+            pause()
+            return
+        }
+
+        // 5.5 这首播几遍：0 = 无限，>1 = 重复指定遍数。
+        if prefs.loopCount != 1 {
+            if prefs.loopCount == 0 || loopsDone + 1 < prefs.loopCount {
+                loopsDone += 1
+                seek(to: 0)
+                resume()
+                return
+            }
+        }
+        loopsDone = 0
+
         if repeatMode == .one, current != nil {
             seek(to: 0)
             resume()
@@ -599,6 +638,50 @@ final class AudioPlayerManager: ObservableObject {
             if abs(seconds - self.lastReportedPosition) >= 1 {
                 self.refreshNowPlaying()
             }
+            // 5.1 播过七成后预热下一首的流。
+            if ClientPlayPrefs.shared.prefetchNext {
+                self.prefetchNextIfDue()
+            }
+        }
+    }
+
+    // MARK: - 播放偏好接入（批次 5）
+
+    /// 按网络形态取音质：出门（蜂窝/热点）用「出门音质」。
+    private func effectiveQuality() -> StreamQuality {
+        let prefs = ClientPlayPrefs.shared
+        if networkAway {
+            return prefs.awayQuality
+        }
+        return prefs.homeQuality
+    }
+
+    /// 网络形态监控：蜂窝或昂贵的链路都算「出门」。
+    private func watchNetwork() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let away = path.usesInterfaceType(.cellular) || path.isExpensive
+            DispatchQueue.main.async {
+                self?.networkAway = away
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "tf.network.monitor"))
+    }
+
+    /// 预加载下一首：顺序模式下提前把下一首的 asset 准备好，系统会缓存到内存。
+    private func prefetchNextIfDue() {
+        guard duration > 0, position / duration > 0.7 else { return }
+        guard repeatMode != .shuffle, let index = currentIndex, index + 1 < queue.count else { return }
+        let song = queue[index + 1]
+        let ref = onlineKeys[song.id].map { APIClient.ref(online: $0) } ?? APIClient.ref(for: song)
+        guard prefetchedRef != ref, !OfflineManager.shared.isOffline(ref) else { return }
+        prefetchedRef = ref
+        if let url = try? api.streamURL(ref: ref, quality: effectiveQuality()) {
+            let asset = AVURLAsset(
+                url: url,
+                options: ["AVURLAssetHTTPHeaderFieldsKey": api.authHeaders]
+            )
+            asset.loadValuesAsynchronously(forKeys: ["playable"])
         }
     }
 
@@ -637,7 +720,8 @@ final class AudioPlayerManager: ObservableObject {
             currentLineIndex = nil
             return
         }
-        let now = Int(position * 1000)
+        // 5.7 歌词偏移：正 = 歌词提前出现。
+        let now = Int(position * 1000) + ClientPlayPrefs.shared.lyricOffsetMs
         var low = 0
         var high = lyrics.count - 1
         var found: Int?

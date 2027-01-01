@@ -35,6 +35,8 @@ final class OfflineManager: NSObject, ObservableObject {
     @Published private(set) var tracks: [OfflineTrack] = []
     /// 每条下载的瞬时进度（0…1），按 ref 记。
     @Published private(set) var progress: [String: Double] = [:]
+    /// 5.3 缓存超上限时置位，UI 提示。
+    @Published var limitNotice = false
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private lazy var session: URLSession = {
@@ -102,6 +104,12 @@ final class OfflineManager: NSObject, ObservableObject {
     }
 
     private func download(ref: String, song: Song) {
+        // 5.3 缓存上限：超了就不接新下载。
+        let limit = ClientPlayPrefs.shared.cacheLimitMB
+        if limit > 0, totalBytes > Int64(limit) * 1_048_576 {
+            limitNotice = true
+            return
+        }
         guard let url = try? APIClient.shared.downloadURL(ref: ref) else { return }
         let safe = ref
             .replacingOccurrences(of: ":", with: "_")

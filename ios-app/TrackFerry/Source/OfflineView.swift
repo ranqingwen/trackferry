@@ -11,6 +11,15 @@ struct OfflineView: View {
 
     var body: some View {
         List {
+            // 5.3 超上限提示。
+            if offline.limitNotice {
+                Section {
+                    Text("离线缓存超过了「播放偏好」里设置的上限，新的下载先停了。去清掉一些或调高上限。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+            }
+
             // 汇总（4.4 缓存明细）。
             Section {
                 LabeledContent("已离线", value: "\(offline.doneCount) 首")

@@ -286,6 +286,14 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("播放偏好") {
+                    NavigationLink {
+                        ClientPlayPrefsView()
+                    } label: {
+                        Text("预加载与音质、循环、歌词偏移")
+                    }
+                }
+
                 // 纯听模式下这些都不该出现（服务端也会拒），跟网页端 visibleSettingGroups 一致。
                 if me?.experience?.mode != "local_player" {
                     Section("语音与点歌") {
