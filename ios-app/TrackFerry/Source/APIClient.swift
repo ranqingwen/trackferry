@@ -1202,19 +1202,21 @@ final class APIClient {
     /// 歌手介绍（外部资料；设置里关了或没取到就报错，调用方隐藏即可）。
     func artistBio(name: String) async throws -> String {
         struct Wrapper: Decodable { let bio: String }
-        return try await webGet("library/artist-bio", query: [URLQueryItem(name: "name", value: name)]).bio
+        let wrapper: Wrapper = try await webGet("library/artist-bio", query: [URLQueryItem(name: "name", value: name)])
+        return wrapper.bio
     }
 
     /// 专辑介绍（外部资料；同上，取不到就隐藏）。
     func albumBio(name: String, artist: String) async throws -> String {
         struct Wrapper: Decodable { let bio: String }
-        return try await webGet(
+        let wrapper: Wrapper = try await webGet(
             "library/album-bio",
             query: [
                 URLQueryItem(name: "name", value: name),
                 URLQueryItem(name: "artist", value: artist),
             ]
-        ).bio
+        )
+        return wrapper.bio
     }
 
     // MARK: 歌单的增删改（网页端接口）
