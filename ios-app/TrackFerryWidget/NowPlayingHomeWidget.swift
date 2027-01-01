@@ -122,7 +122,7 @@ struct TFNowPlayingWidgetView: View {
                     Text(snap.title)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(snap.album.map { "\(snap.artist) · \(C:\Users\sirenran\.workbuddy\binaries\PortableGit\versions\1.3.0\bin\bash.exe)" } ?? snap.artist)
+                    Text(subtitle(of: snap))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -163,6 +163,13 @@ struct TFNowPlayingWidgetView: View {
         }
     }
 
+    private func subtitle(of snap: TFWidgetSnapshot) -> String {
+        if let album = snap.album, !album.isEmpty {
+            return "\(snap.artist) · \(album)"
+        }
+        return snap.artist
+    }
+
     // MARK: 没在放
 
     private var empty: some View {
@@ -183,7 +190,7 @@ struct TFNowPlayingWidgetView: View {
 }
 
 /// iOS 16 没有 containerBackground，小组件默认是白底黑字会很难看；
-/// 16.0/16.x 用一个深色底垫着，17+ 交给系统。
+/// 16.x 用一个深色底垫着，17+ 交给系统。
 private extension View {
     @ViewBuilder
     func widgetBackgroundCompat() -> some View {

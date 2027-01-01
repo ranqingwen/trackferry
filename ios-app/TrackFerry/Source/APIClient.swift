@@ -632,6 +632,35 @@ final class APIClient {
         return try await send(req, as: HandoffResult.self)
     }
 
+    // MARK: 歌曲热评设置（网页端接口，需要管理员）
+
+    func commentsSettings() async throws -> CommentsPrefs {
+        try await webGet("comments/settings")
+    }
+
+    func saveCommentsSettings(_ prefs: CommentsPrefs) async throws -> CommentsPrefs {
+        try await webPut("comments/settings", body: prefs)
+    }
+
+    // MARK: 推送音频（网页端接口，需要管理员）
+
+    /// 推送音频的设置 + 有没有令牌 + NAS 的时钟。
+    func pushSettings() async throws -> PushStatus {
+        try await webGet("push/settings")
+    }
+
+    /// 整份存回去，返回存完后的状态。
+    func savePush(_ config: PushConfig) async throws -> PushStatus {
+        try await webPut("push/settings", body: config)
+    }
+
+    /// 换一枚新令牌，只返回这一次。
+    func newPushToken() async throws -> String {
+        struct Response: Decodable { let token: String }
+        let response: Response = try await webPost("push/settings/token", body: EmptyBody())
+        return response.token
+    }
+
     // MARK: 传声
 
     /// 能传声的音箱，以及现在传不了的原因。

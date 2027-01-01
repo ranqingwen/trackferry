@@ -352,6 +352,16 @@ struct SettingsView: View {
                         } label: {
                             Text("事件推送")
                         }
+                        NavigationLink {
+                            PushAudioView()
+                        } label: {
+                            Text("推送音频")
+                        }
+                        NavigationLink {
+                            CommentsSettingsView()
+                        } label: {
+                            Text("歌曲热评")
+                        }
                     }
                 }
 
