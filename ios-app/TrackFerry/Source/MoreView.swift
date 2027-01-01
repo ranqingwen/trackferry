@@ -18,8 +18,9 @@ struct MoreView: View {
     private let findRows: [MoreRoute] = [.charts, .online]
 
     var body: some View {
-        ScrollView {
+        FoldedScroll(tab: .more) {
             VStack(alignment: .leading, spacing: 18) {
+                TFScrollTopAnchor.anchorView
                 HStack(alignment: .center) {
                     TFPageTitle(text: "更多")
                     Spacer(minLength: 0)

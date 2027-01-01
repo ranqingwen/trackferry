@@ -33,8 +33,69 @@ struct DockView: View {
     var onOpenPlayer: () -> Void
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    @EnvironmentObject private var fold: FoldCenter
 
     var body: some View {
+        VStack(spacing: 10) {
+            if fold.folded {
+                foldedDock
+            } else {
+                expandedDock
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: 折叠态（列表上滑后）：当前页签图标 + 紧凑播放条 + 搜索 + 返回顶部。
+
+    private var foldedDock: some View {
+        HStack(spacing: 12) {
+            // 只留当前页签的图标，点一下展开完整 Dock。
+            Button {
+                fold.backToTop() // 轻点回到顶部并展开
+            } label: {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(TF.stone)
+                    .frame(width: 44, height: 44)
+                    .tfGlass(corner: 22, stroke: 0.16)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tab.title)
+
+            if player.current != nil && tab != .home {
+                DockNowBar(onOpen: onOpenPlayer, compact: true)
+            }
+
+            Spacer(minLength: 6)
+
+            if tab != .home {
+                Button(action: { fold.backToTop() }) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                        .frame(width: 44, height: 44)
+                        .tfGlass(corner: 22, stroke: 0.16)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回顶部")
+            }
+
+            Button(action: onSearch) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(TF.ink)
+                    .frame(width: 44, height: 44)
+                    .tfGlass(corner: 22, stroke: 0.16)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索")
+        }
+    }
+
+    // MARK: 展开态（默认）。
+
+    private var expandedDock: some View {
         VStack(spacing: 10) {
             // 此刻页本身就是播放页（PWA 的 `.scene.player`），那里不再叠一条 nowbar；
             // 只有停在别的页签上才把迷你播放条带过来。
@@ -68,7 +129,10 @@ struct DockView: View {
     private func tabButton(_ item: TFDockTab) -> some View {
         let active = tab == item
         return Button {
-            withAnimation(.easeOut(duration: 0.18)) { tab = item }
+            withAnimation(.easeOut(duration: 0.18)) {
+                tab = item
+                fold.activate(item)
+            }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)
@@ -92,6 +156,8 @@ struct DockView: View {
 struct DockNowBar: View {
 
     var onOpen: () -> Void
+    /// Dock 折叠态里的紧凑版（48px 高，只留封面+歌名+播放键）。
+    var compact: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
 
@@ -105,10 +171,12 @@ struct DockNowBar: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(TF.ink)
                     .lineLimit(1)
-                Text(player.current?.artist ?? "")
-                    .font(.system(size: 12))
-                    .foregroundStyle(TF.ink2)
-                    .lineLimit(1)
+                if !compact {
+                    Text(player.current?.artist ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TF.ink2)
+                        .lineLimit(1)
+                }
             }
 
             Spacer(minLength: 6)

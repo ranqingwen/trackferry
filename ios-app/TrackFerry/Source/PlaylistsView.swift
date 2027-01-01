@@ -192,8 +192,9 @@ struct PlaylistsView: View {
     // MARK: 版面
 
     var body: some View {
-        ScrollView {
+        FoldedScroll(tab: .playlists) {
             VStack(alignment: .leading, spacing: 14) {
+                TFScrollTopAnchor.anchorView
                 TFPill(icon: "display", label: "播放到", value: "本机") {
                     showOutputs = true
                 }

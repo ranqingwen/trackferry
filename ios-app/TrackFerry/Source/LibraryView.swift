@@ -115,8 +115,9 @@ struct LibraryView: View {
     private var artists: [Artist] { shelf?.artists ?? [] }
 
     var body: some View {
-        ScrollView {
+        FoldedScroll(tab: .library) {
             VStack(alignment: .leading, spacing: 16) {
+                TFScrollTopAnchor.anchorView
                 VStack(alignment: .leading, spacing: 16) {
                     TFPill(icon: "display", label: "播放到", value: "本机") {
                         showOutputs = true

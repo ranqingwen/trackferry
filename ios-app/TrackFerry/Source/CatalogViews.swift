@@ -443,13 +443,9 @@ struct AlbumSongsView: View {
                         ListAboutView(about: about)
                     }
 
-                    // 专辑介绍（PWA 的 `AlbumBio`）：外部资料，没有就不占位。
+                    // 专辑介绍（PWA 的 `AlbumBio`）：默认只露三行，「展开」看全文。
                     if let bio, !bio.isEmpty {
-                        Text(bio)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                            .lineSpacing(4)
-                            .multilineTextAlignment(.leading)
+                        TFBio(text: bio)
                     }
 
                     if let resume = loaded?.resume {
@@ -675,13 +671,9 @@ struct ArtistSongsView: View {
                             .padding(.horizontal, 16)
                     }
 
-                    // 歌手介绍（PWA 的 `ArtistBio`）：外部资料，没有就不占位。
+                    // 歌手介绍（PWA 的 `ArtistBio`）：默认三行，可展开。
                     if let bio, !bio.isEmpty {
-                        Text(bio)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                            .lineSpacing(4)
-                            .multilineTextAlignment(.leading)
+                        TFBio(text: bio)
                             .padding(.horizontal, 16)
                     }
 
@@ -936,4 +928,64 @@ func tfDay(_ ms: Int64) -> String {
         ? "M月d日"
         : "yyyy年M月d日"
     return formatter.string(from: date)
+}
+
+/// 简介短文（PWA 的 ArtistBio / AlbumBio）：默认只露三行，超出了给一个「展开 / 收起」。
+struct TFBio: View {
+
+    let text: String
+
+    @State private var expanded = false
+    @State private var truncatable = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(TF.ink2)
+                .lineSpacing(4)
+                .multilineTextAlignment(.leading)
+                .lineLimit(expanded ? nil : 3)
+                .background(
+                    // 量一下截断前后高度差：有差才有「展开」按钮。
+                    Text(text)
+                        .font(.system(size: 13))
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onReadSize { full in
+                            // 粗判：三行 13pt + 行距约 60pt，超过才算被截断。
+                            truncatable = full.height > 62
+                        }
+                )
+
+            if truncatable {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Text(expanded ? "收起" : "展开")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(TF.stone)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+extension View {
+    /// 拿到视图自身尺寸的轻量回调。
+    func onReadSize(_ handler: @escaping (CGSize) -> Void) -> some View {
+        background(
+            GeometryReader { g in
+                Color.clear.preference(key: TFViewSizeKey.self, value: g.size)
+            }
+        )
+        .onPreferenceChange(TFViewSizeKey.self) { handler($0) }
+    }
+}
+
+private struct TFViewSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }

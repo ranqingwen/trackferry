@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
 
     @State private var tab: TFDockTab = .home
+    @StateObject private var fold = FoldCenter()
     @State private var showSearch = false
     @State private var showPlayer = false
 
@@ -47,6 +48,8 @@ struct RootView: View {
             .padding(.bottom, 6)
         }
         .tfScheme()
+        .environmentObject(fold)
+        .onChange(of: tab) { fold.activate($0) }
         .sheet(isPresented: $showSearch) {
             SearchView()
         }
