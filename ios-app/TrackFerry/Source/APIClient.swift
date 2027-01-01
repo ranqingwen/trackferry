@@ -467,6 +467,95 @@ final class APIClient {
         try await sendVoid(req)
     }
 
+    // MARK: 线上书架（专辑 / 歌手）
+
+    /// 在平台上搜专辑或歌手。`kind`：`album` / `artist`。
+    func onlineShelves(kind: String, query: String, page: Int = 1, source: String? = nil) async throws -> ShelfPage {
+        var items = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "page", value: String(page)),
+        ]
+        if let source, !source.isEmpty {
+            items.append(URLQueryItem(name: "source", value: source))
+        }
+        return try await webGet("library/online/\(kind)s", query: items)
+    }
+
+    /// 平台上的一张专辑：整张曲目。
+    func onlineAlbum(source: String, id: String) async throws -> OnlineAlbumResponse {
+        try await webGet(
+            "library/online/album",
+            query: [
+                URLQueryItem(name: "source", value: source),
+                URLQueryItem(name: "id", value: id),
+            ]
+        )
+    }
+
+    /// 一位线上歌手的专辑，从最早的排起。
+    func onlineArtistAlbums(source: String, id: String, page: Int = 1) async throws -> ShelfPage {
+        try await webGet(
+            "library/online/artists/\(encodePathComponent(source))/\(encodePathComponent(id))/albums",
+            query: [URLQueryItem(name: "page", value: String(page))]
+        )
+    }
+
+    // MARK: 设置里要用到的东西（网页端接口）
+
+    /// 在线音源的健康状况（需要管理员）。
+    func onlineSources() async throws -> [OnlineSourceHealth] {
+        let response: OnlineSourcesResponse = try await webGet("sources")
+        return response.sources
+    }
+
+    /// 开 / 关一个在线音源，返回新的全部音源状况。
+    @discardableResult
+    func setOnlineSource(name: String, enabled: Bool) async throws -> [OnlineSourceHealth] {
+        struct Body: Encodable { let enabled: Bool }
+        var req = request(try webURL("sources/\(encodePathComponent(name))"), method: "PATCH")
+        req.httpBody = try encoder.encode(Body(enabled: enabled))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let response: OnlineSourcesResponse = try await send(req, as: OnlineSourcesResponse.self)
+        return response.sources
+    }
+
+    /// 最近的结构化日志（需要管理员）。
+    func logs(level: String?, topic: String?, query: String?, limit: Int = 200) async throws -> LogsResponse {
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let level, !level.isEmpty { items.append(URLQueryItem(name: "level", value: level)) }
+        if let topic, !topic.isEmpty { items.append(URLQueryItem(name: "topic", value: topic)) }
+        if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+        return try await webGet("logs", query: items)
+    }
+
+    /// 服务端版本与更新状态（需要管理员）。
+    func updateStatus() async throws -> UpdateStatus {
+        try await webGet("update")
+    }
+
+    /// 立刻去查一次有没有新版本。
+    func checkUpdate() async throws -> UpdateStatus {
+        struct Empty: Encodable {}
+        return try await webPost("update", body: Empty())
+    }
+
+    /// 改自己的密码。
+    func changePassword(current: String, new: String) async throws {
+        struct Body: Encodable {
+            let current: String
+            let new: String
+        }
+        try await webPutVoid("me/password", body: Body(current: current, new: new))
+    }
+
+    /// 不关心返回体的 PUT。
+    func webPutVoid<B: Encodable>(_ path: String, body: B) async throws {
+        var req = request(try webURL(path), method: "PUT")
+        req.httpBody = try encoder.encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try await sendVoid(req)
+    }
+
     // MARK: 榜单（网页端接口）
 
     /// 把榜单存成一份本地歌单。`name` 留空就用榜单自己的名字。

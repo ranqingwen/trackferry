@@ -259,6 +259,31 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("账号") {
+                    NavigationLink {
+                        PasswordView()
+                    } label: {
+                        Text("改密码")
+                    }
+                    if me?.user.role == "admin" {
+                        NavigationLink {
+                            OnlineSourcesView()
+                        } label: {
+                            Text("在线音源")
+                        }
+                        NavigationLink {
+                            LogsView()
+                        } label: {
+                            Text("运行日志")
+                        }
+                        NavigationLink {
+                            UpdateView()
+                        } label: {
+                            Text("更新")
+                        }
+                    }
+                }
+
                 Section {
                     Button(role: .destructive) {
                         confirmSignOut = true
