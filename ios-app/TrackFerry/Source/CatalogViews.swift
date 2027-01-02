@@ -753,7 +753,7 @@ struct AlbumSongsView: View {
         randomBusy = true
         Task {
             do {
-                let on = try await APIClient.shared.setRandomExcluded(listID: "libalbum://(album.id)", exclude: next)
+                let on = try await APIClient.shared.setRandomExcluded(listID: "libalbum:\(album.id)", exclude: next)
                 await MainActor.run { randomExcluded = on; randomBusy = false }
             } catch {
                 await MainActor.run { randomBusy = false }

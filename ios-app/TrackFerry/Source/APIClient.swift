@@ -1199,6 +1199,12 @@ final class APIClient {
         return r.randomExcluded
     }
 
+    /// 歌单的播放规则（PWA `api.setPlaylistListening`）：`PUT /api/lists/{id}/listening`。
+    func setPlaylistListening(listID: String, ordered: Bool, remember: Bool, byTitle: Bool) async throws -> PlaylistListening {
+        struct Body: Encodable { let ordered: Bool; let remember: Bool; let byTitle: Bool }
+        return try await webPut("lists/\(encodePathComponent(listID))/listening", body: Body(ordered: ordered, remember: remember, byTitle: byTitle))
+    }
+
     func albumDetail(id: String) async throws -> AlbumDetailResponse {
         try await webGet("library/albums/\(encodePathComponent(id))")
     }

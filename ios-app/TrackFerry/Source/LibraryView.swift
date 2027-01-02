@@ -72,6 +72,8 @@ struct LibraryView: View {
     @State private var allSongsPage = 1
     @State private var allSongsLoading = false
     @State private var allSongsError: String?
+    /// 批次 14：全部歌曲的「随机播放」（PWA `library_random`）。
+    @State private var randomBusy = false
 
     // MARK: 取数
 
@@ -405,6 +407,27 @@ struct LibraryView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(TF.ink3)
                 Spacer(minLength: 8)
+                // PWA 全部歌曲标题右侧的「随机播放」。
+                Button {
+                    playRandom()
+                } label: {
+                    HStack(spacing: 4) {
+                        if randomBusy {
+                            ProgressView().tint(TF.ink).scaleEffect(0.7).frame(width: 12, height: 12)
+                        } else {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text("随机播放")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(TF.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .tfGlass(corner: 14, stroke: 0.16)
+                }
+                .buttonStyle(.plain)
+                .disabled(randomBusy)
                 ForEach(CatalogKind.tracks.sorts, id: \.self) { option in
                     Button {
                         guard option != allSongsSort else { return }
@@ -511,6 +534,39 @@ struct LibraryView: View {
         }
         isLoading = false
         await loadAllSongs()
+    }
+
+    /// 曲库随机歌曲：取曲库曲目（最多 4 页）打乱后整队播放。
+    private func playRandom() {
+        guard !randomBusy else { return }
+        randomBusy = true
+        Task {
+            do {
+                let first = try await APIClient.shared.catalogTracks(page: 1, sort: .added)
+                var songs = first.items
+                var page = 2
+                while page <= min(first.pages, 4) {
+                    if let next = try? await APIClient.shared.catalogTracks(page: page, sort: .added) {
+                        songs.append(contentsOf: next.items)
+                    }
+                    page += 1
+                }
+                songs.shuffle()
+                await MainActor.run {
+                    randomBusy = false
+                    if let lead = songs.first {
+                        player.play(lead, queue: songs)
+                    } else {
+                        errorText = "曲库里还没有歌"
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    randomBusy = false
+                    errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+        }
     }
 
     /// 「换一批」只重抽上面那面专辑墙：下面的东西不动，页面不会跳。
