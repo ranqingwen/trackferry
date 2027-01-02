@@ -737,10 +737,11 @@ struct WallStage: View {
 /// 专辑墙里自己慢慢漂的一行封面。
 ///
 /// 跟 PWA 的 `.wall-row` 一样：同一排封面摆两遍，漂过一遍的宽度就接回开头，看不出接缝；
-/// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。用 `TimelineView(.animation)`
-/// 按真实时间取相位，所以一直连续滚动，跟渲染、手势都无关（PWA 手机端本来也没有暂停）。
+/// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。
 ///
-/// 批次 30：格子只画预载好的 `UIImage`（不再挂 `.task` 拉图），每帧重算也不会有封面加载/闪白。
+/// 批次 34：从「TimelineView 里每帧重建一堆 Button」改成「TimelineView + Canvas 画封面」，
+/// 点击用 SpatialTapGesture 按落点 + 当时漂移相位反算是哪一张。以前每帧重建 Button，
+/// 按钮身份 / 位置每帧都在变，点击经常要点两次、长按才进或者干脆点不动（点一次只停住墙）。
 struct WallDriftRow: View {
 
     let albums: [Album]
@@ -759,6 +760,11 @@ struct WallDriftRow: View {
         Double(max(albums.count, 1)) * 6
     }
 
+    /// 两遍的总宽（Canvas 画布宽度）。
+    private var totalWidth: CGFloat {
+        max(span * 2 - gap, 1)
+    }
+
     /// 按当前时刻算这排该漂到哪儿。相位取自系统时钟，跟渲染帧无关，永远连续。
     private func offset(at date: Date) -> CGFloat {
         guard span > 0, period > 0 else { return 0 }
@@ -769,40 +775,65 @@ struct WallDriftRow: View {
 
     var body: some View {
         TimelineView(.animation) { timeline in
-            HStack(spacing: gap) {
-                ForEach(0..<2, id: \.self) { pass in
-                    ForEach(albums) { album in
-                        tile(album)
-                            .accessibilityHidden(pass == 1)
+            let off = offset(at: timeline.date)
+            Canvas { ctx, canvasSize in
+                draw(&ctx, canvasSize: canvasSize, offset: off)
+            }
+        }
+        .frame(width: totalWidth, height: size)
+        .contentShape(Rectangle())
+        .gesture(
+            SpatialTapGesture(count: 1, coordinateSpace: .local)
+                .onEnded { value in
+                    open(at: value.location)
+                }
+        )
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, canvasSize: CGSize, offset off: CGFloat) {
+        guard !albums.isEmpty, span > 0, size > 0 else { return }
+        let boundsW = canvasSize.width
+        for pass in 0..<2 {
+            for (i, album) in albums.enumerated() {
+                let x = CGFloat(pass) * span + CGFloat(i) * (size + gap) + off
+                if x + size < 0 || x > boundsW { continue }
+                let rect = CGRect(x: x, y: 0, width: size, height: size)
+                let clip = Path(roundedRect: rect, cornerRadius: 4, style: .continuous)
+                ctx.fill(clip, with: .color(TF.ink.opacity(0.08)))
+                if let image = covers[album.cover ?? album.id] {
+                    let iw = max(image.size.width, 1)
+                    let ih = max(image.size.height, 1)
+                    let scale = max(rect.width / iw, rect.height / ih)
+                    let dw = iw * scale
+                    let dh = ih * scale
+                    let dest = CGRect(x: rect.midX - dw / 2, y: rect.midY - dh / 2, width: dw, height: dh)
+                    ctx.drawLayer { layer in
+                        layer.clip(to: clip)
+                        layer.draw(Image(uiImage: image), in: dest)
                     }
+                } else {
+                    ctx.draw(
+                        Text(Image(systemName: "music.note"))
+                            .font(.caption)
+                            .foregroundColor(TF.ink3),
+                        at: CGPoint(x: rect.midX, y: rect.midY)
+                    )
                 }
             }
-            .offset(x: offset(at: timeline.date))
         }
     }
 
-    private func tile(_ album: Album) -> some View {
-        let image = covers[album.cover ?? album.id]
-        return Button {
-            onOpen(album)
-        } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(TF.ink.opacity(0.08))
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.caption)
-                        .foregroundStyle(TF.ink3)
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        }
-        .buttonStyle(.plain)
+    /// 落点在当前相位下对应哪一张封面。
+    private func open(at point: CGPoint) {
+        guard !albums.isEmpty, span > 0 else { return }
+        let off = offset(at: Date())
+        var x = (point.x - off).truncatingRemainder(dividingBy: span)
+        if x < 0 { x += span }
+        let slot = Int(x / (size + gap))
+        guard slot >= 0, slot < albums.count else { return }
+        let within = x - CGFloat(slot) * (size + gap)
+        guard within <= size else { return }
+        onOpen(albums[slot])
     }
 }
 

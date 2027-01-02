@@ -176,6 +176,8 @@ struct TFScrollFoldProbe: UIViewRepresentable {
     func makeUIView(context: Context) -> TFScrollFoldProbeView {
         let v = TFScrollFoldProbeView()
         v.isActive = active
+        // 批次 34：纯观察用的探针，不参与交互（避免万一挡住下层触摸）。
+        v.isUserInteractionEnabled = false
         return v
     }
 
