@@ -717,9 +717,16 @@ struct OnlineAlbumView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(TF.ink3)
                         .lineLimit(1)
+                        .frame(height: 16, alignment: .leading)
                 }
                 .padding(.top, 3.5)
                 Spacer(minLength: 8)
+                // 批次 40：和本地专辑行一样，时长放右侧（副标题里不再重复），没有 M4A 格式列。
+                Text(tfClock(Double(row.durationMs) / 1000))
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(TF.ink3)
+                    .frame(height: 19)
+                    .padding(.top, 3.5)
                 Group {
                     if current {
                         Image(systemName: "waveform")
@@ -742,9 +749,21 @@ struct OnlineAlbumView: View {
     }
 
     private func songMeta(_ row: ORow) -> String {
-        let artist = tfSearchPeople(row.artist).joined(separator: " / ")
-        var parts: [String] = [artist.isEmpty ? "没有歌手信息" : artist]
-        if row.durationMs > 0 { parts.append(tfClock(Double(row.durationMs) / 1000)) }
+        // 批次 40：副标题跟本地专辑行一致只写歌手（和专辑歌手同一位就不重复写），时长在右侧。
+        let credited = tfSearchPeople(row.artist)
+        let own = tfSearchPeople(by).map { $0.lowercased() }
+        let rest = credited.filter { name in
+            let low = name.lowercased()
+            if own.contains(low) { return false }
+            if !by.isEmpty && odHolds(name, by) { return false }
+            return true
+        }
+        var parts: [String] = []
+        if credited.isEmpty {
+            parts.append("没有歌手信息")
+        } else if !rest.isEmpty {
+            parts.append(rest.joined(separator: " / "))
+        }
         if sources.count > 1 && pick.isEmpty { parts.append(tfSourceLabel(row.source)) }
         let note: String
         if row.dead != nil { note = "放不了" }
