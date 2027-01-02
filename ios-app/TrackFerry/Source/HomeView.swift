@@ -16,8 +16,6 @@ struct HomeView: View {
     var bottomInset: CGFloat = 132
 
     @ObservedObject private var player = AudioPlayerManager.shared
-    /// 播放页上滑把 Dock 收成紧凑播放条（原作者 iOS 的沉浸形态）。
-    @EnvironmentObject private var fold: FoldCenter
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
@@ -206,17 +204,6 @@ struct HomeView: View {
             foot
                 .padding(.top, 6)
         }
-        // 原作者 iOS：播放页往上滑，底下的 Dock 淡出成带进度的紧凑播放条；往下滑回来。
-        .gesture(
-            DragGesture(minimumDistance: 40)
-                .onEnded { value in
-                    if value.translation.height < -90 {
-                        withAnimation(.easeOut(duration: 0.2)) { fold.folded = true }
-                    } else if value.translation.height > 90, fold.folded {
-                        withAnimation(.easeOut(duration: 0.2)) { fold.folded = false }
-                    }
-                }
-        )
         // 水波 + 光球的氛围背景（方案A：Canvas + TimelineView，iOS 16 可用）。
         .background(
             TFWaterBackdrop(on: player.isPlaying)
@@ -930,6 +917,28 @@ private struct LyricsStage: View {
 
 // MARK: - 小鱼进度条
 
+/// 进度条头上的品牌小鱼：按当前界面颜色重新着色（青→蜜桃渐变），
+/// 换主题时跟着变，不会一直是一张固定彩图。
+private struct ThemeFishMark: View {
+    var body: some View {
+        let gradient = LinearGradient(colors: [TF.teal, TF.peach], startPoint: .leading, endPoint: .trailing)
+        Group {
+            if let ui = Brand.image("fish-mark") {
+                Image(uiImage: ui)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(gradient)
+            } else {
+                Image(systemName: "fish.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(gradient)
+            }
+        }
+    }
+}
+
 /// 左右各 36pt 时间，中间 3pt 细轨道 + 青→蜜桃已播段，头上顶一条小鱼。
 private struct FishProgressBar: View {
 
@@ -976,7 +985,7 @@ private struct FishProgressBar: View {
                         )
                         .frame(width: width * fraction, height: 3)
 
-                    BrandImage("fish-mark")
+                    ThemeFishMark()
                         .frame(width: 22, height: 22)
                         .opacity(isWaiting ? 0.55 : 1)
                         .offset(x: max(0, width * fraction - 11))

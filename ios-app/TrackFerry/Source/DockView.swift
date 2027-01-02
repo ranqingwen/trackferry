@@ -25,163 +25,203 @@ enum TFDockTab: Int, CaseIterable, Hashable {
 
 /// 底部悬浮 Dock：毛玻璃胶囊里四个 tab，外面单独一个圆形搜索按钮。
 ///
-/// 有歌在播时，胶囊上方多一条迷你播放条（PWA 的 `nowbar`）。
+/// 版式对齐 PWA `web/src/components/Dock.tsx`：
+/// - 展开态：62pt 高胶囊（内边距 4、圆角 31）+ 62pt 圆形搜索球；有歌且在别的页签时，
+///   上方 8pt 处浮一条 56pt 高的迷你播放条（`nowbar`），此刻页不叠；
+/// - 折叠态（内容页往下滚后）：胶囊缩成 48pt 圆只留当前页签图标，搜索球也缩成 48pt，
+///   迷你播放条变成夹在两者中间的 48pt 圆角条（只留封面 / 歌名歌手 / 播放键）；
+/// - 折叠时轻点圆胶囊只展开，不滚回顶部；展开时再点当前页签才滚回顶部。
 struct DockView: View {
 
     @Binding var tab: TFDockTab
     var onSearch: () -> Void
+    /// 点迷你播放条：回到「此刻」（此刻页就是播放页，PWA 的 `navigate({ page: 'home' })`）。
     var onOpenPlayer: () -> Void
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    @ObservedObject private var theme = TFTheme.shared
     @EnvironmentObject private var fold: FoldCenter
 
+    @Namespace private var lensNS
+    @State private var showQueue = false
+
     var body: some View {
-        VStack(spacing: 10) {
+        Group {
             if fold.folded {
                 foldedDock
             } else {
                 expandedDock
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
+        .sheet(isPresented: $showQueue) { QueueSheet() }
     }
 
-    // MARK: 折叠态（列表上滑后）：当前页签图标 + 紧凑播放条 + 搜索 + 返回顶部。
-
-    private var foldedDock: some View {
-        HStack(spacing: 12) {
-            // 只留当前页签的图标，点一下展开完整 Dock。
-            Button {
-                fold.backToTop() // 轻点回到顶部并展开
-            } label: {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(TF.stone)
-                    .frame(width: 44, height: 44)
-                    .tfGlass(corner: 22, stroke: 0.16)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tab.title)
-
-            // 播放页上滑收起后也带紧凑播放条（2.1 沉浸形态）。
-            if player.current != nil {
-                DockNowBar(onOpen: onOpenPlayer, compact: true)
-            }
-
-            Spacer(minLength: 6)
-
-            if tab != .home {
-                Button(action: { fold.backToTop() }) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(TF.ink)
-                        .frame(width: 44, height: 44)
-                        .tfGlass(corner: 22, stroke: 0.16)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回顶部")
-            }
-
-            Button(action: onSearch) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(TF.ink)
-                    .frame(width: 44, height: 44)
-                    .tfGlass(corner: 22, stroke: 0.16)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("搜索")
-        }
-    }
-
-    // MARK: 展开态（默认）。
+    // MARK: 展开态
 
     private var expandedDock: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             // 此刻页本身就是播放页（PWA 的 `.scene.player`），那里不再叠一条 nowbar；
             // 只有停在别的页签上才把迷你播放条带过来。
             if player.current != nil && tab != .home {
-                DockNowBar(onOpen: onOpenPlayer)
+                DockNowBar(onOpen: onOpenPlayer, onQueue: { showQueue = true })
             }
 
-            HStack(spacing: 12) {
-                HStack(spacing: 2) {
+            HStack(spacing: 10) {
+                HStack(spacing: 0) {
                     ForEach(TFDockTab.allCases, id: \.self) { item in
                         tabButton(item)
                     }
                 }
-                .padding(6)
-                .tfGlass(corner: 30, stroke: 0.16)
+                .padding(4)
+                .frame(height: 62)
+                .frame(maxWidth: .infinity)
+                .tfGlass(corner: 31, stroke: 0.16)
+                .frame(maxWidth: 290)
 
-                Button(action: onSearch) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(TF.ink)
-                        .frame(width: 54, height: 54)
-                        .tfGlass(corner: 27, stroke: 0.16)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("搜索")
+                Spacer(minLength: 0)
+
+                searchOrb(size: 62)
             }
+            .frame(height: 62)
         }
-        .padding(.horizontal, 16)
     }
 
     private func tabButton(_ item: TFDockTab) -> some View {
         let active = tab == item
         return Button {
-            withAnimation(.easeOut(duration: 0.18)) {
-                tab = item
-                fold.activate(item)
+            if active {
+                // 再点当前页签：滚回顶部（PWA `if (t.on(place)) scrollTo({ top: 0 })`）。
+                fold.backToTop()
+            } else {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                    tab = item
+                    fold.activate(item)
+                }
             }
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 Image(systemName: item.icon)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 19, weight: .medium))
                 Text(item.title)
                     .font(.system(size: 11, weight: active ? .semibold : .regular))
             }
-            .foregroundStyle(active ? TF.stone : TF.ink2)
+            .foregroundStyle(active ? TF.stone : TF.ink)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(active ? TF.ink.opacity(0.10) : Color.clear)
-            )
+            .frame(height: 54)
+            .background {
+                if active {
+                    // 选中高光（PWA 的 `.lens`）：白渐变药丸 + 内描边 + 轻投影，切页时滑动过去。
+                    RoundedRectangle(cornerRadius: 27, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: theme.preset.lensRestColors,
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 27, style: .continuous)
+                                .strokeBorder(theme.preset.lensStroke, lineWidth: 0.5)
+                        )
+                        .shadow(color: theme.preset.lensShadow, radius: 5, x: 0, y: 2)
+                        .matchedGeometryEffect(id: "dock.lens", in: lensNS)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+    }
+
+    // MARK: 折叠态
+
+    private var foldedDock: some View {
+        HStack(spacing: 14) {
+            // 只留当前页签的图标，点一下展开完整 Dock（不滚回顶部）。
+            Button {
+                fold.expand()
+            } label: {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(TF.stone)
+                    .frame(width: 48, height: 48)
+                    .tfGlass(corner: 24, stroke: 0.16)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tab.title)
+
+            if player.current != nil {
+                DockNowBar(onOpen: onOpenPlayer, onQueue: { showQueue = true }, compact: true)
+            } else {
+                Spacer(minLength: 0)
+            }
+
+            searchOrb(size: 48)
+        }
+        .frame(height: 62)
+    }
+
+    private func searchOrb(size: CGFloat) -> some View {
+        Button(action: onSearch) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: size > 50 ? 19 : 18, weight: .medium))
+                .foregroundStyle(TF.ink)
+                .frame(width: size, height: size)
+                .tfGlass(corner: size / 2, stroke: 0.16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索")
     }
 }
 
-/// Dock 上方的迷你播放条：有歌在播时才出现。点整条展开全屏播放页。
+/// Dock 上方 / 折叠态中间的迷你播放条（PWA 的 `.nowbar`）。
+///
+/// 展开：56pt 高，封面 40 圆形？不 —— 圆角 11、歌名 + 歌手、播放列表 / 播放 / 下一首；
+/// 折叠（`compact`）：48pt 高，封面 36 圆角 18（圆）、只留歌名歌手和播放键（下一首与播放列表隐藏）。
 struct DockNowBar: View {
 
     var onOpen: () -> Void
-    /// Dock 折叠态里的紧凑版（48px 高，只留封面+歌名+播放键）。
+    var onQueue: () -> Void = {}
+    /// Dock 折叠态里的紧凑版（48pt 高，只留封面 + 歌名歌手 + 播放键）。
     var compact: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
 
-    /// 主行：封面 + 歌名 + 播放键。
-    private var row: some View {
-        HStack(spacing: 10) {
-            CoverImage(id: player.current?.cover ?? player.current?.albumId, size: .small, corner: 8)
-                .frame(width: 38, height: 38)
+    var body: some View {
+        HStack(spacing: compact ? 10 : 6) {
+            Button(action: onOpen) {
+                HStack(spacing: 11) {
+                    CoverImage(id: player.current?.cover ?? player.current?.albumId, size: .small, corner: compact ? 18 : 11)
+                        .frame(width: compact ? 36 : 40, height: compact ? 36 : 40)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(player.current?.title ?? "")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(TF.ink)
-                    .lineLimit(1)
-                if !compact {
-                    Text(player.current?.artist ?? "")
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.ink2)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(player.current?.title ?? "")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink2)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("正在播放 \(player.current?.title ?? "")，打开播放页")
 
-            Spacer(minLength: 6)
+            if !compact {
+                Button(action: onQueue) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("播放列表")
+            }
 
             Button {
                 player.togglePlayPause()
@@ -189,61 +229,40 @@ struct DockNowBar: View {
                 if player.isBuffering {
                     ProgressView()
                         .tint(TF.ink)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: compact ? 48 : 44)
                 } else {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(TF.ink)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: compact ? 48 : 44)
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
-            Button {
-                player.next()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(player.hasNext ? TF.ink : TF.ink3)
-                    .frame(width: 34, height: 34)
-            }
-            .buttonStyle(.plain)
-            .disabled(!player.hasNext)
-            .accessibilityLabel("下一首")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-    }
-
-    private var progressLine: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(TF.ink.opacity(0.15)).frame(height: 2)
-                Capsule().fill(TF.ink2.opacity(0.85))
-                    .frame(width: ratio * g.size.width, height: 2)
+            if !compact {
+                Button {
+                    player.next()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(player.hasNext ? TF.ink : TF.ink3)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.hasNext)
+                .accessibilityLabel("下一首")
             }
         }
-        .frame(height: 2)
+        .padding(.horizontal, compact ? 6 : 8)
+        .frame(height: compact ? 48 : 56)
+        .frame(maxWidth: .infinity)
+        .tfGlass(corner: compact ? 24 : 28, stroke: 0.16)
     }
 
-    private var ratio: CGFloat {
-        guard player.duration > 0 else { return 0 }
-        return CGFloat(min(max(player.position / player.duration, 0), 1))
-    }
-
-    var body: some View {
-        VStack(spacing: 7) {
-            row
-            // 紧凑版底下带一条播放进度线（2.2：Dock 播放进度条）。
-            if compact {
-                progressLine
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .tfGlass(corner: 20, stroke: 0.16)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
+    private var subtitle: String {
+        if player.isBuffering { return "正在取流…" }
+        let artist = player.current?.artist ?? ""
+        return artist.isEmpty ? "本机" : artist
     }
 }

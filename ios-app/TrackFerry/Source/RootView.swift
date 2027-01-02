@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// 主框架：底部 Dock 切四个标签页，搜索是弹出的整页，播放页是全屏盖上来。
+/// 主框架：底部 Dock 切四个标签页，搜索是弹出的整页。
+/// 播放页不再单独全屏盖一层：此刻页就是播放页（PWA 里同一个页面），点迷你播放条切回此刻页，
+/// 所以底下的 Dock 一直在。
 struct RootView: View {
 
     @State private var tab: TFDockTab = .home
     @StateObject private var fold = FoldCenter()
     @State private var showSearch = false
-    @State private var showPlayer = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -43,7 +44,7 @@ struct RootView: View {
             DockView(
                 tab: $tab,
                 onSearch: { showSearch = true },
-                onOpenPlayer: { showPlayer = true }
+                onOpenPlayer: { tab = .home }
             )
             .padding(.bottom, 6)
         }
@@ -58,13 +59,10 @@ struct RootView: View {
         .sheet(isPresented: $showSearch) {
             SearchView()
         }
-        .fullScreenCover(isPresented: $showPlayer) {
-            NowPlayingView()
-        }
         // 桌面小组件 / 灵动岛点进来的跳转：trackferry://now | search | library | home
         .onOpenURL { url in
             switch url.host {
-            case "now": showPlayer = true
+            case "now": tab = .home
             case "search": showSearch = true
             case "library": tab = .library
             case "playlists": tab = .playlists

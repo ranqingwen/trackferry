@@ -42,14 +42,8 @@ struct TFCard<Content: View>: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(.ultraThinMaterial.opacity(0.35))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(TF.ink.opacity(0.14), lineWidth: 0.5)
-            )
+            // 卡片也走 PWA 的玻璃配方（白渐变高光 + conic 亮边 + 投影）。
+            .tfGlass(corner: corner, stroke: 0.14)
     }
 }
 

@@ -59,18 +59,103 @@ extension Color {
     }
 }
 
-/// 毛玻璃容器：PWA 里 dock、胶囊、弹窗都是这一套。
+// MARK: 玻璃配方（对齐 PWA app.css 的 --glass-* 变量）
+
+extension TFPreset {
+
+    /// 白色高光渐变三层（`--glass-bg` 的 linear-gradient）：深色淡、浅色实。
+    var glassGloss: (Double, Double, Double) {
+        if dark { return (0.13, 0.05, 0.09) }
+        return id == "paper" ? (0.30, 0.06, 0.15) : (0.28, 0.05, 0.14)
+    }
+
+    /// 玻璃底色：深色深青半透明，浅色白半透明。
+    var glassBase: Color {
+        dark ? Color(hex: 0x101A1E).opacity(0.40)
+            : Color(hex: id == "paper" ? 0xFFFDF8 : 0xFFFFFF).opacity(0.08)
+    }
+
+    /// conic 描边六段（从 300deg 起）：深色白高光，浅色白/墨交替。
+    var glassRimColors: [Color] {
+        if dark {
+            return [.white.opacity(0.70), .white.opacity(0.10), .white.opacity(0.06),
+                    .white.opacity(0.50), .white.opacity(0.08), .white.opacity(0.70)]
+        }
+        let ink = Color(hex: self.ink)
+        return [.white.opacity(1.0), ink.opacity(0.09), .white.opacity(0.20),
+                .white.opacity(0.95), ink.opacity(0.08), .white.opacity(1.0)]
+    }
+
+    /// conic 描边停靠点。
+    var glassRimStops: [Double] { [0, 0.22, 0.42, 0.56, 0.76, 1] }
+
+    /// 玻璃投影色（浅色用墨色淡影，深色用黑色）。
+    var glassShadow: Color { dark ? .black : Color(hex: ink) }
+
+    /// 选中项高光（`--lens-rest-bg` / `--lens-rest-shadow`）。
+    var lensRestColors: [Color] {
+        dark ? [.white.opacity(0.20), .white.opacity(0.11)]
+            : [.white.opacity(0.62), .white.opacity(0.34)]
+    }
+    var lensStroke: Color { dark ? .white.opacity(0.16) : .white.opacity(0.70) }
+    var lensShadow: Color { dark ? .clear : Color(hex: ink).opacity(0.12) }
+
+    /// 卡片/内容区玻璃（`--content-glass-bg`）：比 dock 玻璃更轻，只叠渐变。
+    var contentGloss: [Color] {
+        dark ? [.white.opacity(0.13), .white.opacity(0.06), .white.opacity(0.09)]
+            : [.white.opacity(0.34), .white.opacity(0.12), .white.opacity(0.22)]
+    }
+}
+
+/// 毛玻璃容器：PWA 的 `.glass` 配方 —— 白渐变高光 + 深青/白底 + 模糊 +
+/// conic 1pt 亮边 + 双层投影（深色）/ 墨色淡影（浅色）。
 struct TFGlass: ViewModifier {
     var corner: CGFloat = 22
     var stroke: Double = 0.14
+    @ObservedObject private var theme = TFTheme.shared
 
     func body(content: Content) -> some View {
+        let p = theme.preset
+        let g = p.glassGloss
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(TF.ink.opacity(stroke), lineWidth: 0.5)
-            )
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white.opacity(g.0), location: 0),
+                                .init(color: .white.opacity(g.1), location: 0.46),
+                                .init(color: .white.opacity(g.2), location: 1)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+                    shape.fill(p.glassBase)
+                }
+                .compositingGroup()
+                .shadow(color: p.glassShadow.opacity(p.dark ? 0.32 : 0.15), radius: p.dark ? 17 : 14, x: 0, y: p.dark ? 10 : 8)
+                .shadow(color: p.glassShadow.opacity(p.dark ? 0.18 : 0.05), radius: 3, x: 0, y: p.dark ? 2 : 1)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    AngularGradient(
+                        gradient: Gradient(stops: zip(p.glassRimStops, p.glassRimColors).map { .init(color: $0.1, location: $0.0) }),
+                        center: .center,
+                        startAngle: .degrees(300),
+                        endAngle: .degrees(660)
+                    ),
+                    lineWidth: 1
+                )
+            }
+            .overlay {
+                // 顶部内侧白边（PWA `--glass-shadow` 的 inset 0 1px 0 white）
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(p.dark ? 0.16 : 0.85), .clear], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.7
+                )
+            }
     }
 }
 
