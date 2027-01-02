@@ -557,6 +557,9 @@ struct PlaylistDetailView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    // 批次 38：返回条放进内容里，跟歌单一起上下滚（不再用吸顶的系统导航栏）。
+                    TFScrollBackBar(title: "歌单") { dismiss() }
+
                     if let detail {
                         header(detail)
                         summaryBlock(detail)
@@ -653,16 +656,9 @@ struct PlaylistDetailView: View {
                             .padding(.vertical, 60)
                     }
                 }
-                .padding(.top, 8)
                 .padding(.bottom, 40)
             }
-            .navigationTitle(opened.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "歌单") { dismiss() }
-                }
-            }
+            .tfNavHidden()
         }
         .tfScheme()
         .task { await load() }

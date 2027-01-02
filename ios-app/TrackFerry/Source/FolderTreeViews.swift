@@ -71,7 +71,10 @@ struct FoldersView: View {
 
     var body: some View {
         TFNavShell(pushed: pushed) {
-            Group {
+            VStack(alignment: .leading, spacing: 0) {
+                // 批次 38：返回条放进内容里，不再用吸顶的系统导航栏。
+                TFScrollBackBar(title: "曲库") { dismiss() }
+                Group {
                 if let tree {
                     if !tree.available {
                         empty("文件夹视图未开启或音乐文件夹还没扫描完。")
@@ -96,14 +99,9 @@ struct FoldersView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-            .navigationTitle("文件夹")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "曲库") { dismiss() }
                 }
             }
+            .tfNavHidden()
         }
         .tfSheetChrome()
         .task { await load() }
@@ -246,44 +244,46 @@ struct FolderDetailView: View {
     let node: FolderNodeItem
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var detail: FolderDetailResponse?
     @State private var errorText: String?
     @State private var isLoading = false
 
     var body: some View {
-        Group {
-            if let detail {
-                detailList(detail)
-            } else if isLoading {
-                ProgressView("正在读取文件夹…")
-                    .tint(TF.ink)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorText {
-                VStack {
-                    Text(errorText)
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.bad)
-                    Button("重试") { Task { await load() } }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(TF.stone)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .navigationTitle(node.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let tracks = detail?.tracks, let first = tracks.first, !tracks.isEmpty {
-                ToolbarItem(placement: .navigationBarTrailing) {
+        VStack(alignment: .leading, spacing: 0) {
+            // 批次 38：返回条放进内容里，不再用吸顶的系统导航栏；原来右上角「播放这个文件夹」挪到返回条右侧。
+            TFScrollBackBar(title: "文件夹", onBack: { dismiss() }) {
+                if let tracks = detail?.tracks, let first = tracks.first, !tracks.isEmpty {
                     Button {
                         player.play(first, queue: tracks)
                     } label: {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 20))
                     }
+                    .buttonStyle(.plain)
+                }
+            }
+            Group {
+                if let detail {
+                    detailList(detail)
+                } else if isLoading {
+                    ProgressView("正在读取文件夹…")
+                        .tint(TF.ink)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorText {
+                    VStack {
+                        Text(errorText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.bad)
+                        Button("重试") { Task { await load() } }
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(TF.stone)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
+        .tfNavHidden()
         .navigationDestination(for: FolderNodeItem.self) { child in
             FolderDetailView(node: child)
         }

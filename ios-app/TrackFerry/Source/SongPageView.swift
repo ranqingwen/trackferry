@@ -43,6 +43,10 @@ struct SongPageView: View {
         TFNavShell(pushed: pushed) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
+                    // 批次 38：返回条放进内容里，跟页面一起上下滚（不再用吸顶的系统导航栏）。
+                    TFScrollBackBar(title: "返回") { dismiss() }
+                        .padding(.horizontal, -18)
+
                     // 歌曲概览：大封面 + 歌名歌手。
                     VStack(spacing: 14) {
                         CoverImage(id: song.cover ?? song.albumId, size: .large, corner: 22, find: (song.title, song.artist))
@@ -109,13 +113,7 @@ struct SongPageView: View {
                 .padding(.bottom, 40)
             }
             .background(blurBackdrop)
-            .navigationTitle("歌曲详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
             .tfPushItem($selectedAlbum) { album in
                 AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
             }
