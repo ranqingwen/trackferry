@@ -778,12 +778,12 @@ final class AudioPlayerManager: ObservableObject {
         }
         var lockTitle = song.title
         var lockArtist = song.artist
-        if #available(iOS 16.1, *), LiveActivityController.shared.fallbackActive, !lyric.isEmpty {
-            // 实时活动用不了时的兜底：让锁屏（系统正在播放卡片）的标题行显示当前歌词。
+        if !lyric.isEmpty {
+            // 批次 23：锁屏「正在播放」只有标题/歌手/专辑三个文字位；实时活动在部分机器上
+            // （尤其侧载/未签名安装）请求成功却不出卡片，所以歌词一律直接写进标题行，
+            // 歌手行写「歌名 · 歌手」，保证锁屏一定能看到当前歌词（双语取中文翻译行）。
             lockTitle = lyric
             lockArtist = [song.title, song.artist].filter { !$0.isEmpty }.joined(separator: " · ")
-        } else if !lyric.isEmpty {
-            lockArtist = song.artist
         }
 
         var info: [String: Any] = [
