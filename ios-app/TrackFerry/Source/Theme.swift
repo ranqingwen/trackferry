@@ -71,7 +71,7 @@ extension TFPreset {
 
     /// 玻璃底色：深色深青半透明，浅色白半透明。
     var glassBase: Color {
-        dark ? Color(hex: 0x101A1E).opacity(0.40)
+        dark ? Color(hex: 0x101A1E).opacity(0.24)
             : Color(hex: id == "paper" ? 0xFFFDF8 : 0xFFFFFF).opacity(0.08)
     }
 
@@ -125,9 +125,9 @@ struct TFGlass: ViewModifier {
                     shape.fill(
                         LinearGradient(
                             stops: [
-                                .init(color: .white.opacity(g.0), location: 0),
-                                .init(color: .white.opacity(g.1), location: 0.46),
-                                .init(color: .white.opacity(g.2), location: 1)
+                                .init(color: .white.opacity(g.0 * 1.35), location: 0),
+                                .init(color: .white.opacity(g.1 * 1.2), location: 0.46),
+                                .init(color: .white.opacity(g.2 * 1.3), location: 1)
                             ],
                             startPoint: .top, endPoint: .bottom
                         )
@@ -135,6 +135,7 @@ struct TFGlass: ViewModifier {
                     shape.fill(p.glassBase)
                 }
                 .compositingGroup()
+                .saturation(1.45)
                 .shadow(color: p.glassShadow.opacity(p.dark ? 0.32 : 0.15), radius: p.dark ? 17 : 14, x: 0, y: p.dark ? 10 : 8)
                 .shadow(color: p.glassShadow.opacity(p.dark ? 0.18 : 0.05), radius: 3, x: 0, y: p.dark ? 2 : 1)
             }
@@ -150,10 +151,28 @@ struct TFGlass: ViewModifier {
                 )
             }
             .overlay {
+                // PWA `--glass-rim`（158deg 白高光）：左上与右下回亮，和 conic 描边叠出玻璃的亮边。
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(p.dark ? 0.58 : 0.95), location: 0),
+                            .init(color: .white.opacity(p.dark ? 0.30 : 0.68), location: 0.14),
+                            .init(color: .white.opacity(p.dark ? 0.12 : 0.16), location: 0.36),
+                            .init(color: .white.opacity(0.06), location: 0.56),
+                            .init(color: .white.opacity(p.dark ? 0.14 : 0.55), location: 0.78),
+                            .init(color: .white.opacity(p.dark ? 0.40 : 0.95), location: 1)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
+            }
+            .overlay {
                 // 顶部内侧白边（PWA `--glass-shadow` 的 inset 0 1px 0 white）
                 shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(p.dark ? 0.16 : 0.85), .clear], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.7
+                    LinearGradient(colors: [.white.opacity(p.dark ? 0.26 : 0.9), .clear], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.8
                 )
             }
     }

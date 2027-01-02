@@ -94,9 +94,19 @@ struct FoldedScroll<Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 content()
+                    // 滚动回报必须挂在滚动内容里：挂在 ScrollView 自身上时，
+                    // 它自己的坐标系里永远是 0，滚多少都不会折（批次 15 修）。
+                    .background(
+                        GeometryReader { g in
+                            Color.clear.preference(
+                                key: ScrollFoldKey.self,
+                                value: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY
+                            )
+                        }
+                    )
             }
             .coordinateSpace(name: "tf-fold-\(tab.rawValue)")
-            .modifier(ScrollFoldTracker(tab: tab))
+            .onPreferenceChange(ScrollFoldKey.self) { fold.report(tab, minY: $0) }
             .onChange(of: fold.scrollTopTick) { _ in
                 guard fold.scrollTopTick > 0 else { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {

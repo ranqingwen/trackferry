@@ -123,6 +123,17 @@ struct DockView: View {
                             RoundedRectangle(cornerRadius: 27, style: .continuous)
                                 .strokeBorder(theme.preset.lensStroke, lineWidth: 0.5)
                         )
+                        .overlay(
+                            // PWA `--lens-rest-shadow` 的 inset 顶部高光：让透镜看起来是块玻璃。
+                            RoundedRectangle(cornerRadius: 27, style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [.white.opacity(theme.preset.dark ? 0.42 : 0.95), .white.opacity(0.02)],
+                                        startPoint: .top, endPoint: .bottom
+                                    ),
+                                    lineWidth: 1
+                                )
+                        )
                         .shadow(color: theme.preset.lensShadow, radius: 5, x: 0, y: 2)
                         .matchedGeometryEffect(id: "dock.lens", in: lensNS)
                 }

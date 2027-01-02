@@ -185,7 +185,9 @@ struct BrandSettingsView: View {
 
     private func load() async {
         do {
-            state = try await APIClient.shared.brandState()
+            let value = try await APIClient.shared.brandState()
+            state = value
+            BrandStore.shared.adopt(value)
         } catch {
             errorText = tfIntegrationMessage(of: error)
         }
@@ -197,7 +199,9 @@ struct BrandSettingsView: View {
         errorText = nil
         defer { busy = false }
         do {
-            state = try await APIClient.shared.saveBrandPreset(id)
+            let value = try await APIClient.shared.saveBrandPreset(id)
+            state = value
+            BrandStore.shared.adopt(value)
         } catch {
             errorText = tfIntegrationMessage(of: error)
         }
@@ -208,7 +212,9 @@ struct BrandSettingsView: View {
         errorText = nil
         defer { busy = false }
         do {
-            state = try await APIClient.shared.deleteBrandImage()
+            let value = try await APIClient.shared.deleteBrandImage()
+            state = value
+            BrandStore.shared.adopt(value)
         } catch {
             errorText = tfIntegrationMessage(of: error)
         }

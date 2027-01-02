@@ -12,17 +12,17 @@ struct HomeView: View {
 
     var onFindSongs: () -> Void
     var onOpenSearch: () -> Void
-    /// 底下给 Dock 留多少空。全屏播放页没有 Dock，就少留一点。
-    var bottomInset: CGFloat = 132
+    /// 底下给 Dock 留多少空（此刻页不叠 nowbar，只需 62 高胶囊 + 6 底部间距 + 一点余量）。
+    var bottomInset: CGFloat = 82
 
     @ObservedObject private var player = AudioPlayerManager.shared
+    /// 当前「界面形象」：顶部 logo 与进度条上的小形象都跟着它走。
+    @ObservedObject private var brand = BrandStore.shared
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
     /// 播放页舞台的横向分页：0 = 封面，1 = 歌词（原作者 iOS 的 TabView 分页）。
     @State private var stagePage = 0
-    /// 底下的「词」把歌词收起来（PWA 的 `trackferry.lyrics.off`），收起时舞台放大封面。
-    @AppStorage("tf.lyrics.off") private var lyricsOff = false
     @State private var showQueue = false
     @State private var showAddToList = false
     @State private var showOutputs = false
@@ -67,7 +67,10 @@ struct HomeView: View {
             // 底下给 Dock 让位。
             .padding(.bottom, bottomInset)
         }
-        .task(id: player.current?.id) { await refreshMeta() }
+        .task(id: player.current?.id) {
+            BrandStore.shared.refresh()
+            await refreshMeta()
+        }
         .onChange(of: player.current?.id) { _ in
             if let song = player.current { HistoryStore.shared.record(song) }
             // 换歌回到封面页。
@@ -109,7 +112,7 @@ struct HomeView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            BrandImage("kitten-mark")
+            BrandImage(brand.markName)
                 .frame(width: 30, height: 30)
                 .clipShape(Circle())
             Text("TrackFerry")
@@ -247,7 +250,7 @@ struct HomeView: View {
             )
             .onTapGesture {
                 withAnimation(.easeInOut(duration: 0.24)) {
-                    if lyricsOff { lyricsOff = false } else { largeCover.toggle() }
+                    largeCover.toggle()
                 }
             }
 
@@ -376,9 +379,8 @@ struct HomeView: View {
     // MARK: 中间舞台：歌词 ↔ 大封面
 
     private func stage(_ song: Song) -> some View {
-        // 「词」收起来时只剩封面那一页（和原来点封面放大一样）。
-        let showCover = largeCover || lyricsOff
-        if showCover {
+        // 点封面放大：只剩封面那一页（歌词/封面本来就能左右滑切换，不再另设开关）。
+        if largeCover {
             return AnyView(coverPage(song).frame(maxWidth: .infinity, maxHeight: .infinity))
         }
         // 横向分页：左封面右歌词，底下两个分页点（原作者 iOS）。
@@ -672,19 +674,6 @@ struct HomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("最近播放")
 
-                // 跟 PWA 底栏那颗「词」一样：收着灰、开着金。
-                if !player.lyrics.isEmpty {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { lyricsOff.toggle() }
-                    } label: {
-                        Text("词")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(lyricsOff ? TF.ink3 : TF.stone)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lyricsOff ? "显示歌词" : "收起歌词")
-                }
             }
         }
     }
@@ -1053,15 +1042,17 @@ private struct LyricsStage: View {
     }
 }
 
-// MARK: - 小鱼进度条
+// MARK: - 进度条形象
 
-/// 进度条头上的品牌小鱼：按当前界面颜色重新着色（青→蜜桃渐变），
-/// 换主题时跟着变，不会一直是一张固定彩图。
-private struct ThemeFishMark: View {
+/// 进度条头上的品牌形象：跟着「界面形象」当前选的 preset 走（PWA `.swim` 里的 `brand.mark`），
+/// 按当前界面颜色重新着色（青→蜜桃渐变），换主题 / 换形象时跟着变。
+private struct BrandTrackMark: View {
+    @ObservedObject private var brand = BrandStore.shared
+
     var body: some View {
         let gradient = LinearGradient(colors: [TF.teal, TF.peach], startPoint: .leading, endPoint: .trailing)
         Group {
-            if let ui = Brand.image("fish-mark") {
+            if let ui = Brand.image(brand.markName) {
                 Image(uiImage: ui)
                     .renderingMode(.template)
                     .resizable()
@@ -1123,7 +1114,7 @@ private struct FishProgressBar: View {
                         )
                         .frame(width: width * fraction, height: 3)
 
-                    ThemeFishMark()
+                    BrandTrackMark()
                         .frame(width: 22, height: 22)
                         .opacity(isWaiting ? 0.55 : 1)
                         .offset(x: max(0, width * fraction - 11))
@@ -1187,101 +1178,388 @@ private struct MiniWave: View {
     }
 }
 
-// MARK: - 播放队列
+// MARK: - 播放列表（队列面板）
 
-/// 播放队列：点一行直接跳过去。
+/// 播放列表：对齐 PWA `components/Queue.tsx`。
+///
+/// 顶部「播放列表」+ 右上圆形 ×；一行「在哪儿点的 / 播放方式　N 首」；
+/// 可展开的「怎么来的」；操作胶囊（调整顺序 / 仅保留当前曲目 / 保存当前播放列表）；
+/// 当前曲一行（封面 + 频谱 + 歌名歌手 + × 移除）；「接下来」紧凑列表（封面 44、
+/// 歌名 / 「歌手　时长」同一行、右侧 ×）；底部「停止播放」。
 struct QueueSheet: View {
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// 调整顺序模式。
+    /// 调整顺序模式：每行右侧换成上 / 下箭头。
     @State private var editing = false
     /// 「仅保留当前曲目」前记住的整队，给「原来的列表」用。
     @State private var original: [Song]?
     @State private var showSave = false
+    /// 「怎么来的」展开。
+    @State private var aboutOpen = false
+
+    private var nowSong: Song? {
+        guard let current = player.current,
+              player.queue.contains(where: { $0.id == current.id }) else { return nil }
+        return current
+    }
+
+    private var upcoming: [Song] {
+        guard let current = player.current,
+              let at = player.queue.firstIndex(where: { $0.id == current.id }) else {
+            return player.queue
+        }
+        return Array(player.queue[(at + 1)...])
+    }
+
+    private var listName: String {
+        guard let now = player.current else { return "" }
+        let album = (now.album ?? "").trimmingCharacters(in: .whitespaces)
+        return album.isEmpty ? "" : "专辑“\(album)”"
+    }
+
+    private var modeHow: String {
+        switch player.repeatMode {
+        case .order: return "顺序播放：放完最后一首就停"
+        case .shuffle: return "随机播放"
+        case .loop: return "顺序循环：放完从头再来"
+        case .one: return "单曲循环"
+        }
+    }
+
+    private var aboutPoints: [String] {
+        var points: [String] = []
+        if !listName.isEmpty { points.append("出自\(listName)") }
+        points.append("现在是\(modeHow)，点播放方式按钮能换")
+        points.append("只在这台设备上放，不影响音箱和别的设备")
+        return points
+    }
 
     var body: some View {
-        NavigationStack {
-            queueList
-                .listStyle(.plain)
-                .environment(\.editMode, .constant(editing ? .active : .inactive))
-                .navigationTitle("播放列表")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button(editing ? "完成" : "调整顺序") { withAnimation { editing.toggle() } }
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(TF.ink.opacity(0.22))
+                .frame(width: 40, height: 5)
+                .padding(.top, 10)
+
+            HStack(spacing: 12) {
+                Text("播放列表")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                Spacer(minLength: 0)
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(TF.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(TF.ink.opacity(0.12)))
+                        .overlay(Circle().strokeBorder(TF.ink.opacity(0.12), lineWidth: 0.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    qOf
+                    about
+                    tools
+
+                    if let now = nowSong {
+                        nowRow(now)
+                    }
+
+                    if upcoming.isEmpty {
+                        Text(player.current == nil ? "没有在放的歌" : "后面没有歌了")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink2)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    } else {
+                        Text("接下来")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(TF.ink2)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, song in
+                                songRow(song, at: index)
+                            }
+                        }
+                    }
+
+                    if nowSong != nil || !upcoming.isEmpty {
+                        Text("移出只影响这次播放，不会动歌单和曲库。")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(TF.ink2)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 8)
                     }
                 }
-                .safeAreaInset(edge: .top) { chipsBar }
-                .sheet(isPresented: $showSave) { SaveQueueSheet() }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+            }
+
+            if nowSong != nil || !upcoming.isEmpty {
+                Button {
+                    player.stop()
+                    dismiss()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("停止播放")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundStyle(TF.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .tfGlass(corner: 20, stroke: 0.18)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
+            }
         }
+        .tfSheetChrome(grabber: false)
+        .sheet(isPresented: $showSave) { SaveQueueSheet() }
         .tfScheme()
     }
 
-    private var queueList: some View {
-        List {
-            Section {
-                ForEach(player.queue) { song in
-                    QueueRow(song: song, isCurrent: player.current?.id == song.id) {
-                        player.play(song, queue: player.queue)
-                    } onRemove: {
-                        player.removeFromQueue(song)
-                    }
-                }
-                .onMove { player.moveInQueue($0, to: $1) }
-            } header: {
-                if let original {
-                    Text("只保留了当前曲目，原来的列表还在")
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.ink3)
-                }
-            }
+    // MARK: 顶部两行
+
+    private var qOf: some View {
+        HStack(spacing: 16) {
+            Text(["本机", listName].filter { !$0.isEmpty }.joined(separator: "　"))
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            Text("\(player.repeatMode.title)　\(player.queue.count) 首")
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink2)
+                .lineLimit(1)
+                .fixedSize()
         }
+        .padding(.horizontal, 14)
     }
 
-    private var chipsBar: some View {
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("在本机点的")
+                    .font(.system(size: 13))
+                    .foregroundStyle(TF.ink2)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { aboutOpen.toggle() }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("怎么来的")
+                            .font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(aboutOpen ? 180 : 0))
+                    }
+                    .foregroundStyle(TF.stone)
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            if aboutOpen {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(aboutPoints, id: \.self) { point in
+                        Text("· \(point)")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(TF.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 2)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var tools: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if let original {
-                    actionChip("原来的列表", icon: "arrow.counterclockwise") {
+                    chip("原来的列表", icon: "arrow.counterclockwise") {
                         player.replaceQueue(original)
                         self.original = nil
                     }
                 }
-                actionChip("仅保留当前曲目", icon: "arrow.down.forward") {
+                chip(editing ? "完成调整" : "调整顺序", icon: editing ? "checkmark" : "arrow.up.arrow.down") {
+                    withAnimation(.easeOut(duration: 0.18)) { editing.toggle() }
+                }
+                chip("仅保留当前曲目", icon: "arrow.down.forward") {
                     if let now = player.current, player.queue.count > 1 {
                         original = player.queue
                         player.replaceQueue([now])
+                        editing = false
                     }
                 }
-                actionChip("保存当前播放列表", icon: "square.and.arrow.down") {
+                chip("保存当前播放列表", icon: "square.and.arrow.down") {
                     showSave = true
                 }
-                actionChip("停止播放", icon: "stop.fill", tint: TF.bad) {
-                    player.stop()
-                    dismiss()
-                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 2)
         }
     }
 
-    private func actionChip(_ title: String, icon: String, tint: Color = TF.ink, action: @escaping () -> Void) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.2)) { action() }
-        } label: {
+    private func chip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 12))
-                Text(title).font(.system(size: 13))
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
             }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .tfGlass(corner: 16, stroke: 0.14)
+            .foregroundStyle(TF.ink)
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(TF.ink.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(TF.ink.opacity(0.14), lineWidth: 0.5)
+            )
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: 曲目行
+
+    private func nowRow(_ song: Song) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 13) {
+                ZStack {
+                    CoverImage(id: song.cover ?? song.albumId, size: .small, corner: 9)
+                        .frame(width: 44, height: 44)
+                    if player.isPlaying {
+                        TFSpectrum(on: true)
+                            .scaleEffect(0.5)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.title)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TF.stone)
+                        .lineLimit(1)
+                    Text(song.artist.isEmpty ? "本机" : song.artist)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 60)
+            .padding(.leading, 12)
+            .contentShape(Rectangle())
+
+            Button {
+                player.removeFromQueue(song)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .frame(width: 46, height: 52)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("移出\(song.title)")
+        }
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(TF.ink.opacity(0.12)))
+    }
+
+    private func songRow(_ song: Song, at index: Int) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                guard !editing else { return }
+                player.play(song, queue: player.queue)
+            } label: {
+                HStack(spacing: 13) {
+                    CoverImage(id: song.cover ?? song.albumId, size: .small, corner: 9)
+                        .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(song.title)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                            .lineLimit(1)
+                        Text(subline(song))
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 60)
+                .padding(.leading, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if editing {
+                orderButton("chevron.up", enabled: index > 0) { move(song, by: -1) }
+                orderButton("chevron.down", enabled: index + 1 < upcoming.count) { move(song, by: 1) }
+            }
+
+            Button {
+                player.removeFromQueue(song)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .frame(width: 46, height: 52)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("移出\(song.title)")
+        }
+    }
+
+    private func orderButton(_ icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(TF.ink2)
+                .frame(width: 30, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+    }
+
+    private func subline(_ song: Song) -> String {
+        let artist = song.artist.trimmingCharacters(in: .whitespaces)
+        let length = tfClock(Double(song.durationMs) / 1000)
+        return artist.isEmpty ? length : "\(artist)　\(length)"
+    }
+
+    private func move(_ song: Song, by delta: Int) {
+        guard let from = player.queue.firstIndex(where: { $0.id == song.id }) else { return }
+        let to = from + delta
+        guard player.queue.indices.contains(to) else { return }
+        withAnimation(.easeOut(duration: 0.18)) {
+            player.moveInQueue(IndexSet(integer: from), to: to)
+        }
     }
 }
 

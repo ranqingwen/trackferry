@@ -52,6 +52,7 @@ struct RootView: View {
         }
         .tfScheme()
         .environmentObject(fold)
+        .task { BrandStore.shared.refresh() }
         .onChange(of: tab) { fold.activate($0) }
         // 详情页的「回到曲库首页」按钮。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryGotoLibrary)) { _ in
