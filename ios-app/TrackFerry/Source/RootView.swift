@@ -6,7 +6,7 @@ import SwiftUI
 struct RootView: View {
 
     @State private var tab: TFDockTab = .home
-    @StateObject private var fold = FoldCenter()
+    @StateObject private var fold = FoldCenter.shared
     @State private var showSearch = false
     /// 搜索页的初始词（此刻页「来源胶囊」找歌 / 菜单「找其它版本」时带进来）。
     @State private var searchQuery = ""
@@ -69,6 +69,10 @@ struct RootView: View {
         .onChange(of: tab) { newTab in
             showSearch = false
             fold.activate(newTab)
+        }
+        // 搜索是整页盖在最上面（不是页签）：PWA 的搜索页不折底栏，打开时先摊开。
+        .onChange(of: showSearch) { on in
+            fold.setSearch(on)
         }
         // 详情页的「回到曲库首页」按钮。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryGotoLibrary)) { _ in

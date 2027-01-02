@@ -75,6 +75,14 @@ extension TFPreset {
             : Color(hex: id == "paper" ? 0xFFFDF8 : 0xFFFFFF).opacity(0.08)
     }
 
+    /// Dock / 迷你播放条的玻璃底（PWA `--dock-blur-bg`）：比内容玻璃透得多 ——
+    /// 深色是 `rgb(14 22 26 / .16)`，浅色是白色 22%→8% 的竖渐变，暖宣纸另有一套米白。
+    var dockGlassColors: [Color] {
+        if dark { return [Color(hex: 0x0E161A).opacity(0.16), Color(hex: 0x0E161A).opacity(0.16)] }
+        if id == "paper" { return [Color(hex: 0xFFFDF8).opacity(0.24), Color(hex: 0xFAF5EC).opacity(0.09)] }
+        return [.white.opacity(0.22), .white.opacity(0.08)]
+    }
+
     /// conic 描边六段（从 300deg 起）：深色白高光，浅色白/墨交替。
     var glassRimColors: [Color] {
         if dark {
@@ -112,6 +120,8 @@ extension TFPreset {
 struct TFGlass: ViewModifier {
     var corner: CGFloat = 22
     var stroke: Double = 0.14
+    /// 批次 27：Dock / 迷你播放条专用玻璃（PWA `.dock-glass`：`--dock-blur-bg`，几乎全透只留一层雾）。
+    var dock: Bool = false
     @ObservedObject private var theme = TFTheme.shared
 
     func body(content: Content) -> some View {
@@ -122,20 +132,30 @@ struct TFGlass: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    shape.fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white.opacity(g.0 * 1.35), location: 0),
-                                .init(color: .white.opacity(g.1 * 1.2), location: 0.46),
-                                .init(color: .white.opacity(g.2 * 1.3), location: 1)
-                            ],
-                            startPoint: .top, endPoint: .bottom
+                    if dock {
+                        // 对齐 PWA：只压一层很薄的底色（深色 16% 深青 / 浅色白渐变），不再叠白色高光与厚底。
+                        shape.fill(
+                            LinearGradient(
+                                colors: p.dockGlassColors,
+                                startPoint: .top, endPoint: .bottom
+                            )
                         )
-                    )
-                    shape.fill(p.glassBase)
+                    } else {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white.opacity(g.0 * 1.35), location: 0),
+                                    .init(color: .white.opacity(g.1 * 1.2), location: 0.46),
+                                    .init(color: .white.opacity(g.2 * 1.3), location: 1)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                        shape.fill(p.glassBase)
+                    }
                 }
                 .compositingGroup()
-                .saturation(1.45)
+                .saturation(dock ? 1.55 : 1.45)
                 .shadow(color: p.glassShadow.opacity(p.dark ? 0.32 : 0.15), radius: p.dark ? 17 : 14, x: 0, y: p.dark ? 10 : 8)
                 .shadow(color: p.glassShadow.opacity(p.dark ? 0.18 : 0.05), radius: 3, x: 0, y: p.dark ? 2 : 1)
             }
@@ -181,6 +201,13 @@ struct TFGlass: ViewModifier {
 extension View {
     func tfGlass(corner: CGFloat = 22, stroke: Double = 0.14) -> some View {
         modifier(TFGlass(corner: corner, stroke: stroke))
+    }
+}
+
+extension View {
+    /// 底部 Dock / 迷你播放条玻璃：和 PWA 的 `.dock-glass` 一样透（背景只是被看不清，不是被盖住）。
+    func tfDockGlass(corner: CGFloat, stroke: Double = 0.16) -> some View {
+        modifier(TFGlass(corner: corner, stroke: stroke, dock: true))
     }
 }
 

@@ -56,6 +56,8 @@ struct DockView: View {
             }
         }
         .padding(.horizontal, 18)
+        // 折叠 / 展开做一段柔和的过渡（PWA 胶囊 48↔62、nowbar 48↔56 是 .4s 缓动）。
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: fold.folded)
         .sheet(isPresented: $showQueue) { QueueSheet() }
     }
 
@@ -78,7 +80,7 @@ struct DockView: View {
                 .padding(4)
                 .frame(height: 62)
                 .frame(maxWidth: .infinity)
-                .tfGlass(corner: 31, stroke: 0.16)
+                .tfDockGlass(corner: 31)
                 .frame(maxWidth: 290)
 
                 Spacer(minLength: 0)
@@ -150,7 +152,7 @@ struct DockView: View {
     // MARK: 折叠态
 
     private var foldedDock: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             // 只留当前页签的图标，点一下展开完整 Dock（不滚回顶部）。
             Button {
                 fold.expand()
@@ -159,7 +161,7 @@ struct DockView: View {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(TF.stone)
                     .frame(width: 48, height: 48)
-                    .tfGlass(corner: 24, stroke: 0.16)
+                    .tfDockGlass(corner: 24)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(tab.title)
@@ -181,7 +183,7 @@ struct DockView: View {
                 .font(.system(size: size > 50 ? 19 : 18, weight: .medium))
                 .foregroundStyle(TF.ink)
                 .frame(width: size, height: size)
-                .tfGlass(corner: size / 2, stroke: 0.16)
+                .tfDockGlass(corner: size / 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("搜索")
@@ -271,7 +273,7 @@ struct DockNowBar: View {
         .padding(.horizontal, compact ? 6 : 8)
         .frame(height: compact ? 48 : 56)
         .frame(maxWidth: .infinity)
-        .tfGlass(corner: compact ? 24 : 28, stroke: 0.16)
+        .tfDockGlass(corner: compact ? 24 : 28)
     }
 
     private var subtitle: String {

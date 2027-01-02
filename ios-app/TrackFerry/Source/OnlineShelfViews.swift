@@ -1879,3 +1879,11 @@ struct OnlineArtistView: View {
         retryTurn += 1
     }
 }
+
+/// `.sheet(item:)` / `tfPushItem` 要 `Identifiable`；`OnlineShelf` 的编号在不同平台会撞，包一层。
+struct IdentifiedShelf: Identifiable {
+    let value: OnlineShelf
+    var id: String { value.identity }
+
+    init(_ value: OnlineShelf) { self.value = value }
+}

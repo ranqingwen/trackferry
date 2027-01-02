@@ -20,6 +20,8 @@ struct TFNavShell<Content: View>: View {
             content()
                 .navigationBarBackButtonHidden(true)
                 .tfSwipeBack()
+                // 批次 27：推入的详情页往下滑时，底栏照 PWA 一样折叠。
+                .tfFoldProbe()
         } else {
             NavigationStack {
                 content()
@@ -128,6 +130,7 @@ struct TFSubPage<Content: View, Trailing: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .tfNavHidden()
         .tfSwipeBack()
+        .tfFoldProbe()
     }
 }
 
