@@ -409,6 +409,21 @@ final class APIClient {
         )
     }
 
+    /// 曲库搜索（网页端接口 `/api/library/search`）：歌带 `near`（差一个字才搜到），
+    /// 歌手 / 专辑按整个曲库找。和 PWA 搜索页是同一个接口。
+    func searchLibrary(_ query: String) async throws -> LibrarySearchResult {
+        try await webGet("library/search", query: [URLQueryItem(name: "q", value: query)])
+    }
+
+    /// 在线搜索一页（网页端接口 `/api/library/online`）：各平台应答状况 + 歌曲，
+    /// 外加 `page` / `more` 供「加载更多」。和 PWA `api.searchOnline` 是同一个接口。
+    func searchOnline(_ query: String, page: Int = 1) async throws -> OnlineSearchPage {
+        try await webGet("library/online", query: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "page", value: String(page)),
+        ])
+    }
+
     // MARK: 榜单
 
     /// 支持哪些平台、每个平台有哪些榜。

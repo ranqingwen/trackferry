@@ -181,6 +181,8 @@ struct TFSortMenu<Content: View>: View {
 struct TFFoldHead: View {
     let title: String
     let count: Int
+    /// 数量文字要写成「60+」这种时直接给；不给就显示 `count`。
+    var countLabel: String? = nil
     @Binding var open: Bool
 
     var body: some View {
@@ -195,7 +197,7 @@ struct TFFoldHead: View {
                 Text(title)
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(TF.ink)
-                Text("\(count)")
+                Text(countLabel ?? "\(count)")
                     .font(.system(size: 14))
                     .foregroundStyle(TF.ink3)
             }

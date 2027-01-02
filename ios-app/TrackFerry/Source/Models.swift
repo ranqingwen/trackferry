@@ -165,6 +165,8 @@ struct Song: Codable, Identifiable, Hashable {
     let sourceKind: String?
     /// 剥掉宿主机前缀的相对目录路径，供离线搭文件夹树。
     let folderRel: String?
+    /// 曲库搜索时「差一个字才搜到」的标记（`/api/library/search` 的 `near`），其余接口不带。
+    var near: Bool? = nil
 }
 
 /// 专辑摘要。
