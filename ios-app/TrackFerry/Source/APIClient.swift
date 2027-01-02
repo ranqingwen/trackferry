@@ -1190,6 +1190,15 @@ final class APIClient {
     }
 
     /// 一张专辑和它的歌，按专辑自己的曲序。
+    /// 随机播放排除（PWA `api.setRandomExcluded`）：`PUT /api/lists/{id}/random-exclusion`。
+    /// 专辑列表 id 用 `libalbum:<专辑 id>`，歌单用它的 guid。
+    func setRandomExcluded(listID: String, exclude: Bool) async throws -> Bool {
+        struct Body: Encodable { let exclude: Bool }
+        struct Resp: Decodable { let randomExcluded: Bool }
+        let r: Resp = try await webPut("lists/\(encodePathComponent(listID))/random-exclusion", body: Body(exclude: exclude))
+        return r.randomExcluded
+    }
+
     func albumDetail(id: String) async throws -> AlbumDetailResponse {
         try await webGet("library/albums/\(encodePathComponent(id))")
     }

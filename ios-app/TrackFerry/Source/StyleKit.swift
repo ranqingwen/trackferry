@@ -126,3 +126,81 @@ struct TFBrandPulse: View {
             .accessibilityHidden(true)
     }
 }
+
+
+// MARK: - 批次 12：对齐 PWA 的按钮 / 排序 / 折叠标题
+
+/// 玻璃胶囊按钮（PWA 的 `.btn.glass-btn`：播放专辑、播放这个歌手…）。
+struct TFGlassButton: View {
+    let icon: String
+    let title: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(TF.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 38)
+            .tfGlass(corner: 19, stroke: 0.2)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 下拉排序胶囊（PWA 的 SortChips 折叠式：当前排序 + 向下箭头）。
+struct TFSortMenu<Content: View>: View {
+    let title: String
+    @ViewBuilder var menu: () -> Content
+
+    var body: some View {
+        Menu {
+            menu()
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(TF.ink3)
+            }
+            .foregroundStyle(TF.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .tfGlass(corner: 18, stroke: 0.18)
+        }
+    }
+}
+
+/// 可折叠的分组标题（PWA 的 `Fold`：箭头 + 标题 + 数量）。
+struct TFFoldHead: View {
+    let title: String
+    let count: Int
+    @Binding var open: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(TF.ink2)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                Text(title)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                Text("\(count)")
+                    .font(.system(size: 14))
+                    .foregroundStyle(TF.ink3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
