@@ -54,8 +54,14 @@ struct ChartsView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TFBackButton(title: "更多") { dismiss() }
-                    TFPageTitle(text: "榜单")
+                    VStack(alignment: .leading, spacing: TFHead.gap) {
+                        HStack(spacing: 0) {
+                            TFBackButton(title: "更多") { dismiss() }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: TFHead.bar)
+                        TFPageTitle(text: "榜单")
+                    }
                     platformBar
                     chartTabs
 

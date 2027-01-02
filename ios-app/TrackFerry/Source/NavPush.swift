@@ -18,6 +18,10 @@ struct TFNavShell<Content: View>: View {
     var body: some View {
         if pushed {
             content()
+                // 批次 32：推入页统一铺主题背景（之前 NavigationStack 的系统黑底把根层的渐变盖住了），
+                // 列表（List）也把系统不透明底色隐掉，露出主题渐变（夜渡深青 / 晨雾青等）。
+                .scrollContentBackground(.hidden)
+                .background(TFBackground())
                 // 批次 30：被推入的页面底部给 Dock 让位，滑到底最后一行不会被底栏 / 迷你播放条挡住。
                 .safeAreaInset(edge: .bottom) { Color.clear.frame(height: TFInsets.dock) }
                 .navigationBarBackButtonHidden(true)
@@ -84,19 +88,21 @@ struct TFPageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // 批次 32：和根页 / 设置页统一 —— 返回胶囊行 34pt，隔 12pt，30pt 大标题。
+        VStack(alignment: .leading, spacing: TFHead.gap) {
             HStack(alignment: .center, spacing: 8) {
                 TFBackButton(title: backTitle, action: onBack)
                 Spacer(minLength: 8)
                 trailing()
             }
+            .frame(height: TFHead.bar)
             Text(title)
-                .font(.system(size: 32, weight: .bold))
+                .font(.system(size: TFHead.title, weight: .bold))
                 .foregroundStyle(TF.ink)
                 .lineLimit(1)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, TFHead.top)
     }
 }
 
@@ -130,6 +136,9 @@ struct TFSubPage<Content: View, Trailing: View>: View {
             content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // 批次 32：设置子页也铺主题背景，List 的默认不透明底色隐掉（之前整页是系统黑）。
+        .scrollContentBackground(.hidden)
+        .background(TFBackground())
         // 批次 30：设置子页底部同样给 Dock 留空（List / ScrollView 最后一行能滑到 Dock 上面）。
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: TFInsets.dock) }
         .tfNavHidden()

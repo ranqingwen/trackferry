@@ -20,40 +20,29 @@ struct MoreView: View {
     var body: some View {
         NavigationStack {
         FoldedScroll(tab: .more) {
-            VStack(alignment: .leading, spacing: 18) {
-                TFScrollTopAnchor.anchorView
+            // 批次 32：和曲库 / 歌单统一顶部节奏 —— 第一行 34pt（右侧界面颜色按钮），
+            // 隔 12pt 是 30pt「更多」大标题，下面的分组保持 18pt 间距。
+            VStack(alignment: .leading, spacing: TFHead.gap) {
                 HStack(alignment: .center) {
-                    TFPageTitle(text: "更多")
                     Spacer(minLength: 0)
-                    // 界面颜色：四套预设（两深两浅），和 PWA 的「界面颜色」一样。
-                    Button {
-                        showTheme = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "circle.lefthalf.filled")
-                            Text(theme.preset.label)
-                        }
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink2)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .tfGlass(corner: 16, stroke: 0.18)
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .accessibilityLabel("界面颜色：\(theme.preset.label)")
+                    themeButton
                 }
+                .frame(height: TFHead.bar)
 
-                group(mainRows)
-                group(listenRows)
-                group(findRows)
+                TFPageTitle(text: "更多")
 
-                voiceOrb
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 26)
+                VStack(alignment: .leading, spacing: 18) {
+                    group(mainRows)
+                    group(listenRows)
+                    group(findRows)
+
+                    voiceOrb
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 26)
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, TFHead.top)
             .padding(.bottom, 150)
         }
         .tfNavHidden()
@@ -67,6 +56,26 @@ struct MoreView: View {
             }
         }
         }
+    }
+
+    /// 界面颜色：四套预设（两深两浅），和 PWA 的「界面颜色」一样；只在更多页右上角保留。
+    private var themeButton: some View {
+        Button {
+            showTheme = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "circle.lefthalf.filled")
+                Text(theme.preset.label)
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(TF.ink2)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .tfGlass(corner: 16, stroke: 0.18)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("界面颜色：\(theme.preset.label)")
     }
 
     private func group(_ rows: [MoreRoute]) -> some View {
@@ -317,7 +326,7 @@ struct SettingsView: View {
                         .padding(.top, 4)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, 0)
                 .padding(.bottom, 40)
             }
             .background(
@@ -350,15 +359,8 @@ struct SettingsView: View {
     // MARK: 顶部
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TFBackButton(title: "更多") { dismiss() }
-            Text("设置")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(TF.ink)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        // 批次 32：和设置子页 / 根页统一 —— 「‹ 更多」胶囊行 34pt，隔 12pt，30pt「设置」。
+        TFPageHeader(title: "设置", backTitle: "更多", onBack: { dismiss() })
     }
 
     /// 分组胶囊条：玻璃胶囊里的滑片，选了哪个就只看哪一组（再点「全部」看全部）。

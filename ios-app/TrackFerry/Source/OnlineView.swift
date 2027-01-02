@@ -107,8 +107,14 @@ struct OnlineView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TFBackButton(title: "更多") { dismiss() }
-                    TFPageTitle(text: "在线音源")
+                    VStack(alignment: .leading, spacing: TFHead.gap) {
+                        HStack(spacing: 0) {
+                            TFBackButton(title: "更多") { dismiss() }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: TFHead.bar)
+                        TFPageTitle(text: "在线音源")
+                    }
 
                     TFSearchField(placeholder: "搜线上歌名、歌手", text: $keyword) {
                         Task { await run() }

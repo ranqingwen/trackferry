@@ -5,7 +5,7 @@ import UIKit
 /// Dock 折叠状态中心（PWA `Dock` 组件里的 `small / folded`）。
 ///
 /// 对齐 `web/src/components/Dock.tsx`：
-/// - 只在内容页折叠；**此刻**与**搜索页**不折叠（`tab !== 'home' && tab !== 'search'`）；
+/// - 只在内容页折叠；**此刻**页不折叠；搜索页批次 32 起也折叠；
 /// - 被推入的详情页（专辑 / 歌手 / 歌单 / 设置子页…）也照样折叠：PWA 的滚动监听是挂在整页上的；
 /// - 不按绝对偏移，而是按「滚动方向累计」：往下滚过 36pt 折起来；往回滚 24pt 或回到离顶 40pt 内展开；
 /// - 轻点折叠后的圆胶囊只展开，不滚回顶部；再点当前页签才滚回顶部。
@@ -39,14 +39,12 @@ final class FoldCenter: ObservableObject {
         }
     }
 
-    /// 整页搜索打开 / 关闭（根层调用）：打开时先摊开，搜索页永远不折。
+    /// 整页搜索打开 / 关闭（根层调用）：每次开关都先摊开并重置滚动基准。
     func setSearch(_ on: Bool) {
         searchOpen = on
-        if on {
-            lastKey = ""
-            run = 0
-            unfold()
-        }
+        lastKey = ""
+        run = 0
+        unfold()
     }
 
     /// 每页滚动偏移回报（minY：0 = 顶部，往下滚为负）。
@@ -78,7 +76,8 @@ final class FoldCenter: ObservableObject {
             }
             return
         }
-        feed(k, y: y, allowFold: !searchOpen)
+        // 批次 32：搜索页往上滑时底栏也要收缩（以前 searchOpen 时禁止折叠）。
+        feed(k, y: y, allowFold: true)
     }
 
     private func feed(_ key: String, y raw: CGFloat, allowFold: Bool) {
@@ -141,7 +140,10 @@ struct FoldedScroll<Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 content()
+                    .id(TFScrollTopAnchor.id)
             }
+            // 批次 32：根页 tab 也铺主题背景（NavigationStack 的系统黑底会盖住根层 TFBackground）。
+            .background(TFBackground())
             .background(TFScrollFoldProbe())
             .onChange(of: fold.scrollTopTick) { _ in
                 guard fold.scrollTopTick > 0 else { return }
@@ -167,11 +169,24 @@ enum TFScrollTopAnchor {
 /// 把偏移报给 `FoldCenter`。批次 26 之前只有三个页签根页包了 `FoldedScroll`，推到专辑 / 歌手页后
 /// 怎么往下滑底栏都不折 —— PWA 的滚动监听挂在整页上，推到哪都折。
 struct TFScrollFoldProbe: UIViewRepresentable {
-    func makeUIView(context: Context) -> TFScrollFoldProbeView { TFScrollFoldProbeView() }
-    func updateUIView(_ uiView: TFScrollFoldProbeView, context: Context) {}
+    /// 所在页面当前是不是露在屏幕上（搜索页常驻根视图、只切可见性）：
+    /// 由隐藏变可见时让探针重新找一次滚动视图（批次 32 搜索页也要折叠）。
+    var active: Bool = true
+
+    func makeUIView(context: Context) -> TFScrollFoldProbeView {
+        let v = TFScrollFoldProbeView()
+        v.isActive = active
+        return v
+    }
+
+    func updateUIView(_ uiView: TFScrollFoldProbeView, context: Context) {
+        uiView.setActive(active)
+    }
 }
 
 final class TFScrollFoldProbeView: UIView {
+
+    var isActive = true
 
     private let key = UUID().uuidString
     private weak var target: UIScrollView?
@@ -191,13 +206,23 @@ final class TFScrollFoldProbeView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if target == nil { findSoon() }
+        if target == nil && isActive { findSoon() }
+    }
+
+    func setActive(_ on: Bool) {
+        guard isActive != on else { return }
+        isActive = on
+        if on, target == nil {
+            findTask?.cancel()
+            findTask = nil
+            findSoon()
+        }
     }
 
     private var findTask: Task<Void, Never>?
 
     private func findSoon() {
-        guard target == nil, findTask == nil else { return }
+        guard isActive, target == nil, findTask == nil else { return }
         findTask = Task { @MainActor [weak self] in
             // 内容（歌单网格 / 书架）是异步加载的，刚进来时页面可能还不够高、找不到可滚的
             // UIScrollView，这里每 150ms 再试一次，最多约 9 秒。

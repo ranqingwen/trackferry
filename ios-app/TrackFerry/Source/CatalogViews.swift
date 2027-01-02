@@ -1906,7 +1906,7 @@ struct TFBackButton: View {
             }
             .foregroundStyle(TF.ink)
             .padding(.horizontal, 13)
-            .padding(.vertical, 7)
+            .frame(height: TFHead.bar)
             .background(Capsule().fill(TF.ink.opacity(0.08)))
             .overlay(Capsule().stroke(TF.ink.opacity(0.14), lineWidth: 1))
             .contentShape(Rectangle())

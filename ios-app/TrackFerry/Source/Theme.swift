@@ -256,7 +256,7 @@ struct TFPill: View {
             }
             .foregroundStyle(TF.ink)
             .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .frame(height: TFHead.bar)
             .tfGlass(corner: 18, stroke: 0.18)
         }
         .buttonStyle(.plain)
@@ -303,8 +303,18 @@ struct TFSearchField: View {
             if autoFocus { isFocused = true }
         }
         .onChange(of: autoFocus) { on in
-            isFocused = on
+            // 批次 32：从 Dock 搜索球进来时按钮还占着第一响应者，同步设焦点会被抢回去 ——
+            // 下一轮主线程 + 稍后再各设一次，确保键盘弹到搜索框（打开搜索页焦点就在输入框）。
+            if on {
+                DispatchQueue.main.async { isFocused = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    if autoFocus { isFocused = true }
+                }
+            } else {
+                isFocused = false
+            }
         }
+        .onDisappear { isFocused = false }
     }
 }
 
@@ -344,6 +354,17 @@ struct TFSectionHead: View {
     }
 }
 
+/// 页面顶部统一的垂直节奏（批次 32）：页签根页、推入详情页、设置子页共用 ——
+/// 左上角胶囊（「播放到」/ 返回）同一高度（34pt，离安全区 8pt），下面隔 12pt 是 30pt 大标题。
+/// 之前曲库 / 歌单的锚点占了 VStack 间距（16 / 14）、更多页标题直接顶在最上面、
+/// 设置页标题 32pt、搜索页 34pt，各页上下不齐、字号也不统一。
+enum TFHead {
+    static let top: CGFloat = 8
+    static let bar: CGFloat = 34
+    static let gap: CGFloat = 12
+    static let title: CGFloat = 30
+}
+
 /// 页面大标题（PWA 的 h1）。
 struct TFPageTitle: View {
     let text: String
@@ -352,7 +373,7 @@ struct TFPageTitle: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: TFHead.title, weight: .bold))
                 .foregroundStyle(TF.ink)
             if let count {
                 Text(count)

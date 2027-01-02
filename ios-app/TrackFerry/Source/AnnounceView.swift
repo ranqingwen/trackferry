@@ -103,11 +103,17 @@ struct AnnounceView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    TFBackButton(title: "更多") {
-                        recorder.discard()
-                        dismiss()
+                    VStack(alignment: .leading, spacing: TFHead.gap) {
+                        HStack(spacing: 0) {
+                            TFBackButton(title: "更多") {
+                                recorder.discard()
+                                dismiss()
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: TFHead.bar)
+                        TFPageTitle(text: "传声")
                     }
-                    TFPageTitle(text: "传声")
                     if isLoading && targets == nil {
                         ProgressView("正在读音箱…")
                             .tint(TF.ink)

@@ -61,6 +61,7 @@ struct RootView: View {
 
             DockView(
                 tab: $tab,
+                searching: showSearch,
                 onSearch: { showSearch = true },
                 onOpenPlayer: { tab = .home },
                 closeSearch: { showSearch = false }

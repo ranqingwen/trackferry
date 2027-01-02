@@ -34,6 +34,8 @@ enum TFDockTab: Int, CaseIterable, Hashable {
 struct DockView: View {
 
     @Binding var tab: TFDockTab
+    /// 批次 32：搜索整页打开时，页签不再显示选中高光 = 焦点落在右上角搜索球上（像 PWA 的 `.orb.on`）。
+    var searching: Bool = false
     var onSearch: () -> Void
     /// 点迷你播放条：回到「此刻」（此刻页就是播放页，PWA 的 `navigate({ page: 'home' })`）。
     var onOpenPlayer: () -> Void
@@ -92,7 +94,7 @@ struct DockView: View {
     }
 
     private func tabButton(_ item: TFDockTab) -> some View {
-        let active = tab == item
+        let active = !searching && tab == item
         return Button {
             closeSearch()
             if active {
@@ -157,14 +159,14 @@ struct DockView: View {
             Button {
                 fold.expand()
             } label: {
-                Image(systemName: tab.icon)
+                Image(systemName: searching ? "magnifyingglass" : tab.icon)
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(TF.stone)
                     .frame(width: 48, height: 48)
                     .tfDockGlass(corner: 24)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(tab.title)
+            .accessibilityLabel(searching ? "搜索" : tab.title)
 
             if player.current != nil {
                 DockNowBar(onOpen: onOpenPlayer, onQueue: { showQueue = true }, compact: true)
@@ -181,12 +183,13 @@ struct DockView: View {
         Button(action: onSearch) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: size > 50 ? 19 : 18, weight: .medium))
-                .foregroundStyle(TF.ink)
+                .foregroundStyle(searching ? TF.stone : TF.ink)
                 .frame(width: size, height: size)
                 .tfDockGlass(corner: size / 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("搜索")
+        .accessibilityAddTraits(searching ? .isSelected : [])
     }
 }
 

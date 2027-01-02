@@ -90,7 +90,11 @@ struct SpeakersView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TFBackButton(title: "更多") { dismiss() }
+                    HStack(spacing: 0) {
+                        TFBackButton(title: "更多") { dismiss() }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: TFHead.bar)
                     header
 
                     TFSegments(items: segments, selected: $tab)

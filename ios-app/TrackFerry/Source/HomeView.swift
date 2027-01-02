@@ -18,8 +18,6 @@ struct HomeView: View {
     @ObservedObject private var player = AudioPlayerManager.shared
     /// 当前「界面形象」：顶部 logo 与进度条上的小形象都跟着它走。
     @ObservedObject private var brand = BrandStore.shared
-    @ObservedObject private var theme = TFTheme.shared
-    @State private var showTheme = false
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
@@ -96,11 +94,6 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showTimer) { SleepTimerSheet() }
         .sheet(isPresented: $showHistory) { RecentHistorySheet() }
-        .sheet(isPresented: $showTheme) {
-            ThemePickerSheet { id in
-                TFTheme.shared.pick(id)
-            }
-        }
         .overlay(alignment: .top) {
             if let toast {
                 Text(toast)
@@ -126,23 +119,7 @@ struct HomeView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(TF.ink)
             Spacer(minLength: 0)
-            // 批次 31：界面颜色按钮回到主界面（此刻页右上角），和「更多」页那枚同一套四色预设。
-            Button {
-                showTheme = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "circle.lefthalf.filled")
-                    Text(theme.preset.label)
-                }
-                .font(.system(size: 13))
-                .foregroundStyle(TF.ink2)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .tfGlass(corner: 16, stroke: 0.18)
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .accessibilityLabel("界面颜色：\(theme.preset.label)")
+            // 批次 32：此刻页（播放页）不放界面颜色按钮，只在「更多」页右上角保留。
         }
         .padding(.top, 8)
     }
@@ -422,7 +399,7 @@ struct HomeView: View {
         )
     }
 
-    /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）。
+    /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）+ 底下假频谱。
     private func coverPage(_ song: Song) -> some View {
         GeometryReader { geo in
             // 批次 30：封面放大，圆角改回和专辑页一样（10）；歌词往下挪一点。
@@ -441,17 +418,19 @@ struct HomeView: View {
                         .padding(6)
                 }
 
-                // 假频谱（原作者 iOS 的跳动小条，纯动画不接音频）。
-                if player.isPlaying {
-                    TFSpectrum(on: player.isPlaying)
-                        .padding(.top, 14)
-                }
-
                 lyricRows(song)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50, alignment: .top)
                     .padding(.top, 22)
+
+                // 批次 32：假频谱（原作者 iOS 的跳动小条，纯动画不接音频）挪到歌词下面。
+                if player.isPlaying {
+                    TFSpectrum(on: player.isPlaying)
+                        .padding(.top, 16)
+                }
             }
+            // 批次 32：整块往下移一点（居中布局 + 顶部留白，视觉下移约 12pt）。
+            .padding(.top, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .contentShape(Rectangle())

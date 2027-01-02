@@ -194,11 +194,15 @@ struct PlaylistsView: View {
     var body: some View {
         NavigationStack {
         FoldedScroll(tab: .playlists) {
-            VStack(alignment: .leading, spacing: 14) {
-                TFScrollTopAnchor.anchorView
-                TFPill(icon: "display", label: "播放到", value: "本机") {
-                    showOutputs = true
+            VStack(alignment: .leading, spacing: TFHead.gap) {
+                // 批次 32：和曲库 / 更多 / 推入页统一顶部节奏 —— 胶囊行 34pt，隔 12pt，30pt 大标题。
+                HStack(spacing: 8) {
+                    TFPill(icon: "display", label: "播放到", value: "本机") {
+                        showOutputs = true
+                    }
+                    Spacer(minLength: 0)
                 }
+                .frame(height: TFHead.bar)
 
                 TFPageTitle(text: "歌单", count: (total ?? 0) > 0 ? "\(total ?? 0) 个" : nil)
 
@@ -254,7 +258,7 @@ struct PlaylistsView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, TFHead.top)
             .padding(.bottom, 150)
         }
         .task { await load() }

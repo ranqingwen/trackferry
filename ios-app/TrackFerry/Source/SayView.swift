@@ -117,8 +117,14 @@ struct SayView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    TFBackButton(title: "更多") { dismiss() }
-                    TFPageTitle(text: "怎么说")
+                    VStack(alignment: .leading, spacing: TFHead.gap) {
+                        HStack(spacing: 0) {
+                            TFBackButton(title: "更多") { dismiss() }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: TFHead.bar)
+                        TFPageTitle(text: "怎么说")
+                    }
                     if let way = currentWay {
                         hero(way)
                     }

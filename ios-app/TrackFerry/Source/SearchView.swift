@@ -93,9 +93,11 @@ struct SearchView: View {
     private static let bookmarkKey = "tf.searchBookmarks"
     private static let recentLimit = 12
     private static let few = 8
+    // 批次 32：专辑改成一排 3 张（和曲库的专辑网格一样：缝 14、行距 18）。
     private static let albumColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 14, alignment: .top),
+        GridItem(.flexible(), spacing: 14, alignment: .top),
+        GridItem(.flexible(), spacing: 14, alignment: .top),
     ]
     private static let artistColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -159,10 +161,12 @@ struct SearchView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, TFHead.top)
             .padding(.bottom, 150)
         }
         .background(TFBackground())
+        // 批次 32：搜索页往上滑时底栏也要收缩（和曲库 / 歌单 / 推入页同一套探针）。
+        .background(TFScrollFoldProbe(active: active))
         .tfNavHidden()
         .tfSwipeBack()
         .tfScheme()
@@ -222,15 +226,17 @@ struct SearchView: View {
     // MARK: 顶栏与搜索框
 
     private var header: some View {
-        // PWA `.search-top header`：左边 34px「搜索」，右边「播放到 本机」；整页没有关闭键。
-        HStack(alignment: .center, spacing: 12) {
-            Text("搜索")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(TF.ink)
-            Spacer(minLength: 0)
-            TFPill(icon: "display", label: "播放到", value: "本机") {
-                showOutputs = true
+        // 批次 32：和曲库 / 歌单 / 更多统一 —— 上行「播放到」胶囊（34pt），下行 30pt「搜索」大标题。
+        VStack(alignment: .leading, spacing: TFHead.gap) {
+            HStack(spacing: 8) {
+                TFPill(icon: "display", label: "播放到", value: "本机") {
+                    showOutputs = true
+                }
+                Spacer(minLength: 0)
             }
+            .frame(height: TFHead.bar)
+
+            TFPageTitle(text: "搜索")
         }
     }
 
@@ -822,7 +828,7 @@ struct SearchView: View {
         Button {
             openAlbum(card)
         } label: {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 6) {
                 CoverImage(id: card.cover ?? card.albumId ?? card.id, size: .medium, corner: 10)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(alignment: .topTrailing) {
@@ -835,11 +841,11 @@ struct SearchView: View {
                         }
                     }
                 Text(card.name)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(TF.ink)
                     .lineLimit(1)
                 Text(card.subtitle)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12))
                     .foregroundStyle(TF.ink3)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -895,7 +901,7 @@ struct SearchView: View {
                 if loadingNow {
                     loadingView
                 } else {
-                    LazyVGrid(columns: Self.albumColumns, spacing: 20) {
+                    LazyVGrid(columns: Self.albumColumns, spacing: 18) {
                         ForEach(Array(cards.prefix(20))) { card in
                             albumTile(card)
                         }
@@ -922,7 +928,7 @@ struct SearchView: View {
             if shelfReady && cards.isEmpty {
                 emptyNote("\(here ? "曲库里" : "在线")没有名字带“\(key)”的专辑。")
             }
-            LazyVGrid(columns: Self.albumColumns, spacing: 20) {
+            LazyVGrid(columns: Self.albumColumns, spacing: 18) {
                 ForEach(cards) { card in
                     albumTile(card)
                 }

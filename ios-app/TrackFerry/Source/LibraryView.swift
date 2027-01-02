@@ -126,42 +126,48 @@ struct LibraryView: View {
         NavigationStack {
         FoldedScroll(tab: .library) {
             VStack(alignment: .leading, spacing: 16) {
-                TFScrollTopAnchor.anchorView
-                VStack(alignment: .leading, spacing: 16) {
-                    TFPill(icon: "display", label: "播放到", value: "本机") {
-                        showOutputs = true
+                // 批次 32：和歌单 / 更多 / 推入页统一顶部节奏 —— 胶囊行 34pt，隔 12pt，30pt 大标题。
+                VStack(alignment: .leading, spacing: TFHead.gap) {
+                    HStack(spacing: 8) {
+                        TFPill(icon: "display", label: "播放到", value: "本机") {
+                            showOutputs = true
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .frame(height: TFHead.bar)
 
                     TFPageTitle(text: "\(tfCount(titleCount)) 首歌")
 
-                    Text(subtitle)
-                        .font(.system(size: 14))
-                        .foregroundStyle(TF.ink2)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(subtitle)
+                            .font(.system(size: 14))
+                            .foregroundStyle(TF.ink2)
 
-                    // 曲库页的搜索入口：不做真输入框（之前 TextField 包在 Button 里点不动），
-                    // 用一个长得一样的静态胶囊，整块都能点开搜索页。
-                    Button(action: onOpenSearch) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink2)
-                            Text("歌名、歌手、专辑")
-                                .font(.system(size: 15))
-                                .foregroundStyle(TF.ink3)
-                            Spacer(minLength: 0)
+                        // 曲库页的搜索入口：不做真输入框（之前 TextField 包在 Button 里点不动），
+                        // 用一个长得一样的静态胶囊，整块都能点开搜索页。
+                        Button(action: onOpenSearch) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink2)
+                                Text("歌名、歌手、专辑")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(TF.ink3)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 44)
+                            .background(TF.ink.opacity(0.10), in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .background(TF.ink.opacity(0.10), in: Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("搜索歌名、歌手、专辑")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("搜索歌名、歌手、专辑")
 
-                    if let errorText {
-                        Text(errorText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
+                        if let errorText {
+                            Text(errorText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -194,7 +200,7 @@ struct LibraryView: View {
                     // 批次 28：曲库首页下面不再摆「全部歌曲」（PWA 手机端也去掉了）。
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, TFHead.top)
             .padding(.bottom, 150)
         }
         .task { await load() }

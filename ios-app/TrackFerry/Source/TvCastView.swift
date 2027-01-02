@@ -37,7 +37,11 @@ struct TvCastView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TFBackButton(title: "更多") { dismiss() }
+                    HStack(spacing: 0) {
+                        TFBackButton(title: "更多") { dismiss() }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: TFHead.bar)
                     header
 
                     Text("打开电视上的 TrackFerry，选择服务器后输入屏幕上的配对码。")
@@ -500,8 +504,14 @@ struct TvRemoteView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TFBackButton(title: "更多") { dismiss() }
-                    TFPageTitle(text: device.name)
+                    VStack(alignment: .leading, spacing: TFHead.gap) {
+                        HStack(spacing: 0) {
+                            TFBackButton(title: "更多") { dismiss() }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: TFHead.bar)
+                        TFPageTitle(text: device.name)
+                    }
                     if let playback {
                         nowPlaying(playback)
                         controls(playback)
