@@ -186,16 +186,17 @@ struct SearchView: View {
             if on { applyInitial() }
         }
         .tfPushItem($selectedAlbum) { album in
-            AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
+            AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true, backTitle: "搜索")
         }
         .tfPushItem($selectedArtist) { artist in
-            ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name), pushed: true)
+            ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name), pushed: true, backTitle: "搜索")
         }
         .tfPushItem($selectedOnlineArtist) { item in
             OnlineArtistView(
                 name: item.value.name,
                 source: item.value.source,
-                fallbackCover: item.value.cover,
+                // 批次 37：跟搜索卡片的头像保持一致（锁定过的兜底封面优先）。
+                fallbackCover: ArtistFaceStore.shared.fallback(name: item.value.name, source: item.value.source, current: item.value.cover) ?? item.value.cover,
                 pushed: true
             )
         }
@@ -744,9 +745,9 @@ struct SearchView: View {
 
     private func openSinger(_ card: SingerCard) {
         if let artist = card.artist {
-            selectedArtist = artist
+            tfPushNow($selectedArtist, artist)
         } else if let shelf = card.shelf {
-            selectedOnlineArtist = IdentifiedShelf(shelf)
+            tfPushNow($selectedOnlineArtist, IdentifiedShelf(shelf))
         }
     }
 
@@ -857,9 +858,9 @@ struct SearchView: View {
 
     private func openAlbum(_ card: AlbumCard) {
         if let album = card.libraryAlbum {
-            selectedAlbum = album
+            tfPushNow($selectedAlbum, album)
         } else if let shelf = card.shelf {
-            selectedOnlineAlbum = IdentifiedShelf(shelf)
+            tfPushNow($selectedOnlineAlbum, IdentifiedShelf(shelf))
         }
     }
 

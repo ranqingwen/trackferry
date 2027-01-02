@@ -40,7 +40,7 @@ struct SongRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 if selecting {
                     BatchCheckCircle(on: checked)
                 }
@@ -66,29 +66,39 @@ struct SongRow: View {
                         height: 16
                     )
                 }
+                .padding(.top, 3.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+                // 批次 37：右侧的格式 / 时长 / 波形（以及行外的「…」）统一对齐歌名第一行
+                // （第一行 19pt 高、从 3.5 起，中心在 13），不再在整行 44pt 里垂直居中。
                 if let tech, !tech.isEmpty {
                     Text(tech)
                         .font(.system(size: 11))
                         .foregroundStyle(TF.ink3)
                         .lineLimit(1)
+                        .frame(height: 19)
+                        .padding(.top, 3.5)
                 }
 
                 Text(tfClock(Double(song.durationMs) / 1000))
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(TF.ink3)
+                    .frame(height: 19)
+                    .padding(.top, 3.5)
 
-                if isCurrent {
-                    Image(systemName: "waveform")
-                        .foregroundStyle(TF.stone)
-                        .font(.system(size: 13))
-                        // 批次 36：和 FavHeart 一样占 24×24，播放行 / 未播放行的时长与格式列左右对齐。
-                        .frame(width: 24, height: 24)
-                } else {
-                    // 原作者 iOS：每行都能点的小红心。
-                    FavHeart(song: song)
+                // 批次 37：歌曲行不再摆红心（收藏在「…」菜单里）；播放中的波形占同样的 24pt 宽，
+                // 让播放行 / 未播放行的时长与格式列还是左右对齐。
+                Group {
+                    if isCurrent {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(TF.stone)
+                            .font(.system(size: 13))
+                    } else {
+                        Color.clear
+                    }
                 }
+                .frame(width: 24, height: 19)
+                .padding(.top, 3.5)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -597,6 +607,8 @@ struct AlbumSongsView: View {
     var songs: [Song] = []
     /// 批次 21：从上一层 push 进来（外层已有导航栈）时为 true，不再自己套 NavigationStack。
     var pushed: Bool = false
+    /// 批次 37：顶部返回胶囊上的文字（曲库 / 歌手 / 搜索…）。
+    var backTitle: String = "返回"
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var offline = OfflineManager.shared
@@ -667,6 +679,15 @@ struct AlbumSongsView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    // 批次 37：返回条放进内容里，跟页面一起上下滚（不再用吸顶的系统导航栏）。
+                    TFScrollBackBar(title: selecting ? "取消" : backTitle) {
+                        if selecting {
+                            selecting = false
+                            batch.clear()
+                        } else {
+                            dismiss()
+                        }
+                    }
                     header
 
                     // 专辑介绍（PWA 的 `AlbumBio`）：默认只露三行，「展开」看全文。
@@ -716,7 +737,8 @@ struct AlbumSongsView: View {
 
                     LazyVStack(spacing: 0) {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, song in
-                            HStack(spacing: 4) {
+                            // 批次 37：整行顶部对齐，「…」也对齐歌名第一行（行内上边距 8 + 首行中心 13 = 21，按钮 30 高 → 上移 6）。
+                            HStack(alignment: .top, spacing: 4) {
                                 SongRow(
                                     song: song,
                                     isCurrent: player.current?.id == song.id,
@@ -735,6 +757,7 @@ struct AlbumSongsView: View {
                                 }
                                 if !selecting {
                                     SongMenuButton(song: song, inQueue: hit)
+                                        .padding(.top, 6)
                                 }
                             }
                         }
@@ -760,20 +783,7 @@ struct AlbumSongsView: View {
                 }
                 .padding(.bottom, 40)
             }
-            .navigationTitle(album.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if selecting {
-                        Button("取消") {
-                            selecting = false
-                            batch.clear()
-                        }
-                    } else {
-                        TFBackButton { dismiss() }
-                    }
-                }
-            }
+            .tfNavHidden()
             .safeAreaInset(edge: .bottom) {
                 if selecting {
                     BatchBar(batch: batch, page: visible, onCancel: {
@@ -918,6 +928,8 @@ struct ArtistSongsView: View {
     var songs: [Song] = []
     /// 批次 21：从上一层 push 进来时为 true。
     var pushed: Bool = false
+    /// 批次 37：顶部返回胶囊上的文字（曲库 / 搜索…）。
+    var backTitle: String = "返回"
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
@@ -1004,6 +1016,15 @@ struct ArtistSongsView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    // 批次 37：返回条放进内容里，跟页面一起上下滚（不再用吸顶的系统导航栏）。
+                    TFScrollBackBar(title: selecting ? "取消" : backTitle) {
+                        if selecting {
+                            selecting = false
+                            batch.clear()
+                        } else {
+                            dismiss()
+                        }
+                    }
                     header
 
                     if let errorText {
@@ -1046,9 +1067,10 @@ struct ArtistSongsView: View {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 16) {
                                 ForEach(sortedAlbums) { album in
                                     Button {
-                                        selectedAlbum = album
+                                        tfPushNow($selectedAlbum, album)
                                     } label: {
                                         AlbumTile(album: album, showYear: true)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1091,7 +1113,8 @@ struct ArtistSongsView: View {
 
                         LazyVStack(spacing: 0) {
                             ForEach(visible) { song in
-                                HStack(spacing: 4) {
+                                // 批次 37：整行顶部对齐，「…」也对齐歌名第一行。
+                                HStack(alignment: .top, spacing: 4) {
                                     SongRow(
                                         song: song,
                                         isCurrent: player.current?.id == song.id,
@@ -1108,6 +1131,7 @@ struct ArtistSongsView: View {
                                     }
                                     if !selecting {
                                         SongMenuButton(song: song, inQueue: hit)
+                                            .padding(.top, 6)
                                     }
                                 }
                             }
@@ -1136,20 +1160,7 @@ struct ArtistSongsView: View {
                 }
                 .padding(.bottom, 40)
             }
-            .navigationTitle(artist.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if selecting {
-                        Button("取消") {
-                            selecting = false
-                            batch.clear()
-                        }
-                    } else {
-                        TFBackButton { dismiss() }
-                    }
-                }
-            }
+            .tfNavHidden()
             .safeAreaInset(edge: .bottom) {
                 if selecting {
                     BatchBar(batch: batch, page: visible, onCancel: {
@@ -1183,7 +1194,7 @@ struct ArtistSongsView: View {
             rebuild()
         }
         .tfPushItem($selectedAlbum) { album in
-            AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id }, pushed: true)
+            AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id }, pushed: true, backTitle: "歌手")
         }
         .tfPush($showAllAlbums) {
             AlbumGridSheet(albums: sortedAlbums, pushed: true)
@@ -1238,6 +1249,7 @@ struct MissingSongsView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    TFScrollBackBar(title: "曲库") { dismiss() }
                     Text("最近在线放过、曲库还没有的歌。补进曲库后自动消失。")
                         .font(.system(size: 14))
                         .foregroundStyle(TF.ink2)
@@ -1280,16 +1292,9 @@ struct MissingSongsView: View {
                         }
                     }
                 }
-                .padding(.top, 12)
                 .padding(.bottom, 40)
             }
-            .navigationTitle("缺歌清单")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "曲库") { dismiss() }
-                }
-            }
+            .tfNavHidden()
         }
         .tfScheme()
         .task { await load() }
@@ -1437,8 +1442,8 @@ struct SongMenuButton: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(TF.ink3)
                 .frame(width: 30, height: 30)
-                // 批次 36：三个点往左挪一点，不再贴着屏幕右缘。
-                .padding(.trailing, 8)
+                // 批次 36 / 37：三个点再往左挪一点，不再贴着屏幕右缘。
+                .padding(.trailing, 14)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1943,6 +1948,37 @@ struct TFBackButton: View {
 }
 
 
+/// 批次 37：推入页顶部的返回条 —— 放进 ScrollView 内容里跟内容一起上下滚，
+/// 不再用系统吸顶导航栏（专辑 / 歌手 / 全部专辑 / 全部歌手 / 缺歌 等页）。
+struct TFScrollBackBar<Trailing: View>: View {
+    var title: String = "曲库"
+    let onBack: () -> Void
+    let trailing: () -> Trailing
+
+    init(title: String = "曲库", onBack: @escaping () -> Void, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.onBack = onBack
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            TFBackButton(title: title, action: onBack)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(height: TFHead.bar)
+        .padding(.horizontal, 16)
+        .padding(.top, TFHead.top)
+    }
+}
+
+extension TFScrollBackBar where Trailing == EmptyView {
+    init(title: String = "曲库", onBack: @escaping () -> Void) {
+        self.init(title: title, onBack: onBack) { EmptyView() }
+    }
+}
+
 /// 歌手页「查看全部专辑」：跟曲库首页同款的三列网格。
 struct AlbumGridSheet: View {
     let albums: [Album]
@@ -1959,34 +1995,32 @@ struct AlbumGridSheet: View {
     var body: some View {
         TFNavShell(pushed: pushed) {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
-                    ForEach(hit) { album in
-                        AlbumTile(album: album, showYear: true)
+                VStack(alignment: .leading, spacing: 14) {
+                    // 批次 37：返回条、标题和搜索框都跟内容一起滚，不再吸顶。
+                    TFScrollBackBar(title: "曲库") { dismiss() }
+                    TFSectionHead(title: "全部专辑", count: "\(albums.count) 张")
+                        .padding(.horizontal, 16)
+                    if albums.count > 12 {
+                        TFSearchField(placeholder: "找一张专辑", text: $keyword)
+                            .padding(.horizontal, 16)
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
+                        ForEach(hit) { album in
+                            AlbumTile(album: album, showYear: true)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    if hit.isEmpty {
+                        Text("没有找到。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 16)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                if hit.isEmpty {
-                    Text("没有找到。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink3)
-                        .padding(.top, 30)
-                }
+                .padding(.bottom, 40)
             }
-            .navigationTitle("全部专辑（\(albums.count)）")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "曲库") { dismiss() }
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                if albums.count > 12 {
-                    TFSearchField(placeholder: "找一张专辑", text: $keyword)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
-            }
+            .tfNavHidden()
         }
         .tfScheme()
     }

@@ -702,7 +702,8 @@ struct OnlineAlbumView: View {
         return Button {
             play(row)
         } label: {
-            HStack(spacing: 12) {
+            // 批次 37：顶部对齐，歌名第一行跟序号 / 右侧波形上下对齐。
+            HStack(alignment: .top, spacing: 12) {
                 // 批次 36：没有曲序的行也占住序号列；正在播放的右侧也占同样宽，跟未播放行左右对齐。
                 TrackNumberLabel(number: (row.track ?? 0) > 0 ? row.track : nil)
                 CoverImage(id: row.cover, size: .small, corner: 8)
@@ -717,6 +718,7 @@ struct OnlineAlbumView: View {
                         .foregroundStyle(TF.ink3)
                         .lineLimit(1)
                 }
+                .padding(.top, 3.5)
                 Spacer(minLength: 8)
                 Group {
                     if current {
@@ -727,7 +729,8 @@ struct OnlineAlbumView: View {
                         Color.clear
                     }
                 }
-                .frame(width: 24, height: 24)
+                .frame(width: 24, height: 19)
+                .padding(.top, 3.5)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -939,6 +942,8 @@ struct OnlineArtistView: View {
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
+    /// 批次 37：搜索页记下来的头像（真头像 / 锁定的兜底封面）跟这里共用，进页头像不会先错后对。
+    @ObservedObject private var faces = ArtistFaceStore.shared
 
     @State private var showOutputs = false
 
@@ -1049,11 +1054,19 @@ struct OnlineArtistView: View {
         return walls.values.first?.shelf
     }
 
+    /// 批次 37：头像优先用搜索页已经定下来的那张（真头像 > 锁定的兜底封面），
+    /// 没定下来才退回传进来的封面 / 专辑封面 / 歌曲封面 / 专辑墙。
+    /// 以前先取 albumShelf，进页头像是别的图，等 walls 回来才换成对的（隔几秒又变一次）；
+    /// 现在进来就跟搜索页那张一致，问到的真头像到了再由 `faces` 驱动换一次，不再来回变。
     private var lead: String? {
-        if let c = artistShelf?.cover, !c.isEmpty { return c }
+        if !source.isEmpty {
+            if let f = faces.face(name: name, source: source), !f.isEmpty { return f }
+            if let c = faces.fallback(name: name, source: source, current: fallbackCover), !c.isEmpty { return c }
+        }
+        if let c = fallbackCover, !c.isEmpty { return c }
         if let c = albums.first(where: { !$0.cover.isEmpty })?.cover { return c }
         if let c = rows.first(where: { !(($0.cover ?? "").isEmpty) })?.cover { return c }
-        if let c = fallbackCover, !c.isEmpty { return c }
+        if let c = artistShelf?.cover, !c.isEmpty { return c }
         return nil
     }
 
@@ -1150,6 +1163,12 @@ struct OnlineArtistView: View {
             .tfNavHidden()
             .tfSwipeBack()
             .task { await loadBio() }
+            .task(id: "\(name)\u{0}\(source)") {
+                // 批次 37：兜底封面按搜索页那张锁住，并催一下真头像（已锁定 / 正在问会自动跳过）。
+                guard !source.isEmpty else { return }
+                faces.lockFallback(name: name, source: source, cover: fallbackCover)
+                faces.ensure(name: name, source: source)
+            }
             .task(id: songsTaskKey) { await loadSongs() }
             .task(id: wallsTaskKey) { await loadWalls() }
             .task(id: derivedKey) { refreshDerived() }
@@ -1347,7 +1366,8 @@ struct OnlineArtistView: View {
         return Button {
             play(row)
         } label: {
-            HStack(spacing: 12) {
+            // 批次 37：顶部对齐，歌名第一行跟右侧波形上下对齐。
+            HStack(alignment: .top, spacing: 12) {
                 CoverImage(id: row.cover, size: .small, corner: 8)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1360,12 +1380,19 @@ struct OnlineArtistView: View {
                         .foregroundStyle(TF.ink3)
                         .lineLimit(1)
                 }
+                .padding(.top, 3.5)
                 Spacer(minLength: 8)
-                if current {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.stone)
+                Group {
+                    if current {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.stone)
+                    } else {
+                        Color.clear
+                    }
                 }
+                .frame(width: 24, height: 19)
+                .padding(.top, 3.5)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)

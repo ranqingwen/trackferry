@@ -212,8 +212,8 @@ struct LibraryView: View {
         .tfNavHidden()
         .tfSwipeBack()
         // 批次 21：全部改成 push 新页面（打开新界面 + 左缘右滑返回），不再弹浮窗。
-        .tfPushItem($selectedAlbum) { album in AlbumSongsView(album: album, pushed: true) }
-        .tfPushItem($selectedArtist) { artist in ArtistSongsView(artist: artist, pushed: true) }
+        .tfPushItem($selectedAlbum) { album in AlbumSongsView(album: album, pushed: true, backTitle: "曲库") }
+        .tfPushItem($selectedArtist) { artist in ArtistSongsView(artist: artist, pushed: true, backTitle: "曲库") }
         .tfPush($showMissing) { MissingSongsView(pushed: true) }
         .tfPush($showFolders) { FoldersView(pushed: true) }
         .tfPushItem($catalogKind) { kind in CatalogListView(kind: kind, pushed: true) }
@@ -222,10 +222,10 @@ struct LibraryView: View {
         }
         // 此刻页「来源胶囊」：点了歌名旁边的专辑/歌手，直接进对应的专辑页/歌手页。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenAlbum)) { note in
-            if let album = note.object as? Album { selectedAlbum = album }
+            if let album = note.object as? Album { tfPushNow($selectedAlbum, album) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenArtist)) { note in
-            if let artist = note.object as? Artist { selectedArtist = artist }
+            if let artist = note.object as? Artist { tfPushNow($selectedArtist, artist) }
         }
         }
     }
@@ -360,9 +360,10 @@ struct LibraryView: View {
                 ) {
                     ForEach(newest.prefix(6)) { album in
                         Button {
-                            selectedAlbum = album
+                            tfPushNow($selectedAlbum, album)
                         } label: {
                             AlbumTile(album: album, fill: true)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -392,10 +393,12 @@ struct LibraryView: View {
                     spacing: 22
                 ) {
                     ForEach(artists) { artist in
+                        // 批次 37：整块（头像 + 名字 + 几首）都能点；推入前用 tfPushNow 清一次旧值，避免卡住点不进。
                         Button {
-                            selectedArtist = artist
+                            tfPushNow($selectedArtist, artist)
                         } label: {
                             ArtistTile(artist: artist)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -656,6 +659,12 @@ struct WallStage: View {
     @State private var manual: CGFloat = 0
     @State private var dragX: CGFloat = 0
     @State private var dragHorizontal = false
+    /// 批次 37：松手后的惯性（像 PWA 那样手指停了还会继续滑一段再慢慢停）。
+    @State private var glide: Task<Void, Never>? = nil
+    /// 本次拖动的上一拍位移 / 时间，用来算松手时的速度。
+    @State private var dragLastX: CGFloat = 0
+    @State private var dragLastT: Date = Date()
+    @State private var dragVelocity: CGFloat = 0
 
     /// 第 r 行放第 r、r+3、r+6… 张。
     private func row(_ index: Int) -> [Album] {
@@ -687,6 +696,7 @@ struct WallStage: View {
                     reverse: false,
                     covers: covers,
                     extra: manual + dragX,
+                    viewport: geo.size.width,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -696,6 +706,7 @@ struct WallStage: View {
                     reverse: true,
                     covers: covers,
                     extra: manual + dragX,
+                    viewport: geo.size.width,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -705,6 +716,7 @@ struct WallStage: View {
                     reverse: false,
                     covers: covers,
                     extra: manual + dragX,
+                    viewport: geo.size.width,
                     onOpen: onOpen
                 )
             }
@@ -715,27 +727,76 @@ struct WallStage: View {
             .clipped()
             .contentShape(Rectangle())
             // 批次 36：左右拖动专辑墙（横向为主才接管，竖向留给页面滚动）。
+            // 批次 37：松手按速度继续惯性滑一段再停（和 PWA 一样）。
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10, coordinateSpace: .local)
                     .onChanged { value in
                         let dx = value.translation.width
                         let dy = value.translation.height
                         if !dragHorizontal {
-                            if abs(dx) > abs(dy) { dragHorizontal = true } else if abs(dy) > 12 { return }
+                            if abs(dx) > abs(dy) {
+                                dragHorizontal = true
+                                // 手指再按下就停住上一次的惯性。
+                                glide?.cancel()
+                                glide = nil
+                                dragLastX = dx
+                                dragLastT = Date()
+                                dragVelocity = 0
+                            } else if abs(dy) > 12 {
+                                return
+                            }
                         }
                         guard dragHorizontal else { return }
                         dragX = dx
+                        let now = Date()
+                        let dt = now.timeIntervalSince(dragLastT)
+                        if dt > 0.001 {
+                            let inst = (dx - dragLastX) / CGFloat(dt)
+                            // 平滑一下，单帧抖动不要影响松手速度。
+                            dragVelocity = dragVelocity * 0.6 + inst * 0.4
+                            dragLastX = dx
+                            dragLastT = now
+                        }
                     }
                     .onEnded { value in
                         if dragHorizontal {
                             manual += value.translation.width
+                            // 系统按减速模型预测的「还会滑多远」，换算成初速度；不够快就只当普通拖放。
+                            let predicted = value.predictedEndTranslation.width - value.translation.width
+                            let v = abs(predicted) > 4 ? predicted * 3.2 : dragVelocity
+                            startGlide(velocity: v)
                         }
                         dragX = 0
                         dragHorizontal = false
+                        dragVelocity = 0
                     }
             )
         }
         .task(id: wallKey) { await loadCovers() }
+        .onDisappear {
+            glide?.cancel()
+            glide = nil
+        }
+    }
+
+    /// 松手后的惯性：位移按指数衰减，大约一两秒内滑停。
+    private func startGlide(velocity v0: CGFloat) {
+        glide?.cancel()
+        guard abs(v0) > 60 else { glide = nil; return }
+        glide = Task { @MainActor in
+            var v = v0
+            var last = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 8_333_333)
+                if Task.isCancelled { break }
+                let now = Date()
+                let dt = min(max(now.timeIntervalSince(last), 0), 0.05)
+                last = now
+                manual += v * CGFloat(dt)
+                v *= CGFloat(pow(0.94, dt * 60))
+                if abs(v) < 24 { break }
+            }
+        }
     }
 
     private func loadCovers() async {
@@ -782,9 +843,11 @@ struct WallDriftRow: View {
     let covers: [String: UIImage]
     /// 整面墙统一的手动拖动位移（批次 36：专辑墙可以左右滑）。
     var extra: CGFloat = 0
+    /// 这一行露出来的宽度（批次 37：按它多铺几份封面，横向滑到相位哪儿都不会露白）。
+    var viewport: CGFloat = 390
     let onOpen: (Album) -> Void
 
-    /// 一排的宽度：摆两遍，漂过一份就接回开头。
+    /// 一份的宽度：漂过一份就接回开头。
     private var span: CGFloat {
         CGFloat(albums.count) * (size + gap)
     }
@@ -793,9 +856,17 @@ struct WallDriftRow: View {
         Double(max(albums.count, 1)) * 6
     }
 
-    /// 两遍的总宽（Canvas 画布宽度）。
+    /// 要铺几份才盖得住：相位从 -span 起放（左右各多留 48 给旋转 / 缩放后的边角），
+    /// 以前只摆两遍又按居中裁，滑到某一相位时右边会露白。
+    private var passes: Int {
+        guard span > 0 else { return 1 }
+        let need = max(viewport, 1) + 48
+        return max(2, Int(ceil((need + gap) / span)) + 2)
+    }
+
+    /// 多份的总宽。
     private var totalWidth: CGFloat {
-        max(span * 2 - gap, 1)
+        max(CGFloat(passes) * span - gap, 1)
     }
 
     /// 按当前时刻算这排该漂到哪儿。相位取自系统时钟，跟渲染帧无关，永远连续。
@@ -806,12 +877,14 @@ struct WallDriftRow: View {
         return reverse ? -(1 - phase) * span : -phase * span
     }
 
-    /// 实际画的位置 = 自动漂移 + 手动拖动，按一排宽度折回 (-span, 0]，两遍封面够铺满不露白。
+    /// 实际画的位置 = 自动漂移 + 手动拖动 / 惯性，折回到 [-2span, -span)：
+    /// 起点永远在左边外面至少一份，往右还铺着 passes 份，怎么滑都盖满整行。
     private func shownOffset(at date: Date) -> CGFloat {
         guard span > 0 else { return 0 }
         let raw = offset(at: date) + extra
         let m = raw.truncatingRemainder(dividingBy: span)
-        return m > 0 ? m - span : m
+        let pos = m < 0 ? m + span : m
+        return pos - 2 * span
     }
 
     var body: some View {
@@ -820,16 +893,16 @@ struct WallDriftRow: View {
         // 而是整行只挂一个稳定的 SpatialTapGesture，按落点 + 当前漂移相位反算是哪一张。
         TimelineView(.animation) { timeline in
             HStack(spacing: gap) {
-                ForEach(0..<2, id: \.self) { pass in
+                ForEach(0..<passes, id: \.self) { pass in
                     ForEach(albums) { album in
                         tile(album)
-                            .accessibilityHidden(pass == 1)
+                            .accessibilityHidden(pass > 0)
                     }
                 }
             }
             .offset(x: shownOffset(at: timeline.date))
         }
-        .frame(width: totalWidth, height: size, alignment: .leading)
+        .frame(width: max(viewport, 1), height: size, alignment: .leading)
         .contentShape(Rectangle())
         .gesture(
             SpatialTapGesture(count: 1, coordinateSpace: .local)
@@ -928,55 +1001,59 @@ struct CatalogListView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    TFSectionHead(title: "全部\(kind.title)", count: total > 0 ? "\(tfCount(total)) \(kind.unit)" : nil)
-
-                    bar
-
-                    if let errorText {
-                        Text(errorText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
-                    }
-
-                    if isLoading && total == 0 {
-                        ProgressView("正在加载\(kind.title)…")
-                            .tint(TF.ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 40)
-                    } else if total == 0 {
-                        Text("曲库里还没有\(kind.title)。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink3)
-                    } else {
-                        content
-                        pager
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 40)
-            }
-            .navigationTitle("全部\(kind.title)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if selecting && kind == .tracks {
-                        Button("取消") {
-                            selecting = false
-                            batch.clear()
+                    // 批次 37：返回条 / 选择按钮跟内容一起滚，不再吸顶。
+                    TFScrollBackBar(
+                        title: selecting && kind == .tracks ? "取消" : "曲库",
+                        onBack: {
+                            if selecting && kind == .tracks {
+                                selecting = false
+                                batch.clear()
+                            } else {
+                                dismiss()
+                            }
                         }
-                    } else {
-                        TFBackButton { dismiss() }
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    if kind == .tracks && !selecting {
-                        Button("选择") {
-                            selecting = true
+                    ) {
+                        if kind == .tracks && !selecting {
+                            Button("选择") {
+                                selecting = true
+                            }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(TF.ink2)
+                            .frame(height: TFHead.bar)
+                            .contentShape(Rectangle())
                         }
                     }
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        TFSectionHead(title: "全部\(kind.title)", count: total > 0 ? "\(tfCount(total)) \(kind.unit)" : nil)
+
+                        bar
+
+                        if let errorText {
+                            Text(errorText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
+
+                        if isLoading && total == 0 {
+                            ProgressView("正在加载\(kind.title)…")
+                                .tint(TF.ink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 40)
+                        } else if total == 0 {
+                            Text("曲库里还没有\(kind.title)。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                        } else {
+                            content
+                            pager
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 40)
                 }
             }
+            .tfNavHidden()
             .safeAreaInset(edge: .bottom) {
                 if selecting && kind == .tracks {
                     BatchBar(batch: batch, page: tracks?.items ?? [], onCancel: {
@@ -1042,9 +1119,10 @@ struct CatalogListView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                 ForEach(albums?.items ?? []) { album in
                     Button {
-                        selectedAlbum = album
+                        tfPushNow($selectedAlbum, album)
                     } label: {
                         AlbumTile(album: album, showYear: true)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -1053,9 +1131,10 @@ struct CatalogListView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                 ForEach(artists?.items ?? []) { artist in
                     Button {
-                        selectedArtist = artist
+                        tfPushNow($selectedArtist, artist)
                     } label: {
                         ArtistTile(artist: artist, width: 92)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -1063,7 +1142,7 @@ struct CatalogListView: View {
         case .tracks:
             LazyVStack(spacing: 0) {
                 ForEach(tracks?.items ?? []) { song in
-                    HStack(spacing: 4) {
+                    HStack(alignment: .top, spacing: 4) {
                         SongRow(
                             song: song,
                             isCurrent: player.current?.id == song.id,
@@ -1079,6 +1158,7 @@ struct CatalogListView: View {
                         }
                         if !selecting {
                             SongMenuButton(song: song, inQueue: tracks?.items ?? [])
+                                .padding(.top, 6)
                         }
                     }
                 }

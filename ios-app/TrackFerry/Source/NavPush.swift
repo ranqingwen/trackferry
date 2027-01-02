@@ -65,6 +65,21 @@ extension View {
     }
 }
 
+/// 批次 37：点卡片推入前先清掉可能残留的旧选中值，下一拍再赋新值。
+///
+/// 系统左缘右滑返回有时不会把 SwiftUI 的 `navigationDestination(isPresented:)` 置回 false，
+/// 选中值也一直非空：之后点同一类的卡片（比如曲库页的歌手）值变了但「已展示」还是 true，
+/// 整组卡片就都点不进去了（上面专辑那组是另一个绑定，所以还能点）。
+/// 这里强制走一次 nil → 新值，让 SwiftUI 重新推入。
+func tfPushNow<I>(_ binding: Binding<I?>, _ value: I) {
+    if binding.wrappedValue != nil {
+        binding.wrappedValue = nil
+        DispatchQueue.main.async { binding.wrappedValue = value }
+    } else {
+        binding.wrappedValue = value
+    }
+}
+
 /// 批次 24：被推入页面的顶部「返回胶囊 + 大标题」（PWA `.back` + `h1` 的样式）。
 struct TFPageHeader<Trailing: View>: View {
     let title: String
@@ -238,14 +253,22 @@ private struct TFNavPageProbe: UIViewControllerRepresentable {
             attach()
         }
         private func attach() {
+            // 批次 37：先沿着父链找到真正包着本探针的那一页（在导航栈里的那个 controller），
+            // 拿不到才退回栈顶 —— 以前直接取 viewControllers.last，推入 / 弹出动画期间
+            // 偶尔取到的是上一页，导致「本页被弹出」判断失效、选中值清不掉，之后点卡片没反应。
+            var chain: [UIViewController] = []
             var vc: UIViewController? = self
+            var nav: UINavigationController?
             while let cur = vc {
-                if let nav = cur.navigationController, let page = nav.viewControllers.last {
-                    onAttach?(nav, page)
-                    return
-                }
+                chain.append(cur)
+                if nav == nil { nav = cur.navigationController }
                 vc = cur.parent
             }
+            guard let nav else { return }
+            let page = chain.first { c in nav.viewControllers.contains(where: { $0 === c }) }
+                ?? nav.viewControllers.last
+            guard let page else { return }
+            onAttach?(nav, page)
         }
     }
 
