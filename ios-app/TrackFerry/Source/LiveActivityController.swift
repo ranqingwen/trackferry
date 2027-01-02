@@ -26,10 +26,11 @@ final class LiveActivityController {
     private var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
     /// 播放状态有变化就同步一次。`current == nil` 时请调 `end()`。
-    func sync(title: String, artist: String, isPlaying: Bool, position: Double, duration: Double) {
+    func sync(title: String, artist: String, isPlaying: Bool, position: Double, duration: Double, lyric: String = "") {
         guard allowed else { return }
 
-        let key = "\(title)|\(artist)|\(isPlaying)"
+        // 歌词换行要立刻推过去，所以把它也算进 key。
+        let key = "\(title)|\(artist)|\(isPlaying)|\(lyric)"
         let now = Date()
         if key == lastKey, now.timeIntervalSince(lastPush) < 2 { return }
         lastKey = key
@@ -40,7 +41,8 @@ final class LiveActivityController {
             artist: artist,
             isPlaying: isPlaying,
             position: position,
-            duration: duration
+            duration: duration,
+            lyric: lyric
         )
 
         if let activity {

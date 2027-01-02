@@ -14,6 +14,8 @@ struct NowPlayingAttributes: ActivityAttributes {
         var position: Double
         /// 总长秒数；还没读到时长之前是 0。
         var duration: Double
+        /// 锁屏上显示的当前一句歌词；双语时取中文翻译行，没有歌词时是空串。
+        var lyric: String = ""
     }
 
     /// 这一轮播放是什么时候起来的。

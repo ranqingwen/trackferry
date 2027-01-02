@@ -51,6 +51,13 @@ struct NowPlayingLiveActivity: Widget {
                     }
                     Spacer(minLength: 0)
                 }
+                if !context.state.lyric.isEmpty {
+                    Text(context.state.lyric)
+                        .font(.system(size: 15, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if context.state.duration > 0 {
                     ProgressView(value: tfProgress(context.state))
                     HStack {

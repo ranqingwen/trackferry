@@ -418,3 +418,54 @@ enum LRCParser {
         }
     }
 }
+
+/// 锁屏上显示的那一句歌词：同一时间戳的一组歌词（原文 + 翻译）里优先取带中文翻译的那一行；
+/// 当前行是空行（「这句唱完了」的结束标记）时沿用上一句。
+func tfLockLyric(in lines: [LyricLine], at index: Int?) -> String {
+    guard let index, lines.indices.contains(index) else { return "" }
+    var cursor = index
+    while cursor >= 0 {
+        let at = lines[cursor].at
+        var start = cursor
+        while start > 0 && lines[start - 1].at == at { start -= 1 }
+        var end = cursor
+        while end + 1 < lines.count && lines[end + 1].at == at { end += 1 }
+
+        var segments: [String] = []
+        for line in lines[start...end] {
+            for part in line.text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                let text = part.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty { segments.append(text) }
+            }
+        }
+        if !segments.isEmpty {
+            if let chinese = segments.first(where: { tfLooksChinese($0) }) { return chinese }
+            if let han = segments.first(where: { tfHasHan($0) }) { return han }
+            return segments[0]
+        }
+        cursor = start - 1
+    }
+    return ""
+}
+
+/// 有没有汉字。
+private func tfHasHan(_ text: String) -> Bool {
+    text.unicodeScalars.contains { scalar in
+        (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF)
+            || (scalar.value >= 0x3400 && scalar.value <= 0x4DBF)
+    }
+}
+
+/// 像中文：有汉字，且没有韩文 / 日文假名（韩语、日语歌词配的中文翻译行）。
+private func tfLooksChinese(_ text: String) -> Bool {
+    var han = false
+    for scalar in text.unicodeScalars {
+        let v = scalar.value
+        if (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF) {
+            han = true
+        } else if (v >= 0xAC00 && v <= 0xD7A3) || (v >= 0x3040 && v <= 0x30FF) {
+            return false
+        }
+    }
+    return han
+}

@@ -738,7 +738,16 @@ final class AudioPlayerManager: ObservableObject {
 
         if found != currentLineIndex {
             currentLineIndex = found
+            // 换了一句就把锁屏 / 灵动岛上的歌词同步过去。
+            if current != nil {
+                refreshNowPlaying(force: true)
+            }
         }
+    }
+
+    /// 锁屏显示的那一句歌词；双语时取中文翻译行。
+    private var lockLyric: String {
+        tfLockLyric(in: lyrics, at: currentLineIndex)
     }
 
     // MARK: - 锁屏 / 灵动岛
@@ -773,6 +782,10 @@ final class AudioPlayerManager: ObservableObject {
         if let artwork {
             info[MPMediaItemPropertyArtwork] = artwork
         }
+        let lyric = lockLyric
+        if !lyric.isEmpty {
+            info[MPMediaItemPropertyLyrics] = lyric
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         // 灵动岛 / 锁屏实时活动跟着同一份状态走。
         if #available(iOS 16.1, *) {
@@ -781,7 +794,8 @@ final class AudioPlayerManager: ObservableObject {
                 artist: song.artist,
                 isPlaying: isPlaying,
                 position: position,
-                duration: duration
+                duration: duration,
+                lyric: lyric
             )
         }
         // 桌面小组件读的是 App Group 里的快照，这里跟着同一份状态写。
