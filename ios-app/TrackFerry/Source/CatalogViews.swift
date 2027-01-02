@@ -415,6 +415,8 @@ struct AlbumSongsView: View {
 
     let album: Album
     var songs: [Song] = []
+    /// 批次 21：从上一层 push 进来（外层已有导航栈）时为 true，不再自己套 NavigationStack。
+    var pushed: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var offline = OfflineManager.shared
@@ -486,7 +488,7 @@ struct AlbumSongsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header
@@ -841,6 +843,8 @@ struct ArtistSongsView: View {
 
     let artist: Artist
     var songs: [Song] = []
+    /// 批次 21：从上一层 push 进来时为 true。
+    var pushed: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
@@ -924,7 +928,7 @@ struct ArtistSongsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header
@@ -1105,11 +1109,11 @@ struct ArtistSongsView: View {
         .task(id: buildKey) {
             rebuild()
         }
-        .sheet(item: $selectedAlbum) { album in
-            AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id })
+        .tfPushItem($selectedAlbum) { album in
+            AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id }, pushed: true)
         }
-        .sheet(isPresented: $showAllAlbums) {
-            AlbumGridSheet(albums: sortedAlbums)
+        .tfPush($showAllAlbums) {
+            AlbumGridSheet(albums: sortedAlbums, pushed: true)
         }
     }
 
@@ -1163,6 +1167,7 @@ struct ArtistSongsView: View {
 /// 最近在线放过、曲库还没有的歌。补进曲库后自动消失。
 struct MissingSongsView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var songs: [MissingSong] = []
@@ -1170,7 +1175,7 @@ struct MissingSongsView: View {
     @State private var errorText: String?
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("最近在线放过、曲库还没有的歌。补进曲库后自动消失。")
@@ -1221,8 +1226,8 @@ struct MissingSongsView: View {
             .navigationTitle("缺歌清单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
         }
@@ -1397,14 +1402,14 @@ struct SongMenuButton: View {
         .sheet(isPresented: $showMV) {
             MVSheet(trackID: song.id, songTitle: song.title)
         }
-        .sheet(isPresented: $showDetail) {
-            SongPageView(song: song)
+        .tfPush($showDetail) {
+            SongPageView(song: song, pushed: true)
         }
-        .sheet(item: $menuAlbum) { album in
-            AlbumSongsView(album: album)
+        .tfPushItem($menuAlbum) { album in
+            AlbumSongsView(album: album, pushed: true)
         }
-        .sheet(item: $menuArtist) { artist in
-            ArtistSongsView(artist: artist)
+        .tfPushItem($menuArtist) { artist in
+            ArtistSongsView(artist: artist, pushed: true)
         }
     }
 
@@ -1868,6 +1873,7 @@ struct TFBackButton: View {
 /// 歌手页「查看全部专辑」：跟曲库首页同款的三列网格。
 struct AlbumGridSheet: View {
     let albums: [Album]
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var keyword = ""
 
@@ -1878,7 +1884,7 @@ struct AlbumGridSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                     ForEach(hit) { album in
@@ -1897,8 +1903,8 @@ struct AlbumGridSheet: View {
             .navigationTitle("全部专辑（\(albums.count)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .top) {

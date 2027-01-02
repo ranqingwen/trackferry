@@ -192,6 +192,7 @@ struct PlaylistsView: View {
     // MARK: 版面
 
     var body: some View {
+        NavigationStack {
         FoldedScroll(tab: .playlists) {
             VStack(alignment: .leading, spacing: 14) {
                 TFScrollTopAnchor.anchorView
@@ -258,8 +259,10 @@ struct PlaylistsView: View {
         }
         .task { await load() }
         .refreshable { await load(force: true) }
-        .sheet(item: $opened) { item in
-            PlaylistDetailView(opened: item)
+        .tfNavHidden()
+        .tfSwipeBack()
+        .tfPushItem($opened) { item in
+            PlaylistDetailView(opened: item, pushed: true)
         }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(isPresented: $showImport) { ImportPlaylistSheet() }
@@ -270,6 +273,7 @@ struct PlaylistsView: View {
             Button("新建") { Task { await create() } }
         } message: {
             Text(newError ?? "留在这台机器上，全家共用。")
+        }
         }
     }
 
@@ -476,6 +480,7 @@ struct PlaylistsView: View {
 struct PlaylistDetailView: View {
 
     let opened: OpenedList
+    var pushed: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
@@ -550,7 +555,7 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let detail {

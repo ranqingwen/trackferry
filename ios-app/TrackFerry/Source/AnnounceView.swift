@@ -81,6 +81,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 /// 传声：说一句话，在家里的音箱上播出来。
 struct AnnounceView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var recorder = VoiceRecorder()
@@ -99,7 +100,7 @@ struct AnnounceView: View {
     private var maxSeconds: Int { targets?.maxSeconds ?? 60 }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if isLoading && targets == nil {
@@ -135,8 +136,8 @@ struct AnnounceView: View {
             .navigationTitle("传声")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") {
                         recorder.discard()
                         dismiss()
                     }

@@ -13,6 +13,7 @@ import SwiftUI
 /// 6. 控制播放 / 这些还是小爱来
 struct SayView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = LibraryStore.shared
 
@@ -113,7 +114,7 @@ struct SayView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if let way = currentWay {
@@ -140,8 +141,8 @@ struct SayView: View {
             .background(TFBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task {

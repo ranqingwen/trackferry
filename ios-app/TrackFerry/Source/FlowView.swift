@@ -7,6 +7,7 @@ import SwiftUI
 /// 「去哪找」的三站轨道代替：哪一站接住了，这次点歌就是从那儿出声的。
 struct FlowView: View {
 
+    var pushed: Bool = false
     /// 打开时先选中哪台设备；nil 表示「全部」。
     var deviceID: String? = nil
 
@@ -35,7 +36,7 @@ struct FlowView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     capsules
@@ -68,8 +69,8 @@ struct FlowView: View {
             .background(TFBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task {

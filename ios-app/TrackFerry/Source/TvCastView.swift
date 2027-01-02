@@ -9,6 +9,7 @@ import SwiftUI
 /// 4. 「从这台设备投放」—— 系统自带的 AirPlay 选择器
 struct TvCastView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
 
@@ -33,7 +34,7 @@ struct TvCastView: View {
     @State private var remoteTarget: OutputDevice?
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
@@ -72,16 +73,16 @@ struct TvCastView: View {
             .background(TFBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task { await reload() }
             .refreshable { await reload() }
         }
         .tfScheme()
-        .sheet(item: $remoteTarget) { device in
-            TvRemoteView(device: device)
+        .tfPushItem($remoteTarget) { device in
+            TvRemoteView(device: device, pushed: true)
         }
         .sheet(isPresented: $showPair) { pairSheet }
         .alert("重命名电视", isPresented: Binding(
@@ -483,6 +484,7 @@ struct AirPlayRouteButton: UIViewRepresentable {
 struct TvRemoteView: View {
 
     let device: OutputDevice
+    var pushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
@@ -498,7 +500,7 @@ struct TvRemoteView: View {
     private var playback: TVPlayback? { snapshot?.playback }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let playback {
@@ -553,8 +555,8 @@ struct TvRemoteView: View {
             .navigationTitle(device.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task { await load() }

@@ -63,13 +63,14 @@ extension APIClient {
 // MARK: - 树页
 
 struct FoldersView: View {
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var tree: FolderTreeResponse?
     @State private var errorText: String?
     @State private var isLoading = false
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             Group {
                 if let tree {
                     if !tree.available {
@@ -100,7 +101,7 @@ struct FoldersView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("完成") { dismiss() }
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
         }

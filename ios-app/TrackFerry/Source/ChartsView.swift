@@ -10,6 +10,7 @@ import SwiftUI
 /// 6. 过滤 Tab（「全榜」/「只看曲库有的」）+ 榜单歌曲行
 struct ChartsView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
 
@@ -50,7 +51,7 @@ struct ChartsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     platformBar
@@ -88,8 +89,8 @@ struct ChartsView: View {
             .background(TFBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task { await bootstrap() }

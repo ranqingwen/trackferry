@@ -89,6 +89,7 @@ struct OnlineCandidateRow: View {
 /// 在线音源页：搜线上曲库，点一下就播。
 struct OnlineView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
 
@@ -103,7 +104,7 @@ struct OnlineView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     TFPageTitle(text: "在线音源")
@@ -150,8 +151,8 @@ struct OnlineView: View {
             .background(TFBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
         }

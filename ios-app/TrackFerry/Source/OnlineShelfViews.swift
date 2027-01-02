@@ -6,6 +6,7 @@ struct OnlineAlbumView: View {
     let source: String
     let id: String
     var fallbackName: String?
+    var pushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
@@ -18,7 +19,7 @@ struct OnlineAlbumView: View {
     private var candidates: [OnlineCandidate] { songs.map(OnlineCandidate.init(saved:)) }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if loading && songs.isEmpty {
@@ -63,8 +64,8 @@ struct OnlineAlbumView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(album?.name ?? fallbackName ?? "专辑")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task { await load() }
@@ -134,6 +135,7 @@ struct OnlineAlbumView: View {
 struct OnlineArtistView: View {
 
     let shelf: OnlineShelf
+    var pushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -147,7 +149,7 @@ struct OnlineArtistView: View {
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorText {
@@ -213,13 +215,13 @@ struct OnlineArtistView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(shelf.name)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task { await loadMore() }
-            .sheet(item: $selected) { item in
-                OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name)
+            .tfPushItem($selected) { item in
+                OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name, pushed: true)
             }
         }
         .tfScheme()

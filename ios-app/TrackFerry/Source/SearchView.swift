@@ -136,6 +136,7 @@ struct SearchView: View {
     // MARK: body
 
     var body: some View {
+        NavigationStack {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
@@ -158,6 +159,8 @@ struct SearchView: View {
             .padding(.bottom, 40)
         }
         .background(TFBackground())
+        .tfNavHidden()
+        .tfSwipeBack()
         .tfScheme()
         .task(id: key) { await loadLibrary() }
         .task(id: onlineTaskKey) { await loadOnline() }
@@ -175,17 +178,17 @@ struct SearchView: View {
                 side = .online
             }
         }
-        .sheet(item: $selectedAlbum) { album in
-            AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id))
+        .tfPushItem($selectedAlbum) { album in
+            AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
         }
-        .sheet(item: $selectedArtist) { artist in
-            ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name))
+        .tfPushItem($selectedArtist) { artist in
+            ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name), pushed: true)
         }
-        .sheet(item: $selectedOnlineArtist) { item in
-            OnlineArtistView(shelf: item.value)
+        .tfPushItem($selectedOnlineArtist) { item in
+            OnlineArtistView(shelf: item.value, pushed: true)
         }
-        .sheet(item: $selectedOnlineAlbum) { item in
-            OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name)
+        .tfPushItem($selectedOnlineAlbum) { item in
+            OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name, pushed: true)
         }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(item: $menuCandidate, onDismiss: {
@@ -198,6 +201,7 @@ struct SearchView: View {
         }
         .sheet(item: $addingOnline) { item in
             SearchAddSheet(onlineKey: item.value.key ?? "", title: item.value.title, artist: item.value.artist)
+        }
         }
     }
 

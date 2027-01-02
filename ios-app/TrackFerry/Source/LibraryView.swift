@@ -123,6 +123,7 @@ struct LibraryView: View {
     private var artists: [Artist] { shelf?.artists ?? [] }
 
     var body: some View {
+        NavigationStack {
         FoldedScroll(tab: .library) {
             VStack(alignment: .leading, spacing: 16) {
                 TFScrollTopAnchor.anchorView
@@ -202,30 +203,24 @@ struct LibraryView: View {
         }
         .task { await load() }
         .refreshable { await load(force: true) }
-        .sheet(item: $selectedAlbum) { album in
-            AlbumSongsView(album: album)
-        }
-        .sheet(item: $selectedArtist) { artist in
-            ArtistSongsView(artist: artist)
-        }
-        .sheet(isPresented: $showMissing) {
-            MissingSongsView()
-        }
+        .tfNavHidden()
+        .tfSwipeBack()
+        // 批次 21：全部改成 push 新页面（打开新界面 + 左缘右滑返回），不再弹浮窗。
+        .tfPushItem($selectedAlbum) { album in AlbumSongsView(album: album, pushed: true) }
+        .tfPushItem($selectedArtist) { artist in ArtistSongsView(artist: artist, pushed: true) }
+        .tfPush($showMissing) { MissingSongsView(pushed: true) }
+        .tfPush($showFolders) { FoldersView(pushed: true) }
+        .tfPushItem($catalogKind) { kind in CatalogListView(kind: kind, pushed: true) }
         .sheet(isPresented: $showOutputs) {
             OutputPickerSheet()
         }
-        .sheet(isPresented: $showFolders) {
-            FoldersView()
-        }
-        .sheet(item: $catalogKind) { kind in
-            CatalogListView(kind: kind)
-        }
-        // 此刻页「来源胶囊」：点了歌名旁边的专辑/歌手，直接弹对应的专辑页/歌手页。
+        // 此刻页「来源胶囊」：点了歌名旁边的专辑/歌手，直接进对应的专辑页/歌手页。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenAlbum)) { note in
             if let album = note.object as? Album { selectedAlbum = album }
         }
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenArtist)) { note in
             if let artist = note.object as? Artist { selectedArtist = artist }
+        }
         }
     }
 
@@ -739,6 +734,7 @@ extension CatalogKind: Identifiable {
 struct CatalogListView: View {
 
     let kind: CatalogKind
+    var pushed: Bool = false
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
@@ -758,8 +754,9 @@ struct CatalogListView: View {
     @StateObject private var batch = TrackBatch()
     @State private var showBatchAdd = false
 
-    init(kind: CatalogKind) {
+    init(kind: CatalogKind, pushed: Bool = false) {
         self.kind = kind
+        self.pushed = pushed
         _sort = State(initialValue: kind.sorts.first ?? .added)
     }
 
@@ -780,7 +777,7 @@ struct CatalogListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     TFSectionHead(title: "全部\(kind.title)", count: total > 0 ? "\(tfCount(total)) \(kind.unit)" : nil)
@@ -815,15 +812,21 @@ struct CatalogListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    if kind == .tracks {
-                        Button(selecting ? "取消" : "选择") {
-                            selecting.toggle()
-                            if !selecting { batch.clear() }
+                    if selecting && kind == .tracks {
+                        Button("取消") {
+                            selecting = false
+                            batch.clear()
                         }
+                    } else {
+                        TFBackButton { dismiss() }
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    if kind == .tracks && !selecting {
+                        Button("选择") {
+                            selecting = true
+                        }
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -845,8 +848,8 @@ struct CatalogListView: View {
         }
         .tfScheme()
         .task { await load() }
-        .sheet(item: $selectedAlbum) { album in AlbumSongsView(album: album) }
-        .sheet(item: $selectedArtist) { artist in ArtistSongsView(artist: artist) }
+        .tfPushItem($selectedAlbum) { album in AlbumSongsView(album: album, pushed: true) }
+        .tfPushItem($selectedArtist) { artist in ArtistSongsView(artist: artist, pushed: true) }
         .confirmationDialog("\(kind.title)排序", isPresented: $showSort, titleVisibility: .visible) {
             ForEach(kind.sorts, id: \.self) { option in
                 Button(option.label) {

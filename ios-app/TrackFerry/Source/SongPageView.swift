@@ -10,6 +10,7 @@ import SwiftUI
 struct SongPageView: View {
 
     let song: Song
+    var pushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
@@ -39,7 +40,7 @@ struct SongPageView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     // 歌曲概览：大封面 + 歌名歌手。
@@ -111,15 +112,15 @@ struct SongPageView: View {
             .navigationTitle("歌曲详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
-            .sheet(item: $selectedAlbum) { album in
-                AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id))
+            .tfPushItem($selectedAlbum) { album in
+                AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
             }
-            .sheet(item: $selectedArtist) { artist in
-                ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name))
+            .tfPushItem($selectedArtist) { artist in
+                ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name), pushed: true)
             }
         }
         .tfScheme()

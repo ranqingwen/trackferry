@@ -129,6 +129,7 @@ final class HistoryStore: ObservableObject {
 /// 睡眠定时 + 歌词大小。
 struct PlayerSettingsView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var timer = SleepTimer.shared
     @ObservedObject private var prefs = PlayerPrefs.shared
@@ -136,7 +137,7 @@ struct PlayerSettingsView: View {
     private let minutes = [15, 30, 60, 90]
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             List {
                 Section("睡眠定时") {
                     if timer.isOn {
@@ -185,8 +186,8 @@ struct PlayerSettingsView: View {
             .navigationTitle("播放设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
         }
@@ -199,11 +200,12 @@ struct PlayerSettingsView: View {
 /// 播放音质。均衡器要走服务端另一套接口，这里先只管音质。
 struct SoundSettingsView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             List {
                 Section {
                     ForEach(StreamQuality.allCases, id: \.self) { item in
@@ -230,8 +232,8 @@ struct SoundSettingsView: View {
             .navigationTitle("音质与音效")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
         }
@@ -252,13 +254,14 @@ struct SoundSettingsView: View {
 
 struct HistoryView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = HistoryStore.shared
     @ObservedObject private var player = AudioPlayerManager.shared
     @State private var confirmClear = false
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             List {
                 if store.items.isEmpty {
                     Text("这台设备上还没有听过歌。")
@@ -275,10 +278,10 @@ struct HistoryView: View {
             .navigationTitle("最近播放")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
                 ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("清空") { confirmClear = true }
                         .disabled(store.items.isEmpty)
                 }
@@ -296,6 +299,7 @@ struct HistoryView: View {
 
 struct AboutView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var serverVersion: String?
 
@@ -306,7 +310,7 @@ struct AboutView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             List {
                 Section("这台设备") {
                     LabeledContent("TrackFerry", value: appVersion)
@@ -319,8 +323,8 @@ struct AboutView: View {
             .navigationTitle("关于")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "返回") { dismiss() }
                 }
             }
             .task {

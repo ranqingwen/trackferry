@@ -18,6 +18,7 @@ struct MoreView: View {
     private let findRows: [MoreRoute] = [.charts, .online]
 
     var body: some View {
+        NavigationStack {
         FoldedScroll(tab: .more) {
             VStack(alignment: .leading, spacing: 18) {
                 TFScrollTopAnchor.anchorView
@@ -54,26 +55,16 @@ struct MoreView: View {
             .padding(.top, 8)
             .padding(.bottom, 150)
         }
-        .sheet(item: $opened) { route in
-            switch route {
-            case .charts: ChartsView()
-            case .online: OnlineView()
-            case .speakers: SpeakersView()
-            case .tv: TvCastView()
-            case .say: SayView()
-            case .flow: FlowView()
-            case .announce: AnnounceView()
-            case .settings: SettingsView()
-            case .history: HistoryView()
-            case .playerSettings: PlayerSettingsView()
-            case .sound: SoundSettingsView()
-            case .about: AboutView()
-            }
+        .tfNavHidden()
+        .tfSwipeBack()
+        .tfPushItem($opened) { route in
+            MoreRouteView(route: route)
         }
         .sheet(isPresented: $showTheme) {
             ThemePickerSheet { id in
                 TFTheme.shared.pick(id)
             }
+        }
         }
     }
 
@@ -158,6 +149,28 @@ struct MoreView: View {
 }
 
 /// 「更多」里的入口。文案跟 PWA `components/More.tsx` 和安卓端 `MoreScreen.kt` 对齐。
+/// 批次 21：更多里的各个页面改成 push（打开新页面 + 右滑返回），不再弹浮窗。
+struct MoreRouteView: View {
+    let route: MoreRoute
+
+    var body: some View {
+        switch route {
+        case .charts: ChartsView(pushed: true)
+        case .online: OnlineView(pushed: true)
+        case .speakers: SpeakersView(pushed: true)
+        case .tv: TvCastView(pushed: true)
+        case .say: SayView(pushed: true)
+        case .flow: FlowView(pushed: true)
+        case .announce: AnnounceView(pushed: true)
+        case .settings: SettingsView(pushed: true)
+        case .history: HistoryView(pushed: true)
+        case .playerSettings: PlayerSettingsView(pushed: true)
+        case .sound: SoundSettingsView(pushed: true)
+        case .about: AboutView(pushed: true)
+        }
+    }
+}
+
 enum MoreRoute: String, Identifiable, Hashable {
     case charts
     case online
@@ -232,6 +245,7 @@ enum MoreRoute: String, Identifiable, Hashable {
 /// 按 PWA `ADMIN_SETTING_GROUPS` 的分组摆玻璃卡片，一行一个入口。
 struct SettingsView: View {
 
+    var pushed: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var me: ClientMeResponse?
@@ -254,7 +268,7 @@ struct SettingsView: View {
     private func shows(_ name: String) -> Bool { group == "全部" || group == name }
 
     var body: some View {
-        NavigationStack {
+        TFNavShell(pushed: pushed) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     header
@@ -334,23 +348,13 @@ struct SettingsView: View {
     // MARK: 顶部
 
     private var header: some View {
-        HStack(alignment: .center) {
+        VStack(alignment: .leading, spacing: 10) {
+            TFBackButton(title: "更多") { dismiss() }
             Text("设置")
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(TF.ink)
-            Spacer(minLength: 0)
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(TF.ink)
-                    .frame(width: 36, height: 36)
-                    .tfGlass(corner: 18, stroke: 0.16)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 12)
     }
