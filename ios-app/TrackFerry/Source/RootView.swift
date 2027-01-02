@@ -47,7 +47,7 @@ struct RootView: View {
 
             // 整页搜索：PWA 的 `/search` 是页面不是弹窗 —— 底栏照常在下面，点别的页签就离开搜索。
             // 常驻在 ZStack 里只切可见性：来回切页签搜索词和结果都还在（PWA 的 keptQ）。
-            SearchView(initialText: searchQuery, openTurn: searchNonce)
+            SearchView(initialText: searchQuery, openTurn: searchNonce, active: showSearch)
                 .opacity(showSearch ? 1 : 0)
                 .allowsHitTesting(showSearch)
                 .accessibilityHidden(!showSearch)

@@ -98,33 +98,35 @@ struct ChartsView: View {
 
     // MARK: 1 平台
 
+    /// 批次 28：四个平台（网易云 / 酷我 / 酷狗 / QQ）一行摊开，不再横滑被右边缘切掉半个。
     private var platformBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(platforms) { platform in
-                    Button {
-                        guard platform.key != platformKey else { return }
-                        platformKey = platform.key
-                        chartKey = nil
-                        detail = nil
-                        Task { await loadCharts() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            SourceIconView(platform: platform.key, size: 20)
-                            Text(platform.name)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(platform.key == platformKey ? TF.ink : TF.ink3)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 38)
-                        .background(TF.ink.opacity(platform.key == platformKey ? 0.14 : 0.06), in: Capsule())
-                        .saturation(platform.key == platformKey ? 1 : 0)
-                        .opacity(platform.key == platformKey ? 1 : 0.7)
+        HStack(spacing: 6) {
+            ForEach(platforms) { platform in
+                let on = platform.key == platformKey
+                Button {
+                    guard platform.key != platformKey else { return }
+                    platformKey = platform.key
+                    chartKey = nil
+                    detail = nil
+                    Task { await loadCharts() }
+                } label: {
+                    HStack(spacing: 5) {
+                        SourceIconView(platform: platform.key, size: 18)
+                        Text(platform.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(on ? TF.ink : TF.ink3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(TF.ink.opacity(on ? 0.14 : 0.06), in: Capsule())
+                    .saturation(on ? 1 : 0)
+                    .opacity(on ? 1 : 0.7)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 4)
         }
     }
 

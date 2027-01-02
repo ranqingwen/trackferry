@@ -297,8 +297,13 @@ struct TFSearchField: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(TF.ink.opacity(0.10), in: Capsule())
+        // 批次 28：隐藏的搜索页（常驻根视图、只切可见性）不能抢焦点，不然一打开 App 键盘就弹出来。
+        // 只在 autoFocus 变成 true（搜索页可见且该弹键盘）时聚焦；离开搜索页时收起键盘。
         .onAppear {
             if autoFocus { isFocused = true }
+        }
+        .onChange(of: autoFocus) { on in
+            isFocused = on
         }
     }
 }

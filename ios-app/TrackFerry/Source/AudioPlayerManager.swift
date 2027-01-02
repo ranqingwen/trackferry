@@ -140,7 +140,8 @@ final class AudioPlayerManager: ObservableObject {
     private var lastReportedPosition: Double = -1
 
     private init() {
-        repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: Self.repeatKey) ?? "") ?? .order
+        // 批次 28：默认全部循环（PWA 的默认就是 loop，启动/停止后接着放不会到队尾就停）。
+        repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: Self.repeatKey) ?? "") ?? .loop
         observePlayer()
         watchNetwork()
         observeSessionNotifications()
@@ -413,6 +414,10 @@ final class AudioPlayerManager: ObservableObject {
         lyrics = []
         currentLineIndex = nil
         lastReportedPosition = -1
+        // 批次 28：停止播放就把播放列表一起清空（PWA 停止后列表是空的，不再留着旧队列）。
+        queue = []
+        onlineKeys.removeAll()
+        prefetchedRef = nil
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         if #available(iOS 16.1, *) {

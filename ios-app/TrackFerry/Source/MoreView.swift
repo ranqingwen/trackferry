@@ -14,8 +14,8 @@ struct MoreView: View {
     private let mainRows: [MoreRoute] = [.speakers, .tv, .say, .flow, .settings]
     /// 第二组：听歌时用得上的。
     private let listenRows: [MoreRoute] = [.history, .playerSettings, .sound, .about]
-    /// 第三组：找歌。
-    private let findRows: [MoreRoute] = [.charts, .online]
+    /// 第三组：找歌（批次 28：更多里不要「在线音源」了，只留榜单）。
+    private let findRows: [MoreRoute] = [.charts]
 
     var body: some View {
         NavigationStack {

@@ -555,6 +555,8 @@ struct PlaylistDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let detail {
                         header(detail)
+                        summaryBlock(detail)
+                            .padding(.horizontal, 16)
                         ListAboutView(about: detail.about)
                             .padding(.horizontal, 16)
 
@@ -571,9 +573,15 @@ struct PlaylistDetailView: View {
                         }
 
                         if whyCount > 0 {
-                            Text("有 \(whyCount) 首刚试过放不了，放的时候会自动跳过")
-                                .font(.system(size: 13))
-                                .foregroundStyle(TF.ink2)
+                            noticeBox(
+                                "有 \(whyCount) 首刚试过放不了，放的时候会自动跳过",
+                                body: "多是会员歌，或者平台下架了，别家也找不到。半天后会再试；点那一首可以去搜别的版本，补进曲库也能放。"
+                            )
+                            .padding(.horizontal, 16)
+                        }
+
+                        if let syncError = detail.syncError, !syncError.isEmpty {
+                            noticeBox("上次刷新没成，先用着之前同步的", body: syncError)
                                 .padding(.horizontal, 16)
                         }
 
@@ -681,7 +689,7 @@ struct PlaylistDetailView: View {
             CoverImage(id: detail.coverId ?? opened.cover, size: .medium, corner: 12)
                 .frame(width: 96, height: 96)
             VStack(alignment: .leading, spacing: 5) {
-                Text(detail.isLocal ? "TrackFerry 本地歌单" : (detail.from ?? "曲库歌单"))
+                Text(kindText(detail))
                     .font(.system(size: 12))
                     .foregroundStyle(TF.ink3)
                 Text(detail.name)
@@ -692,21 +700,116 @@ struct PlaylistDetailView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(TF.ink3)
                 if detail.count > 0 {
-                    Button {
+                    // 批次 28：跟专辑页「播放专辑」一样的玻璃胶囊按钮（原来是一行小字，太小）。
+                    TFGlassButton(icon: "play.fill", title: detail.resume == nil ? "播放歌单" : "继续播放") {
                         Task { await playAll() }
-                    } label: {
-                        Label(detail.resume == nil ? "播放歌单" : "继续播放", systemImage: "play.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(TF.stone)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+
+    /// 歌单来源那一行（PWA `.fixed-kind`）：本地 / 曲库服务器 / 网易云只读。
+    private func kindText(_ detail: PlaylistDetail) -> String {
+        if detail.isLocal { return "TrackFerry 本地歌单" }
+        let src = detail.from ?? "曲库歌单"
+        return detail.readOnly == true ? "\(src) · 只读" : src
+    }
+
+    /// 曲线统计：共 N 首 · 曲库有 · 平台有 · 按歌名找 · 暂时放不了（PWA 的 `SumLine`），按条目现算。
+    private var tally: (total: Int, library: Int, online: Int, byName: Int, missing: Int) {
+        var library = 0, online = 0, byName = 0, missing = 0
+        for e in detail?.entries ?? [] {
+            switch e.state {
+            case "library": library += 1
+            case "online":
+                online += 1
+                if e.byName == true { byName += 1 }
+            case "missing": missing += 1
+            default: break
+            }
+        }
+        return (library + online + missing, library, online, byName, missing)
+    }
+
+    /// 统计一行 + 进度条 + 最近同步时间（PWA 歌单详情顶部的 `SumLine` / `Meter` / `fixed-when`）。
+    @ViewBuilder
+    private func summaryBlock(_ detail: PlaylistDetail) -> some View {
+        let s = tally
+        let total = max(detail.count, s.total)
+        let direct = max(0, s.online - s.byName)
+        VStack(alignment: .leading, spacing: 8) {
+            sumText(total: total, library: s.library, direct: direct, byName: s.byName, missing: s.missing)
+                .font(.system(size: 14))
+                .fixedSize(horizontal: false, vertical: true)
+
+            // 进度条：琥珀色是曲库有的，灰色是平台上有的（PWA `.list-meter`）。
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(TF.ink.opacity(0.10))
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(TF.stone)
+                            .frame(width: geo.size.width * CGFloat(s.library) / CGFloat(max(total, 1)))
+                        Rectangle()
+                            .fill(TF.ink.opacity(0.38))
+                            .frame(width: geo.size.width * CGFloat(s.online) / CGFloat(max(total, 1)))
+                    }
+                }
+            }
+            .frame(height: 4)
+            .clipShape(Capsule())
+
+            if let ms = detail.syncedMs, ms > 0, !detail.isLocal {
+                Text("\(tfAgoText(ms))同步，每天自动刷新")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+            } else if detail.isLocal {
+                Text("存在这台设备上，只在这里改")
+                    .font(.system(size: 12))
+                    .foregroundStyle(TF.ink3)
+            }
+        }
+    }
+
+    /// 拼一段带颜色的统计文字（`Text + Text` 才能在一行里各自着色，窄屏自动换行）。
+    private func sumText(total: Int, library: Int, direct: Int, byName: Int, missing: Int) -> Text {
+        let dot = Text(" · ").foregroundColor(TF.ink3)
+        var out = Text("共 \(tfCount(total)) 首").foregroundColor(TF.ink2)
+        if library > 0 {
+            out = out + dot + Text("曲库有 \(tfCount(library))").foregroundColor(TF.stone)
+        }
+        if direct > 0 {
+            out = out + dot + Text("平台有 \(tfCount(direct))").foregroundColor(TF.ink)
+        }
+        if byName > 0 {
+            out = out + dot + Text("按歌名找 \(tfCount(byName))").foregroundColor(TF.ink)
+        }
+        if missing > 0 {
+            out = out + dot + Text("暂时放不了 \(tfCount(missing))").foregroundColor(TF.ink3)
+        }
+        return out
+    }
+
+    /// 淡玻璃小提示框：比原来的大字安静，和页面配（PWA 的 `.notice` 批次 28 也改小了）。
+    private func noticeBox(_ title: String, body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(TF.ink2)
+            Text(body)
+                .font(.system(size: 12))
+                .foregroundStyle(TF.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .tfGlass(corner: 12, stroke: 0.10)
     }
 
     private func resumeLine(_ resume: PlaylistResume) -> some View {
@@ -803,4 +906,13 @@ struct PlaylistDetailView: View {
         }
         isSaving = false
     }
+}
+
+/// 毫秒时间戳 → 刚刚 / N 分钟前 / N 小时前 / N 天前（批次 28 歌单详情的「最近同步」一行）。
+private func tfAgoText(_ ms: Int64) -> String {
+    let delta = max(0, Date().timeIntervalSince1970 - Double(ms) / 1000)
+    if delta < 60 { return "刚刚" }
+    if delta < 3600 { return "\(Int(delta / 60)) 分钟前" }
+    if delta < 86400 { return "\(Int(delta / 3600)) 小时前" }
+    return "\(Int(delta / 86400)) 天前"
 }

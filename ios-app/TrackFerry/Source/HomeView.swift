@@ -228,11 +228,7 @@ struct HomeView: View {
             foot
                 .padding(.top, 6)
         }
-        // 水波 + 光球的氛围背景（方案A：Canvas + TimelineView，iOS 16 可用）。
-        .background(
-            TFWaterBackdrop(on: player.isPlaying)
-                .allowsHitTesting(false)
-        )
+        // 批次 28：播放页不要后面的背景框和波浪（原来这里垫了 TFWaterBackdrop 光球 + 水波）。
     }
 
     /// 左上 76pt 封面 + 歌名 / 歌手专辑 / 音质胶囊；收藏、加歌单、MV、找歌词在右边竖着排一列。
@@ -405,16 +401,17 @@ struct HomeView: View {
     /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）。
     private func coverPage(_ song: Song) -> some View {
         GeometryReader { geo in
-            let side = min(max(geo.size.width - 36, 190), min(geo.size.height * 0.62, 340))
-            VStack(spacing: 14) {
+            // 批次 28：封面放大、不要圆角（原始方角）；歌词往下挪一点。
+            let side = min(max(geo.size.width - 24, 190), min(geo.size.height * 0.76, 430))
+            VStack(spacing: 0) {
                 CoverImage(
                     id: song.cover ?? song.albumId,
                     size: .large,
-                    corner: 22,
+                    corner: 0,
                     find: (song.title, song.artist)
                 )
                 .frame(width: side, height: side)
-                .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+                .shadow(color: .black.opacity(0.38), radius: 20, x: 0, y: 10)
                 .overlay(alignment: .topTrailing) {
                     acts
                         .padding(6)
@@ -423,11 +420,13 @@ struct HomeView: View {
                 // 假频谱（原作者 iOS 的跳动小条，纯动画不接音频）。
                 if player.isPlaying {
                     TFSpectrum(on: player.isPlaying)
+                        .padding(.top, 14)
                 }
 
                 lyricRows(song)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50, alignment: .top)
+                    .padding(.top, 22)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

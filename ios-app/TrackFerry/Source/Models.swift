@@ -290,6 +290,11 @@ struct PlaylistDetail: Decodable {
     let canManage: Bool?
     let managers: [ListManager]?
     let about: ListAbout?
+    /// 批次 28：最近一次同步到本机的时间（毫秒）、上次同步失败的原因、是不是「我喜欢的音乐」。
+    /// 老服务端没有这几个键，所以都是可选的。
+    let syncedMs: Int64?
+    let syncError: String?
+    let liked: Bool?
 
     /// 详情里到底有几首。服务端没给就按条目数算。
     var count: Int { total ?? entries.count }

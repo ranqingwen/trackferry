@@ -191,11 +191,7 @@ struct LibraryView: View {
                         artistSection
                             .padding(.horizontal, 16)
                     }
-
-                    if tracks > 0 && !running {
-                        allSongsSection
-                            .padding(.horizontal, 16)
-                    }
+                    // 批次 28：曲库首页下面不再摆「全部歌曲」（PWA 手机端也去掉了）。
                 }
             }
             .padding(.top, 8)
@@ -226,8 +222,8 @@ struct LibraryView: View {
 
     // MARK: 封面墙
 
-    /// 专辑墙占的高度：三行 104 的封面、两行 14 的缝，上下再各留 26（PWA 的 `padding-block`）。
-    private static let wallHeight: CGFloat = 392
+    /// 专辑墙占的高度：三行 110 的封面、两行 14 的缝，上下再各留 26（PWA 的 `padding-block`）。
+    private static let wallHeight: CGFloat = 410
 
     /// 三行专辑墙：第 r 行放第 r、r+3、r+6… 张，整面墙自己慢慢漂，斜着摆。
     ///
@@ -331,7 +327,7 @@ struct LibraryView: View {
 
     // MARK: 新到的专辑
 
-    /// 新到的专辑：横着摆，一格 150（PWA 手机端 `.newest` 的 `grid-auto-columns`）。
+    /// 新到的专辑：两排、一排 3 张，封面跟上面专辑墙的封面一样大（批次 28，PWA 手机端同样）。
     private var newestSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             TFSectionHead(
@@ -345,16 +341,20 @@ struct LibraryView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(TF.ink3)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(newest.prefix(20)) { album in
-                            Button {
-                                selectedAlbum = album
-                            } label: {
-                                AlbumTile(album: album, width: 150)
-                            }
-                            .buttonStyle(.plain)
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
+                        count: 3
+                    ),
+                    spacing: 18
+                ) {
+                    ForEach(newest.prefix(6)) { album in
+                        Button {
+                            selectedAlbum = album
+                        } label: {
+                            AlbumTile(album: album, fill: true)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -615,7 +615,8 @@ struct WallStage: View {
     let albums: [Album]
     let onOpen: (Album) -> Void
 
-    private static let tile: CGFloat = 104
+    /// 批次 28：跟手机屏三列（16 边距、14 缝）一格一样宽，和下面「新到的专辑」同尺寸。
+    private static let tile: CGFloat = 110
     private static let gap: CGFloat = 14
 
     /// 第 r 行放第 r、r+3、r+6… 张。

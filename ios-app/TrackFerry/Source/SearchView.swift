@@ -13,6 +13,9 @@ struct SearchView: View {
     var initialText: String = ""
     /// 批次 26：带词打开的次数（同一个词再点一次也要重新填进去重搜）。
     var openTurn: Int = 0
+    /// 批次 28：搜索页现在是不是露在屏幕上（根视图常驻它、只切可见性）。
+    /// 隐藏时不抢键盘、不跑初始搜索、不去问书架。
+    var active: Bool = true
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var store = LibraryStore.shared
@@ -166,14 +169,17 @@ struct SearchView: View {
         .task(id: key) { await loadLibrary() }
         .task(id: onlineTaskKey) { await loadOnline() }
         .task(id: albumsTaskKey) { await loadOnlineAlbums() }
-        .task { await loadShelf() }
+        .task(id: active) { if active { await loadShelf() } }
         .onAppear {
             guard !didAppear else { return }
             didAppear = true
-            applyInitial()
+            if active { applyInitial() }
         }
         .onChange(of: openTurn) { _ in
-            applyInitial()
+            if active { applyInitial() }
+        }
+        .onChange(of: active) { on in
+            if on { applyInitial() }
         }
         .tfPushItem($selectedAlbum) { album in
             AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
@@ -243,7 +249,7 @@ struct SearchView: View {
             TFSearchField(
                 placeholder: "歌名、歌手、专辑",
                 text: $keyword,
-                autoFocus: initialText.trimmingCharacters(in: .whitespaces).isEmpty
+                autoFocus: active && initialText.trimmingCharacters(in: .whitespaces).isEmpty
             ) {
                 submit()
             }

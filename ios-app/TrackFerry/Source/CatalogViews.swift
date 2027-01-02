@@ -196,11 +196,21 @@ struct AlbumTile: View {
     let album: Album
     var showYear: Bool = false
     var width: CGFloat = 108
+    /// 跟着格子的宽度走（曲库首页「新到的专辑」一排三格），不用固定 px。
+    var fill: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
-                .frame(width: width, height: width)
+            if fill {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
+                    }
+            } else {
+                CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
+                    .frame(width: width, height: width)
+            }
             Text(album.name)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(TF.ink)
