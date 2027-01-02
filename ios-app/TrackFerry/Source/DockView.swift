@@ -37,6 +37,8 @@ struct DockView: View {
     var onSearch: () -> Void
     /// 点迷你播放条：回到「此刻」（此刻页就是播放页，PWA 的 `navigate({ page: 'home' })`）。
     var onOpenPlayer: () -> Void
+    /// 批次 26：整页搜索打开时点任意页签都要先离开搜索（包括再点当前页签）。
+    var closeSearch: () -> Void = {}
 
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var theme = TFTheme.shared
@@ -90,6 +92,7 @@ struct DockView: View {
     private func tabButton(_ item: TFDockTab) -> some View {
         let active = tab == item
         return Button {
+            closeSearch()
             if active {
                 // 再点当前页签：滚回顶部（PWA `if (t.on(place)) scrollTo({ top: 0 })`）。
                 fold.backToTop()

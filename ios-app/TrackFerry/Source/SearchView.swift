@@ -6,13 +6,14 @@ import SwiftUI
 /// 按回车 / 点词才问在线音源（`/api/library/online`，带各平台应答、分页与 `more`）。
 /// 一级「在线音源 / 曲库」，二级「全部 / 歌手 / 专辑 / 歌曲」胶囊带数量、已知 0 时禁用；
 /// 在线时可再按「音源」只看一家（同一首歌可能多家都有，按家分开查、分开摆）。
-/// 「全部」里歌手横排 3 张、专辑封面墙（可折叠，默认摊开最新 20 张）、歌曲（可折叠，默认收着）。
+/// 「全部」里歌手横排 3 张卡（横向滑）、专辑封面墙（可折叠，默认摊开最新 20 张）、歌曲（可折叠，默认收着）。
 struct SearchView: View {
 
     /// 从「找其它版本 / 搜这位歌手」带进来的初始词。
     var initialText: String = ""
+    /// 批次 26：带词打开的次数（同一个词再点一次也要重新填进去重搜）。
+    var openTurn: Int = 0
 
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var store = LibraryStore.shared
 
@@ -156,7 +157,7 @@ struct SearchView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 40)
+            .padding(.bottom, 150)
         }
         .background(TFBackground())
         .tfNavHidden()
@@ -169,14 +170,10 @@ struct SearchView: View {
         .onAppear {
             guard !didAppear else { return }
             didAppear = true
-            let text = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                // PWA 的 `lookFor`：带着词进来，直接落在在线那一栏。
-                keyword = text
-                askedQuery = text
-                askedTurn += 1
-                side = .online
-            }
+            applyInitial()
+        }
+        .onChange(of: openTurn) { _ in
+            applyInitial()
         }
         .tfPushItem($selectedAlbum) { album in
             AlbumSongsView(album: album, songs: store.songs(ofAlbum: album.id), pushed: true)
@@ -185,10 +182,21 @@ struct SearchView: View {
             ArtistSongsView(artist: artist, songs: store.songs(ofArtist: artist.name), pushed: true)
         }
         .tfPushItem($selectedOnlineArtist) { item in
-            OnlineArtistView(shelf: item.value, pushed: true)
+            OnlineArtistView(
+                name: item.value.name,
+                source: item.value.source,
+                fallbackCover: item.value.cover,
+                pushed: true
+            )
         }
         .tfPushItem($selectedOnlineAlbum) { item in
-            OnlineAlbumView(source: item.value.source, id: item.value.id, fallbackName: item.value.name, pushed: true)
+            OnlineAlbumView(
+                name: item.value.name,
+                by: item.value.artist ?? "",
+                source: item.value.source,
+                albumId: item.value.id,
+                pushed: true
+            )
         }
         .sheet(isPresented: $showOutputs) { OutputPickerSheet() }
         .sheet(item: $menuCandidate, onDismiss: {
@@ -208,24 +216,26 @@ struct SearchView: View {
     // MARK: 顶栏与搜索框
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            TFPageTitle(text: "搜索")
+        // PWA `.search-top header`：左边 34px「搜索」，右边「播放到 本机」；整页没有关闭键。
+        HStack(alignment: .center, spacing: 12) {
+            Text("搜索")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(TF.ink)
             Spacer(minLength: 0)
             TFPill(icon: "display", label: "播放到", value: "本机") {
                 showOutputs = true
             }
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(TF.ink2)
-                    .frame(width: 36, height: 36)
-                    .background(TF.ink.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭搜索")
         }
+    }
+
+    /// 带词打开：PWA 的 `lookFor` —— 填词、直接在线搜、落在在线那一栏。
+    private func applyInitial() {
+        let text = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        keyword = text
+        askedQuery = text
+        askedTurn += 1
+        side = .online
     }
 
     private var searchBox: some View {
@@ -366,7 +376,8 @@ struct SearchView: View {
     }
 
     private var tabsRow: some View {
-        HStack(spacing: 18) {
+        // PWA `.search-tabs`：46pt 高、底边一条细分隔线、选中那颗 2.5pt 石色下划线。
+        HStack(spacing: 0) {
             tabButton(
                 title: Side.online.title,
                 selected: side == .online,
@@ -385,36 +396,43 @@ struct SearchView: View {
             }
             Spacer(minLength: 0)
         }
+        .frame(height: 46)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(TF.ink.opacity(0.10))
+                .frame(height: 1)
+        }
     }
 
     private func tabButton(title: String, selected: Bool, busy: Bool, count: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Text(title)
-                    .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 15.5, weight: selected ? .semibold : .medium))
                 if busy {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(TF.ink3)
                 } else if let count, !count.isEmpty {
                     Text(count)
-                        .font(.system(size: 11))
-                        .foregroundStyle(TF.ink3)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .opacity(0.6)
                 }
             }
-            .foregroundStyle(selected ? TF.ink : TF.ink3)
-            .padding(.vertical, 6)
+            .foregroundStyle(selected ? TF.ink : TF.ink.opacity(0.5))
+            .padding(.horizontal, 2)
+            .frame(height: 46)
             .overlay(alignment: .bottom) {
                 if selected {
-                    Rectangle()
+                    Capsule()
                         .fill(TF.stone)
-                        .frame(height: 2)
-                        .offset(y: 2)
+                        .frame(height: 2.5)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.trailing, 26)
     }
 
     private func switchTo(_ target: Side) {
@@ -424,7 +442,7 @@ struct SearchView: View {
         }
     }
 
-    /// 在线那一家音源选谁。
+    /// 在线那一家音源选谁（PWA 搜索页里它和四颗内容胶囊同在一个扁平分段容器里，不是独立胶囊）。
     private var sourceSelect: some View {
         Menu {
             Button {
@@ -444,34 +462,37 @@ struct SearchView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Text(only.isEmpty ? "全部音源" : tfSourceLabel(only))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(TF.ink3)
             }
-            .foregroundStyle(TF.ink)
-            .padding(.horizontal, 10)
+            .foregroundStyle(TF.ink2)
+            .padding(.horizontal, 11)
             .frame(height: 32)
-            .background(musicLine, in: Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .accessibilityLabel("只看哪个音源")
     }
 
     private var filtersRow: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+        // PWA 手机版 `.search-filters`：一整条浅底圆角容器，四颗内容胶囊 + 「全部音源」下拉同排。
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
                     ForEach(Kind.allCases, id: \.self) { item in
                         kindChip(item)
                     }
                 }
+                if !here, online != nil, !answering.isEmpty {
+                    sourceSelect
+                }
             }
-            if !here, online != nil, !answering.isEmpty {
-                sourceSelect
-            }
+            .padding(3)
+            .background(TF.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
@@ -504,21 +525,18 @@ struct SearchView: View {
         return Button {
             withAnimation(.easeOut(duration: 0.16)) { kind = item }
         } label: {
-            HStack(spacing: 4) {
-                Text(item.title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                if let n, known {
-                    Text(kindCountText(item, n))
-                        .font(.system(size: 11))
-                        .foregroundStyle(TF.ink3)
-                }
-            }
-            .foregroundStyle(selected ? TF.ink : TF.ink2)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Capsule().fill(selected ? TF.ink.opacity(0.16) : TF.ink.opacity(0.07)))
-            .opacity(disabled ? 0.4 : 1)
-            .contentShape(Capsule())
+            // PWA 搜索页隐藏胶囊上的数字（`.shell.at-search ... button small { display:none }`）。
+            Text(item.title)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(selected ? TF.ink : TF.ink2)
+                .padding(.horizontal, 11)
+                .frame(height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(selected ? TF.ink.opacity(0.14) : Color.clear)
+                )
+                .opacity(disabled ? 0.45 : 1)
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -633,10 +651,15 @@ struct SearchView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                LazyVGrid(columns: Self.artistColumns, spacing: 16) {
-                    ForEach(Array(cards.prefix(3))) { card in
-                        artistCardView(card)
+                // PWA `.hit-artists`：一排横向滑的卡片（每张 96–124pt 宽），不再挤成三列网格。
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(cards.prefix(3))) { card in
+                            artistCardView(card)
+                        }
                     }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
                 }
             }
         }
@@ -646,22 +669,30 @@ struct SearchView: View {
         Button {
             openSinger(card)
         } label: {
-            VStack(spacing: 6) {
-                CoverImage(id: card.cover, size: .medium, corner: 40)
-                    .frame(width: 84, height: 84)
-                    .clipShape(Circle())
+            VStack(spacing: 2) {
+                ArtistFaceView(
+                    name: card.name,
+                    source: card.shelf?.source,
+                    fallback: card.cover,
+                    size: 76
+                )
+                .padding(.bottom, 7)
                 Text(card.name)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(TF.ink)
                     .lineLimit(1)
                 if !card.card.isEmpty {
                     Text(card.card)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(TF.ink3)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: 116)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
         .buttonStyle(.plain)
     }
@@ -670,10 +701,13 @@ struct SearchView: View {
         Button {
             openSinger(card)
         } label: {
-            HStack(spacing: 12) {
-                CoverImage(id: card.cover, size: .small, corner: 22)
-                    .frame(width: 44, height: 44)
-                    .clipShape(Circle())
+            HStack(spacing: 14) {
+                ArtistFaceView(
+                    name: card.name,
+                    source: card.shelf?.source,
+                    fallback: card.cover,
+                    size: 50
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.name)
                         .font(.system(size: 15, weight: .medium))
@@ -782,25 +816,28 @@ struct SearchView: View {
         Button {
             openAlbum(card)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 9) {
                 CoverImage(id: card.cover ?? card.albumId ?? card.id, size: .medium, corner: 10)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(alignment: .topTrailing) {
+                        // PWA `.tile-src`：黑 55% 圆角 8 的角标、16px 图标、距角 7px。
                         if card.online, let src = card.source {
-                            SourceIconView(platform: src, size: 18)
-                                .padding(4)
-                                .background(TF.bg.opacity(0.82), in: Circle())
-                                .padding(6)
+                            SourceIconView(platform: src, size: 16)
+                                .padding(3)
+                                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .padding(7)
                         }
                     }
                 Text(card.name)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(TF.ink)
                     .lineLimit(1)
                 Text(card.subtitle)
-                    .font(.system(size: 12))
+                    .font(.system(size: 13))
                     .foregroundStyle(TF.ink3)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
             }
         }
         .buttonStyle(.plain)
@@ -827,14 +864,19 @@ struct SearchView: View {
         .contentShape(Rectangle())
     }
 
+    /// 专辑这一组的总数：在线的取平台说的总数（`onlineAlbums.total`，含没翻完的页）。
+    private var totalAlbumCount: Int {
+        here ? libAlbums.count : (onlineAlbums?.total ?? allAlbumCards.count)
+    }
+
     @ViewBuilder
     private var albumsFold: some View {
         let cards = albumsNewest
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                TFFoldHead(title: "专辑", count: allAlbumCards.count, open: $albumsOpen)
+                TFFoldHead(title: "专辑", count: totalAlbumCount, open: $albumsOpen)
                 Spacer(minLength: 8)
-                if !allAlbumCards.isEmpty {
+                if totalAlbumCount > 0 {
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) { kind = .album }
                     } label: {
@@ -847,7 +889,7 @@ struct SearchView: View {
                 if loadingNow {
                     loadingView
                 } else {
-                    LazyVGrid(columns: Self.albumColumns, spacing: 16) {
+                    LazyVGrid(columns: Self.albumColumns, spacing: 20) {
                         ForEach(Array(cards.prefix(20))) { card in
                             albumTile(card)
                         }
@@ -874,7 +916,7 @@ struct SearchView: View {
             if shelfReady && cards.isEmpty {
                 emptyNote("\(here ? "曲库里" : "在线")没有名字带“\(key)”的专辑。")
             }
-            LazyVGrid(columns: Self.albumColumns, spacing: 16) {
+            LazyVGrid(columns: Self.albumColumns, spacing: 20) {
                 ForEach(cards) { card in
                     albumTile(card)
                 }
@@ -1979,6 +2021,124 @@ struct FlowChips: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - 在线歌手头像（PWA Search.tsx 的 ArtistFace + faceKept 缓存）
+
+/// 在线歌手卡的头像：搜到的只有歌，歌带的是专辑封面；平台自己的歌手条目才有真头像。
+/// 先摆歌曲封面，问到了真头像再换；问过的记十分钟，失败 60 秒后再试；一次最多问两张。
+final class ArtistFaceStore: ObservableObject {
+
+    static let shared = ArtistFaceStore()
+
+    /// key -> 真头像（只存问到的，空的不存 —— 没问到就继续用歌曲封面）。
+    @Published private(set) var faces: [String: String] = [:]
+
+    private struct Kept { let at: Date; let cover: String }
+    private var kept: [String: Kept] = [:]
+    private var asked = Set<String>()
+    private var queue: [(key: String, name: String, source: String)] = []
+    private var running = 0
+    private let maxRunning = 2
+    private let ttl: TimeInterval = 600
+
+    static func faceKey(_ name: String, _ source: String) -> String {
+        "\(source)\u{0}\(tfSearchLow(name))"
+    }
+
+    /// 已经记着的真头像（没过期才有）。
+    func face(name: String, source: String) -> String? {
+        let k = Self.faceKey(name, source)
+        guard let had = kept[k], Date().timeIntervalSince(had.at) < ttl else { return nil }
+        return had.cover.isEmpty ? nil : had.cover
+    }
+
+    /// 卡片出现时问一次：记着没过期就不问；正在问 / 排队也不重复问。
+    func ensure(name: String, source: String) {
+        let k = Self.faceKey(name, source)
+        if let had = kept[k] {
+            if Date().timeIntervalSince(had.at) < ttl { return }
+            kept.removeValue(forKey: k)
+        }
+        guard !asked.contains(k) else { return }
+        asked.insert(k)
+        queue.append((k, name, source))
+        pump()
+    }
+
+    private func pump() {
+        while running < maxRunning, !queue.isEmpty {
+            let job = queue.removeFirst()
+            running += 1
+            Task { [weak self] in
+                guard let self else { return }
+                var cover = ""
+                var ok = false
+                do {
+                    let page = try await APIClient.shared.onlineShelves(
+                        kind: "artist",
+                        query: job.name,
+                        page: 1,
+                        source: job.source
+                    )
+                    let low = tfSearchLow(job.name)
+                    let fit = page.items.first { tfSearchLow($0.name) == low }
+                        ?? page.items.first {
+                            tfSearchLow($0.name).contains(low) || low.contains(tfSearchLow($0.name))
+                        }
+                    cover = fit?.cover ?? ""
+                    ok = true
+                } catch {
+                    ok = false
+                }
+                await MainActor.run {
+                    self.finish(job, ok: ok, cover: cover)
+                }
+            }
+        }
+    }
+
+    private func finish(_ job: (key: String, name: String, source: String), ok: Bool, cover: String) {
+        if ok {
+            kept[job.key] = Kept(at: Date(), cover: cover)
+            if !cover.isEmpty { faces[job.key] = cover }
+        } else {
+            // 问不到就先用着封面，60 秒之后再试（PWA 记成 now - (TTL - 60s)）。
+            kept[job.key] = Kept(at: Date().addingTimeInterval(-(ttl - 60)), cover: "")
+        }
+        asked.remove(job.key)
+        running -= 1
+        pump()
+    }
+}
+
+/// 在线歌手的圆头像：有平台真头像用真头像，没有就先用 fallback（歌曲封面）。
+struct ArtistFaceView: View {
+
+    let name: String
+    var source: String? = nil
+    var fallback: String? = nil
+    var size: CGFloat = 44
+
+    @ObservedObject private var store = ArtistFaceStore.shared
+
+    var body: some View {
+        Group {
+            if let src = source, !src.isEmpty,
+               let face = store.face(name: name, source: src) {
+                CoverImage(id: face, size: size > 70 ? .medium : .small, corner: size / 2)
+            } else {
+                CoverImage(id: fallback, size: size > 70 ? .medium : .small, corner: size / 2)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: "\(source ?? "")\u{0}\(name)") {
+            if let src = source, !src.isEmpty {
+                store.ensure(name: name, source: src)
             }
         }
     }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 主框架：底部 Dock 切四个标签页，搜索是弹出的整页。
+/// 主框架：底部 Dock 切四个标签页；搜索是根层的整页（PWA 那样，底栏还在，不是弹窗）。
 /// 播放页不再单独全屏盖一层：此刻页就是播放页（PWA 里同一个页面），点迷你播放条切回此刻页，
 /// 所以底下的 Dock 一直在。
 struct RootView: View {
@@ -8,8 +8,10 @@ struct RootView: View {
     @State private var tab: TFDockTab = .home
     @StateObject private var fold = FoldCenter()
     @State private var showSearch = false
-    /// 搜索页的初始词（此刻页「来源胶囊」找歌时带进来）。
+    /// 搜索页的初始词（此刻页「来源胶囊」找歌 / 菜单「找其它版本」时带进来）。
     @State private var searchQuery = ""
+    /// 带词打开搜索的次数：同一个词再打开一次也要重新填进去重搜。
+    @State private var searchNonce = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -20,13 +22,13 @@ struct RootView: View {
             ZStack {
                 HomeView(
                     onFindSongs: { tab = .library },
-                    onOpenSearch: { showSearch = true }
+                    onOpenSearch: { openSearch() }
                 )
                 .opacity(tab == .home ? 1 : 0)
                 .allowsHitTesting(tab == .home)
                 .accessibilityHidden(tab != .home)
 
-                LibraryView(onOpenSearch: { showSearch = true })
+                LibraryView(onOpenSearch: { openSearch() })
                     .opacity(tab == .library ? 1 : 0)
                     .allowsHitTesting(tab == .library)
                     .accessibilityHidden(tab != .library)
@@ -43,42 +45,62 @@ struct RootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            // 整页搜索：PWA 的 `/search` 是页面不是弹窗 —— 底栏照常在下面，点别的页签就离开搜索。
+            // 常驻在 ZStack 里只切可见性：来回切页签搜索词和结果都还在（PWA 的 keptQ）。
+            SearchView(initialText: searchQuery, openTurn: searchNonce)
+                .opacity(showSearch ? 1 : 0)
+                .allowsHitTesting(showSearch)
+                .accessibilityHidden(!showSearch)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(1)
+
             DockView(
                 tab: $tab,
                 onSearch: { showSearch = true },
-                onOpenPlayer: { tab = .home }
+                onOpenPlayer: { tab = .home },
+                closeSearch: { showSearch = false }
             )
             .padding(.bottom, 6)
+            .zIndex(2)
         }
         .tfScheme()
         .environmentObject(fold)
         .task { BrandStore.shared.refresh() }
-        .onChange(of: tab) { fold.activate($0) }
+        .onChange(of: tab) { newTab in
+            showSearch = false
+            fold.activate(newTab)
+        }
         // 详情页的「回到曲库首页」按钮。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryGotoLibrary)) { _ in
+            showSearch = false
             tab = .library
             fold.activate(.library)
         }
-        .sheet(isPresented: $showSearch) {
-            SearchView(initialText: searchQuery)
-        }
-        // 此刻页的来源胶囊要「去搜这首」：带词弹搜索页。
+        // 此刻页的来源胶囊 / 歌曲菜单「找其它版本」：带词打开整页搜索。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenSearch)) { note in
             if let query = note.object as? String, !query.isEmpty {
-                searchQuery = query
-                showSearch = true
+                openSearch(query)
             }
         }
         // 桌面小组件 / 灵动岛点进来的跳转：trackferry://now | search | library | home
         .onOpenURL { url in
             switch url.host {
             case "now": tab = .home
-            case "search": showSearch = true
+            case "search": openSearch()
             case "library": tab = .library
             case "playlists": tab = .playlists
             case "home": tab = .home
             default: break
             }
         }
+    }
+
+    /// 打开整页搜索；带词时填进去并直接在线搜（PWA 的 `lookFor`）。
+    private func openSearch(_ query: String = "") {
+        if !query.isEmpty {
+            searchQuery = query
+            searchNonce += 1
+        }
+        showSearch = true
     }
 }

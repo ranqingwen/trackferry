@@ -1246,8 +1246,6 @@ struct SongMenuButton: View {
     @State private var favOverride: Bool?
     @State private var favBusy = false
     @State private var showAdd = false
-    @State private var showSearch = false
-    @State private var searchPreset = ""
     @State private var showComments = false
     @State private var commentItems: [CommentItem] = []
     @State private var commentMatched: String? = nil
@@ -1285,9 +1283,6 @@ struct SongMenuButton: View {
         }
         .sheet(isPresented: $showAdd) {
             AddToPlaylistSheet(songs: [song])
-        }
-        .sheet(isPresented: $showSearch) {
-            SearchView(initialText: searchPreset)
         }
         .sheet(isPresented: $showComments) {
             CommentsSheet(items: commentItems, matched: commentMatched)
@@ -1401,8 +1396,7 @@ struct SongMenuButton: View {
                         }
                     }
                     pickRow(icon: "magnifyingglass", title: "找其它版本") {
-                        searchPreset = song.title
-                        showSearch = true
+                        NotificationCenter.default.post(name: .trackFerryOpenSearch, object: song.title)
                     }
                     pickRow(icon: "info.circle", title: "歌曲详情") {
                         showDetail = true
