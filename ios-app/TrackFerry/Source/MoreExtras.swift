@@ -265,20 +265,52 @@ struct HistoryView: View {
                         .foregroundStyle(store.items.isEmpty ? TF.ink3 : TF.ink2)
                         .disabled(store.items.isEmpty)
                 }
-                List {
+                // 批次 36：以前用 List，系统黑底盖掉了主题背景、行距也松。
+                // 改成跟播放列表（队列面板）一样的滚动列表：行高 60、封面 44、歌名 /「歌手　时长」，
+                // 去掉行尾的 ♥ 和其它操作按钮，整页跟着主题背景走。
                 if store.items.isEmpty {
                     Text("这台设备上还没有听过歌。")
                         .font(.system(size: 14))
                         .foregroundStyle(TF.ink3)
-                }
-                ForEach(store.items) { entry in
-                    SongRow(song: entry.song, isCurrent: player.current?.id == entry.song.id) {
-                        player.play(entry.song, queue: store.items.map(\.song))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 30)
+                    Spacer(minLength: 0)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.items) { entry in
+                                Button {
+                                    player.play(entry.song, queue: store.items.map(\.song))
+                                } label: {
+                                    HStack(spacing: 13) {
+                                        CoverImage(id: entry.song.cover ?? entry.song.albumId, size: .small, corner: 9)
+                                            .frame(width: 44, height: 44)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(entry.song.title)
+                                                .font(.system(size: 16, weight: .medium))
+                                                .foregroundStyle(player.current?.id == entry.song.id ? TF.stone : TF.ink)
+                                                .lineLimit(1)
+                                            Text(subline(entry.song))
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(TF.ink2)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .frame(minHeight: 60)
+                                    .padding(.horizontal, 16)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 4)
+                        .padding(.bottom, 20)
                     }
                 }
             }
-            .listStyle(.plain)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(TFBackground())
             .tfNavHidden()
             .tfSwipeBack()
             .confirmationDialog("清空最近播放？", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -287,6 +319,13 @@ struct HistoryView: View {
             }
         }
         .tfScheme()
+    }
+
+    /// 副标题跟播放列表一样：「歌手　时长」。
+    private func subline(_ song: Song) -> String {
+        let artist = song.artist.trimmingCharacters(in: .whitespaces)
+        let length = tfClock(Double(song.durationMs) / 1000)
+        return artist.isEmpty ? length : "\(artist)\u{3000}\(length)"
     }
 }
 

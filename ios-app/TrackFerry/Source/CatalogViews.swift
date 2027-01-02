@@ -2,6 +2,21 @@ import SwiftUI
 
 // MARK: - 歌曲行
 
+/// 专辑页的曲序号：跟歌名第一行对齐（不是跟两行文字整体居中），本地 / 在线专辑页共用。
+struct TrackNumberLabel: View {
+    let number: Int?
+
+    var body: some View {
+        Text(number.map { "\($0)" } ?? "")
+            .font(.system(size: 13).monospacedDigit())
+            .foregroundStyle(TF.ink3)
+            .frame(width: 26, alignment: .trailing)
+            .frame(height: 19)
+            .padding(.top, 3.5)
+            .frame(width: 26, height: 44, alignment: .top)
+    }
+}
+
 /// 一行歌：封面 + 歌名 + 歌手·专辑 + 正在播放的标记。
 ///
 /// `number` 给了就在最前面显示序号（专辑页那种「按曲序排」的列表）。
@@ -30,10 +45,7 @@ struct SongRow: View {
                     BatchCheckCircle(on: checked)
                 }
                 if let number {
-                    Text("\(number)")
-                        .font(.system(size: 13).monospacedDigit())
-                        .foregroundStyle(TF.ink3)
-                        .frame(width: 26, alignment: .trailing)
+                    TrackNumberLabel(number: number)
                 } else {
                     CoverImage(id: song.cover ?? song.albumId, size: .small, corner: 8, find: (song.title, song.artist))
                         .frame(width: 44, height: 44)
@@ -71,6 +83,8 @@ struct SongRow: View {
                     Image(systemName: "waveform")
                         .foregroundStyle(TF.stone)
                         .font(.system(size: 13))
+                        // 批次 36：和 FavHeart 一样占 24×24，播放行 / 未播放行的时长与格式列左右对齐。
+                        .frame(width: 24, height: 24)
                 } else {
                     // 原作者 iOS：每行都能点的小红心。
                     FavHeart(song: song)
@@ -791,14 +805,14 @@ struct AlbumSongsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 大封面（PWA `.album .hero`：手机满宽、圆角小、下方投影）。
+            // 大封面：跟播放页封面一样大（左右各再留 14，共 30 的边距；圆角 10；不要投影）。
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(
                     CoverImage(id: album.cover ?? album.id, size: .large, corner: 10, find: (album.name, album.artist))
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.38), radius: 22, x: 0, y: 14)
+                .padding(.horizontal, 14)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(album.name)
@@ -1197,19 +1211,6 @@ struct ArtistSongsView: View {
                         TFGlassButton(icon: "play.fill", title: "播放这个歌手") {
                             player.play(tracks[0], queue: tracks)
                         }
-                        if !selecting {
-                            Button {
-                                selecting = true
-                            } label: {
-                                Text("选择")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(TF.ink2)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 38)
-                                    .tfGlass(corner: 19, stroke: 0.16)
-                            }
-                            .buttonStyle(.plain)
-                        }
                     }
                     .padding(.top, 2)
                 }
@@ -1436,6 +1437,8 @@ struct SongMenuButton: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(TF.ink3)
                 .frame(width: 30, height: 30)
+                // 批次 36：三个点往左挪一点，不再贴着屏幕右缘。
+                .padding(.trailing, 8)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

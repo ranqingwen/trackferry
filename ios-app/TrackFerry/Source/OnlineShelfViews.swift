@@ -624,10 +624,11 @@ struct OnlineAlbumView: View {
 
     private var headerBlock: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // 批次 36：在线专辑页的封面也跟播放页封面一样大（左右再各留 14，共 30；不要投影）。
             CoverImage(id: albumLead, size: .large, corner: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.38), radius: 22, x: 0, y: 14)
+                .padding(.horizontal, 14)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(shelf?.name ?? name)
@@ -702,12 +703,8 @@ struct OnlineAlbumView: View {
             play(row)
         } label: {
             HStack(spacing: 12) {
-                if let no = row.track, no > 0 {
-                    Text("\(no)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink3)
-                        .frame(width: 22, alignment: .trailing)
-                }
+                // 批次 36：没有曲序的行也占住序号列；正在播放的右侧也占同样宽，跟未播放行左右对齐。
+                TrackNumberLabel(number: (row.track ?? 0) > 0 ? row.track : nil)
                 CoverImage(id: row.cover, size: .small, corner: 8)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
@@ -721,11 +718,16 @@ struct OnlineAlbumView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                if current {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.stone)
+                Group {
+                    if current {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.stone)
+                    } else {
+                        Color.clear
+                    }
                 }
+                .frame(width: 24, height: 24)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)

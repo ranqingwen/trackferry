@@ -2049,6 +2049,14 @@ final class ArtistFaceStore: ObservableObject {
     /// key -> 真头像（只存问到的，空的不存 —— 没问到就继续用歌曲封面）。
     @Published private(set) var faces: [String: String] = [:]
 
+    /// 批次 36：定下来的头像 / 兜底封面锁死（存 UserDefaults，重开 App 也不变）。
+    /// 以前 QQ 音乐这类按歌归堆的歌手：兜底封面每次按搜索结果的「最常见封面」重挑，
+    /// 排序 / 曲目稍微一变头像就跟着变；问到的真头像也可能被下一次请求覆盖。现在第一张定下就不再变。
+    private static let facesUD = "tf.artistFacesLocked"
+    private static let fallsUD = "tf.artistFallbackLocked"
+    private var lockedFaces: [String: String] = (UserDefaults.standard.dictionary(forKey: facesUD) as? [String: String]) ?? [:]
+    private var lockedFalls: [String: String] = (UserDefaults.standard.dictionary(forKey: fallsUD) as? [String: String]) ?? [:]
+
     private struct Kept { let at: Date; let cover: String }
     private var kept: [String: Kept] = [:]
     private var asked = Set<String>()
@@ -2061,16 +2069,35 @@ final class ArtistFaceStore: ObservableObject {
         "\(source)\u{0}\(tfSearchLow(name))"
     }
 
-    /// 已经记着的真头像（没过期才有）。
+    /// 已经定下来的真头像（有就不再变）；没定下来时看短期缓存。
     func face(name: String, source: String) -> String? {
         let k = Self.faceKey(name, source)
+        if let locked = lockedFaces[k], !locked.isEmpty { return locked }
         guard let had = kept[k], Date().timeIntervalSince(had.at) < ttl else { return nil }
         return had.cover.isEmpty ? nil : had.cover
     }
 
-    /// 卡片出现时问一次：记着没过期就不问；正在问 / 排队也不重复问。
+    /// 兜底封面也锁第一张：之后搜索结果换了顺序、换了歌，头像还是这一张。
+    func fallback(name: String, source: String, current: String?) -> String? {
+        let k = Self.faceKey(name, source)
+        if let locked = lockedFalls[k], !locked.isEmpty { return locked }
+        return current
+    }
+
+    /// 卡片出现时把兜底封面定下来（只记第一次看到的非空值）。
+    func lockFallback(name: String, source: String, cover: String?) {
+        guard let cover, !cover.isEmpty else { return }
+        let k = Self.faceKey(name, source)
+        if lockedFalls[k] == nil {
+            lockedFalls[k] = cover
+            UserDefaults.standard.set(lockedFalls, forKey: Self.fallsUD)
+        }
+    }
+
+    /// 卡片出现时问一次：定下来了 / 记着没过期就不问；正在问 / 排队也不重复问。
     func ensure(name: String, source: String) {
         let k = Self.faceKey(name, source)
+        if let locked = lockedFaces[k], !locked.isEmpty { return }
         if let had = kept[k] {
             if Date().timeIntervalSince(had.at) < ttl { return }
             kept.removeValue(forKey: k)
@@ -2116,7 +2143,11 @@ final class ArtistFaceStore: ObservableObject {
     private func finish(_ job: (key: String, name: String, source: String), ok: Bool, cover: String) {
         if ok {
             kept[job.key] = Kept(at: Date(), cover: cover)
-            if !cover.isEmpty { faces[job.key] = cover }
+            if !cover.isEmpty {
+                lockedFaces[job.key] = cover
+                UserDefaults.standard.set(lockedFaces, forKey: Self.facesUD)
+                faces[job.key] = cover
+            }
         } else {
             // 问不到就先用着封面，60 秒之后再试（PWA 记成 now - (TTL - 60s)）。
             kept[job.key] = Kept(at: Date().addingTimeInterval(-(ttl - 60)), cover: "")
@@ -2138,18 +2169,21 @@ struct ArtistFaceView: View {
     @ObservedObject private var store = ArtistFaceStore.shared
 
     var body: some View {
+        let src = source ?? ""
+        // 批次 36：兜底封面锁定第一次看到的那张，头像不再随搜索结果变来变去。
+        let stableFall = store.fallback(name: name, source: src, current: fallback)
         Group {
-            if let src = source, !src.isEmpty,
-               let face = store.face(name: name, source: src) {
+            if !src.isEmpty, let face = store.face(name: name, source: src) {
                 CoverImage(id: face, size: size > 70 ? .medium : .small, corner: size / 2)
             } else {
-                CoverImage(id: fallback, size: size > 70 ? .medium : .small, corner: size / 2)
+                CoverImage(id: stableFall, size: size > 70 ? .medium : .small, corner: size / 2)
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .task(id: "\(source ?? "")\u{0}\(name)") {
             if let src = source, !src.isEmpty {
+                store.lockFallback(name: name, source: src, cover: fallback)
                 store.ensure(name: name, source: src)
             }
         }

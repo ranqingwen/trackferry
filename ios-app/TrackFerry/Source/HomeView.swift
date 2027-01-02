@@ -446,11 +446,16 @@ struct HomeView: View {
         let rows = tfLockLyricRows(in: player.lyrics, at: player.currentLineIndex)
         VStack(spacing: 4) {
             if rows.isEmpty {
-                Text(player.lyrics.isEmpty ? "纯音乐 · 静心聆听" : currentLine(song))
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(TF.ink)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                if player.lyrics.isEmpty {
+                    // 批次 36：没有歌词就什么都不显示，只留空占位保持高度。
+                    Color.clear.frame(height: 41)
+                } else {
+                    Text(currentLine(song))
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
             } else if rows.count >= 2 {
                 ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { i, line in
                     // 批次 25：两排同字号；原文（第一排）灰色，译文（第二排）更显著（颜色对调）。
@@ -491,12 +496,8 @@ struct HomeView: View {
                     .padding(.bottom, 6)
 
                 if player.lyrics.isEmpty {
-                    VStack(spacing: 8) {
-                        Text("这首歌还没有歌词")
-                            .font(.system(size: 15))
-                            .foregroundStyle(TF.ink3)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // 批次 36：没有歌词就什么都不显示。
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     LyricsStage(
                         lyrics: player.lyrics,

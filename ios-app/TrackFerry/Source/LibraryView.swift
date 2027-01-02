@@ -652,6 +652,10 @@ struct WallStage: View {
     /// 封面图预载好再交给漂移行：漂移行里不放带 `.task` 的视图，
     /// 免得每帧重算时封面反复进入加载态（批次 30：以前会闪白/空白、看着还不流畅）。
     @State private var covers: [String: UIImage] = [:]
+    /// 批次 36：整面墙可以手指左右滑 —— 手动拖动累计位移 + 本次拖动位移，三行一起动。
+    @State private var manual: CGFloat = 0
+    @State private var dragX: CGFloat = 0
+    @State private var dragHorizontal = false
 
     /// 第 r 行放第 r、r+3、r+6… 张。
     private func row(_ index: Int) -> [Album] {
@@ -682,6 +686,7 @@ struct WallStage: View {
                     gap: Self.gap,
                     reverse: false,
                     covers: covers,
+                    extra: manual + dragX,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -690,6 +695,7 @@ struct WallStage: View {
                     gap: Self.gap,
                     reverse: true,
                     covers: covers,
+                    extra: manual + dragX,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -698,6 +704,7 @@ struct WallStage: View {
                     gap: Self.gap,
                     reverse: false,
                     covers: covers,
+                    extra: manual + dragX,
                     onOpen: onOpen
                 )
             }
@@ -706,6 +713,27 @@ struct WallStage: View {
             .scaleEffect(1.03)
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
+            .contentShape(Rectangle())
+            // 批次 36：左右拖动专辑墙（横向为主才接管，竖向留给页面滚动）。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .local)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if !dragHorizontal {
+                            if abs(dx) > abs(dy) { dragHorizontal = true } else if abs(dy) > 12 { return }
+                        }
+                        guard dragHorizontal else { return }
+                        dragX = dx
+                    }
+                    .onEnded { value in
+                        if dragHorizontal {
+                            manual += value.translation.width
+                        }
+                        dragX = 0
+                        dragHorizontal = false
+                    }
+            )
         }
         .task(id: wallKey) { await loadCovers() }
     }
@@ -752,6 +780,8 @@ struct WallDriftRow: View {
     let gap: CGFloat
     let reverse: Bool
     let covers: [String: UIImage]
+    /// 整面墙统一的手动拖动位移（批次 36：专辑墙可以左右滑）。
+    var extra: CGFloat = 0
     let onOpen: (Album) -> Void
 
     /// 一排的宽度：摆两遍，漂过一份就接回开头。
@@ -776,6 +806,14 @@ struct WallDriftRow: View {
         return reverse ? -(1 - phase) * span : -phase * span
     }
 
+    /// 实际画的位置 = 自动漂移 + 手动拖动，按一排宽度折回 (-span, 0]，两遍封面够铺满不露白。
+    private func shownOffset(at date: Date) -> CGFloat {
+        guard span > 0 else { return 0 }
+        let raw = offset(at: date) + extra
+        let m = raw.truncatingRemainder(dividingBy: span)
+        return m > 0 ? m - span : m
+    }
+
     var body: some View {
         // 批次 35：Canvas 版在真机上整面墙画不出来，改回普通视图格子（预载好的 UIImage，不挂 .task）；
         // 点击不再挂在格子里的 Button 上（那样每帧重建按钮手势，会点不动 / 要点两次），
@@ -789,7 +827,7 @@ struct WallDriftRow: View {
                     }
                 }
             }
-            .offset(x: offset(at: timeline.date))
+            .offset(x: shownOffset(at: timeline.date))
         }
         .frame(width: totalWidth, height: size, alignment: .leading)
         .contentShape(Rectangle())
@@ -823,7 +861,7 @@ struct WallDriftRow: View {
     /// 落点在当前相位下对应哪一张封面。
     private func open(at point: CGPoint) {
         guard !albums.isEmpty, span > 0 else { return }
-        let off = offset(at: Date())
+        let off = shownOffset(at: Date())
         var x = (point.x - off).truncatingRemainder(dividingBy: span)
         if x < 0 { x += span }
         let slot = Int(x / (size + gap))

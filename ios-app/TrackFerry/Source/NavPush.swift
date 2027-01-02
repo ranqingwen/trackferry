@@ -147,23 +147,29 @@ extension TFSubPage where Trailing == EmptyView {
 
 /// 推入页的「代数」：每次有页面真正出现（onAppear）就 +1，
 /// 延迟清 nil 之前核对代数没变，避免把刚选中、刚开始推入的新页面误清掉。
-final class TFNavGate: ObservableObject {
+final class TFNavGate<I>: ObservableObject {
     var generation = 0
+    /// 退场动画期间先保住要画的内容（item 清掉后不至于立刻变空）。
+    var lastValue: I?
+    weak var nav: UINavigationController?
+    weak var page: UIViewController?
 }
 
 private struct TFPushItemModifier<I, D: View>: ViewModifier {
     let item: Binding<I?>
     let destination: (I) -> D
-    @StateObject private var gate = TFNavGate()
+    @StateObject private var gate = TFNavGate<I>()
 
     func body(content: Content) -> some View {
         let live = Binding<Bool>(
             get: { item.wrappedValue != nil },
             set: { on in
                 guard !on else { return }
-                let gen = gate.generation
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    if gate.generation == gen, item.wrappedValue != nil {
+                // 批次 36：系统返回时立刻清掉选中值（下一拍动手，避免在视图更新里改状态）。
+                // 以前延迟 0.6 秒再清，期间再点别的卡片会被那次延迟清掉 —— 「点快了要点两次」。
+                if item.wrappedValue != nil {
+                    gate.lastValue = item.wrappedValue
+                    DispatchQueue.main.async {
                         item.wrappedValue = nil
                     }
                 }
@@ -178,25 +184,78 @@ private struct TFPushItemModifier<I, D: View>: ViewModifier {
 /// 按可选值渲染被推入的页面（值还在就画，不做类型擦除）。
 private struct TFNavTarget<I, D: View>: View {
     let item: Binding<I?>
-    let gate: TFNavGate
+    let gate: TFNavGate<I>
     let build: (I) -> D
 
     var body: some View {
-        if let value = item.wrappedValue {
-            build(value)
-                .onAppear {
-                    gate.generation += 1
-                }
-                .onDisappear {
-                    // 左缘右滑返回不一定回调 binding set(false)：这里兜底把旧值清掉（同样延迟 + 代数核对）。
-                    let gen = gate.generation
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        if gate.generation == gen, item.wrappedValue != nil {
-                            item.wrappedValue = nil
-                        }
-                    }
-                }
+        let value = item.wrappedValue ?? gate.lastValue
+        Group {
+            if let value {
+                build(value)
+            }
         }
+        .onAppear {
+            if let v = item.wrappedValue { gate.lastValue = v }
+            gate.generation += 1
+        }
+        .background(TFNavPageProbe { nav, page in
+            gate.nav = nav
+            gate.page = page
+        })
+        .onDisappear {
+            // 批次 36：只有真的是本页被弹出（不在导航栈里了）才兜底清值。
+            // 以前一 onDisappear 就清 —— 从本页再推入子页（歌手页 → 专辑页、全部专辑 → 专辑页）时
+            // 本页也会 onDisappear，0.6 秒后把父页的选中值清掉，整条栈被弹回曲库首页。
+            let gen = gate.generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                guard gate.generation == gen else { return }
+                if let nav = gate.nav, let page = gate.page,
+                   nav.viewControllers.contains(where: { $0 === page }) {
+                    return
+                }
+                if item.wrappedValue != nil {
+                    gate.lastValue = item.wrappedValue
+                    item.wrappedValue = nil
+                }
+            }
+        }
+    }
+}
+
+/// 找到被推入页面所在的导航控制器和栈里对应的那一页
+/// （用来判断页面是被更深的子页盖住了，还是真的被弹出了）。
+private struct TFNavPageProbe: UIViewControllerRepresentable {
+    let onAttach: (UINavigationController, UIViewController) -> Void
+
+    final class Probe: UIViewController {
+        var onAttach: ((UINavigationController, UIViewController) -> Void)?
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attach()
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            attach()
+        }
+        private func attach() {
+            var vc: UIViewController? = self
+            while let cur = vc {
+                if let nav = cur.navigationController, let page = nav.viewControllers.last {
+                    onAttach?(nav, page)
+                    return
+                }
+                vc = cur.parent
+            }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onAttach = onAttach
+        return probe
+    }
+    func updateUIViewController(_ uiViewController: Probe, context: Context) {
+        uiViewController.onAttach = onAttach
     }
 }
 
