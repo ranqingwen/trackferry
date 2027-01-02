@@ -448,6 +448,38 @@ func tfLockLyric(in lines: [LyricLine], at index: Int?) -> String {
     return ""
 }
 
+/// 大封面下的小歌词：当前这一组最多两行（原文 + 译文），只有一种语言时一行。
+func tfLockLyricRows(in lines: [LyricLine], at index: Int?) -> [String] {
+    guard let index, lines.indices.contains(index) else { return [] }
+    var cursor = index
+    while cursor >= 0 {
+        let at = lines[cursor].at
+        var start = cursor
+        while start > 0 && lines[start - 1].at == at { start -= 1 }
+        var end = cursor
+        while end + 1 < lines.count && lines[end + 1].at == at { end += 1 }
+
+        var segments: [String] = []
+        for line in lines[start...end] {
+            for part in line.text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                let text = part.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty && !segments.contains(text) { segments.append(text) }
+            }
+        }
+        if !segments.isEmpty {
+            if segments.count >= 2 {
+                let chinese = segments.filter { tfLooksChinese($0) }
+                let other = segments.filter { !tfLooksChinese($0) }
+                if let c = chinese.first, let o = other.first { return [o, c] }
+                return Array(segments.prefix(2))
+            }
+            return segments
+        }
+        cursor = start - 1
+    }
+    return []
+}
+
 /// 有没有汉字。
 private func tfHasHan(_ text: String) -> Bool {
     text.unicodeScalars.contains { scalar in

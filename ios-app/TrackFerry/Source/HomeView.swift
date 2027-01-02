@@ -186,11 +186,9 @@ struct HomeView: View {
 
     private func playing(_ song: Song) -> some View {
         VStack(spacing: 0) {
-            head(song)
-                .padding(.top, 5)
-
             stage(song)
                 .frame(maxHeight: .infinity)
+                .padding(.top, 4)
 
             // 热评气泡（原作者 iOS）：取最热的一条，点开看全部。
             if commentsOn, let hot = comments.first, !hot.text.isEmpty {
@@ -404,34 +402,62 @@ struct HomeView: View {
         )
     }
 
-    /// 分页 0：大封面 + 当前句。
+    /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）。
     private func coverPage(_ song: Song) -> some View {
-        VStack(spacing: 16) {
-            CoverImage(
-                id: song.cover ?? song.albumId,
-                size: .large,
-                corner: 22,
-                find: (song.title, song.artist)
-            )
-            .frame(width: 248, height: 248)
-            .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+        GeometryReader { geo in
+            let side = min(max(geo.size.width - 36, 190), min(geo.size.height * 0.62, 340))
+            VStack(spacing: 14) {
+                CoverImage(
+                    id: song.cover ?? song.albumId,
+                    size: .large,
+                    corner: 22,
+                    find: (song.title, song.artist)
+                )
+                .frame(width: side, height: side)
+                .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+                .overlay(alignment: .topTrailing) {
+                    acts
+                        .padding(6)
+                }
 
-            // 假频谱（原作者 iOS 的跳动小条，纯动画不接音频）。
-            if player.isPlaying {
-                TFSpectrum(on: player.isPlaying)
+                // 假频谱（原作者 iOS 的跳动小条，纯动画不接音频）。
+                if player.isPlaying {
+                    TFSpectrum(on: player.isPlaying)
+                }
+
+                lyricRows(song)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 50, alignment: .top)
             }
-
-            Text(currentLine(song))
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(TF.ink)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture {
             withAnimation(.easeInOut(duration: 0.24)) {
                 largeCover.toggle()
+            }
+        }
+    }
+
+    /// 大封面下的小歌词：双语时原文 + 译文两排，单语一排；占位高度一致，看起来不跳。
+    @ViewBuilder
+    private func lyricRows(_ song: Song) -> some View {
+        let rows = tfLockLyricRows(in: player.lyrics, at: player.currentLineIndex)
+        VStack(spacing: 4) {
+            if rows.isEmpty {
+                Text(player.lyrics.isEmpty ? "纯音乐 · 静心聆听" : currentLine(song))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(TF.ink)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            } else {
+                ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { i, line in
+                    Text(line)
+                        .font(.system(size: i == 0 ? 17 : 14, weight: i == 0 ? .medium : .regular))
+                        .foregroundStyle(i == 0 ? TF.ink : TF.ink2)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
             }
         }
     }
@@ -511,10 +537,10 @@ struct HomeView: View {
                 withAnimation(.easeOut(duration: 0.18)) { showLyricTools.toggle() }
             } label: {
                 Image(systemName: showLyricTools ? "xmark" : "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(TF.ink2)
-                    .frame(width: 40, height: 40)
-                    .tfGlass(corner: 20, stroke: 0.16)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("调整歌词")
@@ -1114,10 +1140,19 @@ private struct FishProgressBar: View {
                         )
                         .frame(width: width * fraction, height: 3)
 
-                    BrandTrackMark()
-                        .frame(width: 22, height: 22)
+                    // 进度条的滑块：和其他按钮一致的素净圆点（不再顶个卡通形象）。
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [TF.teal, TF.peach],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .overlay(Circle().strokeBorder(TF.ink.opacity(0.35), lineWidth: 1))
+                        .frame(width: 13, height: 13)
                         .opacity(isWaiting ? 0.55 : 1)
-                        .offset(x: max(0, width * fraction - 11))
+                        .offset(x: max(0, width * fraction - 6.5))
                 }
                 .frame(height: 30)
                 .contentShape(Rectangle())
@@ -1269,8 +1304,6 @@ struct QueueSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 10) {
                     qOf
-                    about
-                    tools
 
                     if let now = nowSong {
                         nowRow(now)

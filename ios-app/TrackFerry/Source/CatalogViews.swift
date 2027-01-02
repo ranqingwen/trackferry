@@ -441,18 +441,33 @@ struct AlbumSongsView: View {
     @State private var randomExcluded = false
     @State private var randomBusy = false
 
+    /// 排好序、筛好的列表缓存：播放进度每半秒推一次 body，不能每次重排 + 重转拼音。
+    @State private var sortedTracks: [Song]?
+    @State private var hitSongs: [Song]?
+
     private var baseTracks: [Song] { loaded?.tracks ?? songs }
-    private var tracks: [Song] { trackSort.sorted(baseTracks) }
-    private var hit: [Song] {
+    private var tracks: [Song] { sortedTracks ?? baseTracks }
+    private var hit: [Song] { hitSongs ?? tracks }
+    private var visible: [Song] { Array(hit.prefix(shown)) }
+
+    private var buildKey: String {
+        "\(baseTracks.count)|\(String(describing: baseTracks.first?.id))|\(trackSort.rawValue)|\(keyword)|\(loaded != nil)"
+    }
+
+    private func rebuild() {
+        let ordered = trackSort.sorted(baseTracks)
+        sortedTracks = ordered
         let key = keyword.trimmingCharacters(in: .whitespaces)
-        guard !key.isEmpty else { return tracks }
-        return tracks.filter {
-            TFPinyin.matches($0.title, query: key)
-                || TFPinyin.matches($0.artist, query: key)
-                || TFPinyin.matches($0.album ?? "", query: key)
+        if key.isEmpty {
+            hitSongs = ordered
+        } else {
+            hitSongs = ordered.filter {
+                TFPinyin.matches($0.title, query: key)
+                    || TFPinyin.matches($0.artist, query: key)
+                    || TFPinyin.matches($0.album ?? "", query: key)
+            }
         }
     }
-    private var visible: [Song] { Array(hit.prefix(shown)) }
 
     /// 合作歌手：这首歌的演唱者跟专辑艺术家不一样的那些人（原包的「合作歌手」）。
     private var collaborators: [String] {
@@ -486,10 +501,6 @@ struct AlbumSongsView: View {
                                 .foregroundStyle(TF.ink3)
                                 .padding(.horizontal, 16)
                         }
-                    }
-
-                    if let about = loaded?.about {
-                        ListAboutView(about: about)
                     }
 
                     if let resume = loaded?.resume {
@@ -611,6 +622,9 @@ struct AlbumSongsView: View {
         .tfScheme()
         .task {
             await load()
+        }
+        .task(id: buildKey) {
+            rebuild()
         }
     }
 
@@ -854,34 +868,38 @@ struct ArtistSongsView: View {
     /// 随机排序的种子：每次点「随机」重新抽一批，同一批播放期间顺序不变。
     @State private var songSeed = Int.random(in: 0..<1_000_000_000)
 
+    @State private var orderedCache: [Song]?
+    @State private var albumsCache: [Album]?
+    @State private var sortedAlbumsCache: [Album]?
+    @State private var hitCache: [Song]?
+
     private var tracks: [Song] { loaded?.tracks ?? songs }
 
     /// 排序后的歌曲列表（PWA 歌手页的 SortChips：随机 / 发行 ↑ / 发行 ↓ / 拼音 A→Z / 拼音 Z→A）。
-    private var orderedTracks: [Song] {
-        songOrder.sorted(tracks, seed: songSeed)
-    }
+    private var orderedTracks: [Song] { orderedCache ?? tracks }
 
     /// 专辑排序（PWA AlbumSortChips：发行 ↑ / 发行 ↓ / 专辑名 A→Z / 专辑名 Z→A）。
-    private var sortedAlbums: [Album] {
-        albumOrder.sorted(albums)
-    }
+    private var sortedAlbums: [Album] { sortedAlbumsCache ?? albums }
 
-    private var hit: [Song] {
-        let key = keyword.trimmingCharacters(in: .whitespaces)
-        guard !key.isEmpty else { return orderedTracks }
-        // 直接写、全拼、首字母都能命中（安卓的 PinyinSearch 同款）。
-        return orderedTracks.filter {
-            TFPinyin.matches($0.title, query: key)
-                || TFPinyin.matches($0.album ?? "", query: key)
-        }
-    }
+    private var hit: [Song] { hitCache ?? orderedTracks }
 
     private var visible: [Song] { Array(hit.prefix(shown)) }
 
     /// 这位歌手的专辑：按歌里带的专辑编号聚出来。
-    private var albums: [Album] {
+    private var albums: [Album] { albumsCache ?? [] }
+
+    /// 排序、聚合、搜索一次算好缓存下来；body 不再每半秒重算（之前一进歌手页就卡死）。
+    private var buildKey: String {
+        "\(tracks.count)|\(String(describing: tracks.first?.id))|\(songOrder.rawValue)|\(albumOrder.rawValue)|\(songSeed)|\(keyword)|\(loaded != nil)"
+    }
+
+    private func rebuild() {
+        let base = tracks
+        let ordered = songOrder.sorted(base, seed: songSeed)
+        orderedCache = ordered
+
         var map: [String: Album] = [:]
-        for song in tracks {
+        for song in base {
             guard let id = song.albumId, let name = song.album, !name.isEmpty else { continue }
             if var existing = map[id] {
                 existing = Album(id: existing.id, name: existing.name, artist: existing.artist, cover: existing.cover ?? song.cover, tracks: existing.tracks + 1, addedMs: existing.addedMs, year: existing.year ?? song.year)
@@ -890,7 +908,19 @@ struct ArtistSongsView: View {
                 map[id] = Album(id: id, name: name, artist: song.artist, cover: song.cover, tracks: 1, addedMs: song.addedMs, year: song.year)
             }
         }
-        return map.values.sorted { $0.tracks > $1.tracks }
+        let list = map.values.sorted { $0.tracks > $1.tracks }
+        albumsCache = list
+        sortedAlbumsCache = albumOrder.sorted(list)
+
+        let key = keyword.trimmingCharacters(in: .whitespaces)
+        if key.isEmpty {
+            hitCache = ordered
+        } else {
+            hitCache = ordered.filter {
+                TFPinyin.matches($0.title, query: key)
+                    || TFPinyin.matches($0.album ?? "", query: key)
+            }
+        }
     }
 
     var body: some View {
@@ -1071,6 +1101,9 @@ struct ArtistSongsView: View {
             // 介绍是外部资料，取不到就悄悄不显示，不算页面错误。
             bio = try? await APIClient.shared.artistBio(name: artist.name)
             bioLoaded = true
+        }
+        .task(id: buildKey) {
+            rebuild()
         }
         .sheet(item: $selectedAlbum) { album in
             AlbumSongsView(album: album, songs: tracks.filter { $0.albumId == album.id })
@@ -1813,6 +1846,7 @@ func tfDraw<T>(_ list: [T], seed: Int) -> [T] {
 
 /// 返回曲库按钮（PWA 的 `Back`：← 曲库）。
 struct TFBackButton: View {
+    var title: String = "曲库"
     var action: () -> Void
 
     var body: some View {
@@ -1820,10 +1854,11 @@ struct TFBackButton: View {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                Text("曲库")
+                Text(title)
                     .font(.system(size: 16, weight: .medium))
             }
             .foregroundStyle(TF.ink)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

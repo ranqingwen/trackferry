@@ -562,7 +562,6 @@ struct PlaylistDetailView: View {
                             resumeLine(resume)
                         }
 
-                        acts(detail)
 
                         progressFold
 
@@ -650,8 +649,8 @@ struct PlaylistDetailView: View {
             .navigationTitle(opened.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    TFBackButton(title: "歌单") { dismiss() }
                 }
             }
         }

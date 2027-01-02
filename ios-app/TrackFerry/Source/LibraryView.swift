@@ -63,10 +63,7 @@ struct LibraryView: View {
     @State private var selectedAlbum: Album?
     @State private var selectedArtist: Artist?
     @State private var showMissing = false
-    @State private var showCharts = false
     @State private var showFolders = false
-    @State private var showOnline = false
-    @State private var showHistory = false
     @State private var catalogKind: CatalogKind?
 
     // 全部歌曲那一段
@@ -140,13 +137,25 @@ struct LibraryView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(TF.ink2)
 
+                    // 曲库页的搜索入口：不做真输入框（之前 TextField 包在 Button 里点不动），
+                    // 用一个长得一样的静态胶囊，整块都能点开搜索页。
                     Button(action: onOpenSearch) {
-                        TFSearchField(placeholder: "歌名、歌手、专辑", text: .constant(""))
-                            .allowsHitTesting(false)
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(TF.ink2)
+                            Text("歌名、歌手、专辑")
+                                .font(.system(size: 15))
+                                .foregroundStyle(TF.ink3)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(TF.ink.opacity(0.10), in: Capsule())
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-
-                    discoverRow
+                    .accessibilityLabel("搜索歌名、歌手、专辑")
 
                     if let errorText {
                         Text(errorText)
@@ -211,9 +220,6 @@ struct LibraryView: View {
         .sheet(item: $catalogKind) { kind in
             CatalogListView(kind: kind)
         }
-        .sheet(isPresented: $showCharts) { ChartsView() }
-        .sheet(isPresented: $showOnline) { OnlineView() }
-        .sheet(isPresented: $showHistory) { HistoryView() }
         // 此刻页「来源胶囊」：点了歌名旁边的专辑/歌手，直接弹对应的专辑页/歌手页。
         .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenAlbum)) { note in
             if let album = note.object as? Album { selectedAlbum = album }
@@ -327,34 +333,6 @@ struct LibraryView: View {
 
     /// 文件夹按钮：只在服务器开了「文件夹视图」且可用时显示。
     private var folderVisible: Bool { foldersReady }
-
-    // MARK: 发现（原作者 iOS 的 DiscoveryRow：榜单 / 在线找歌 / 最近播放）
-
-    private var discoverRow: some View {
-        HStack(spacing: 10) {
-            discoverCard("榜单", icon: "chart.bar.fill") { showCharts = true }
-            discoverCard("在线找歌", icon: "network") { showOnline = true }
-            discoverCard("最近播放", icon: "clock") { showHistory = true }
-        }
-    }
-
-    private func discoverCard(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(TF.stone)
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(TF.ink)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .tfGlass(corner: 18, stroke: 0.16)
-        }
-        .buttonStyle(.plain)
-    }
 
     // MARK: 新到的专辑
 

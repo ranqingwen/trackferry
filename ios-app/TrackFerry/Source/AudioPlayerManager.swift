@@ -754,7 +754,7 @@ final class AudioPlayerManager: ObservableObject {
 
     /// - Parameter force: 播放状态、时长、封面变了必须立刻重写；
     ///   只是位置挪了一点点就可以按一秒一档节流。
-    private func refreshNowPlaying(force: Bool = false) {
+    func refreshNowPlaying(force: Bool = false) {
         guard let song = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
@@ -764,9 +764,31 @@ final class AudioPlayerManager: ObservableObject {
         }
         lastReportedPosition = position
 
+        let lyric = lockLyric
+        // 灵动岛 / 锁屏实时活动先同步：它起不来时会置 fallbackActive，下面改用标题行兜底显示歌词。
+        if #available(iOS 16.1, *) {
+            LiveActivityController.shared.sync(
+                title: song.title,
+                artist: song.artist,
+                isPlaying: isPlaying,
+                position: position,
+                duration: duration,
+                lyric: lyric
+            )
+        }
+        var lockTitle = song.title
+        var lockArtist = song.artist
+        if #available(iOS 16.1, *), LiveActivityController.shared.fallbackActive, !lyric.isEmpty {
+            // 实时活动用不了时的兜底：让锁屏（系统正在播放卡片）的标题行显示当前歌词。
+            lockTitle = lyric
+            lockArtist = [song.title, song.artist].filter { !$0.isEmpty }.joined(separator: " · ")
+        } else if !lyric.isEmpty {
+            lockArtist = song.artist
+        }
+
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: song.title,
-            MPMediaItemPropertyArtist: song.artist,
+            MPMediaItemPropertyTitle: lockTitle,
+            MPMediaItemPropertyArtist: lockArtist,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
@@ -782,22 +804,10 @@ final class AudioPlayerManager: ObservableObject {
         if let artwork {
             info[MPMediaItemPropertyArtwork] = artwork
         }
-        let lyric = lockLyric
         if !lyric.isEmpty {
             info[MPMediaItemPropertyLyrics] = lyric
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        // 灵动岛 / 锁屏实时活动跟着同一份状态走。
-        if #available(iOS 16.1, *) {
-            LiveActivityController.shared.sync(
-                title: song.title,
-                artist: song.artist,
-                isPlaying: isPlaying,
-                position: position,
-                duration: duration,
-                lyric: lyric
-            )
-        }
         // 桌面小组件读的是 App Group 里的快照，这里跟着同一份状态写。
         WidgetBridge.sync(
             title: song.title,
