@@ -1579,7 +1579,7 @@ struct SearchView: View {
     private struct OnlineSinger: Identifiable {
         let name: String
         let source: String
-        let songs: Int
+        var songs: Int
         let cover: String?
         var id: String { source + "\u{0}" + tfSearchLow(name) }
     }
@@ -1612,9 +1612,8 @@ struct SearchView: View {
                 }
             }
             return order.compactMap { k in
-                guard var hit = map[k] else { return nil }
-                hit = OnlineSinger(name: hit.name, source: hit.source, songs: hit.songs, cover: commonestCover(covers[k]))
-                return hit
+                guard let hit = map[k] else { return nil }
+                return OnlineSinger(name: hit.name, source: hit.source, songs: hit.songs, cover: commonestCover(covers[k]))
             }
         }
 
@@ -1648,9 +1647,8 @@ struct SearchView: View {
             }
         }
         return order.compactMap { k in
-            guard var hit = map[k] else { return nil }
-            hit = OnlineSinger(name: hit.name, source: hit.source, songs: hit.songs, cover: commonestCover(covers[k]))
-            return hit
+            guard let hit = map[k] else { return nil }
+            return OnlineSinger(name: hit.name, source: hit.source, songs: hit.songs, cover: commonestCover(covers[k]))
         }
     }
 
