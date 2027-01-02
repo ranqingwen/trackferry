@@ -252,10 +252,10 @@ struct SearchView: View {
 
     private var searchBox: some View {
         HStack(spacing: 10) {
+            // 批次 33：打开搜索页默认不弹键盘（不自动聚焦），点输入框再弹。
             TFSearchField(
                 placeholder: "歌名、歌手、专辑",
-                text: $keyword,
-                autoFocus: active && initialText.trimmingCharacters(in: .whitespaces).isEmpty
+                text: $keyword
             ) {
                 submit()
             }

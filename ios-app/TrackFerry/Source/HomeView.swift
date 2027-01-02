@@ -267,7 +267,8 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 76, alignment: .center)
-            .padding(.trailing, 46)
+            // 批次 33：收藏 / 加歌单按钮已去掉，右边只有有 MV 或找歌词按钮时才留位置。
+            .padding(.trailing, actsVisible ? 46 : 0)
             .overlay(alignment: .topTrailing) {
                 acts
                     .offset(x: 10, y: -6)
@@ -279,32 +280,14 @@ struct HomeView: View {
         !sourceLabel.isEmpty || !(tech?.shortText ?? "").isEmpty
     }
 
-    /// 右边那一列：收藏、加歌单、MV（曲库里有 MV 时）、找歌词（还没歌词时）。
+    /// 右边那一列：MV（曲库里有 MV 时）、找歌词（还没歌词时）。
+    /// 批次 33：封面页和歌词页都不要收藏（心）和加入歌单按钮了。
+    private var actsVisible: Bool {
+        hasMV || (player.lyrics.isEmpty && player.currentOnlineKey == nil)
+    }
+
     private var acts: some View {
         VStack(spacing: 0) {
-            Button {
-                Task { await toggleFavorite() }
-            } label: {
-                Image(systemName: favorite ? "heart.fill" : "heart")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(favorite ? TF.heart : TF.ink2)
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.plain)
-            .disabled(favoriteBusy)
-            .accessibilityLabel(favorite ? "取消收藏" : "收藏")
-
-            Button {
-                showAddToList = true
-            } label: {
-                Image(systemName: "text.badge.plus")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(TF.ink2)
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("加入歌单")
-
             if hasMV {
                 Button {
                     showMV = true
@@ -374,36 +357,40 @@ struct HomeView: View {
     // MARK: 中间舞台：歌词 ↔ 大封面
 
     private func stage(_ song: Song) -> some View {
-        // 点封面放大：只剩封面那一页（歌词/封面本来就能左右滑切换，不再另设开关）。
-        if largeCover {
-            return AnyView(coverPage(song).frame(maxWidth: .infinity, maxHeight: .infinity))
-        }
-        // 横向分页：左封面右歌词，底下两个分页点（原作者 iOS）。
-        return AnyView(
-            VStack(spacing: 8) {
-                TabView(selection: $stagePage) {
-                    coverPage(song).tag(0)
-                    lyricPage(song).tag(1)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-
-                HStack(spacing: 6) {
-                    ForEach(0..<2, id: \.self) { i in
-                        Capsule()
-                            .fill(stagePage == i ? TF.ink : TF.ink3.opacity(0.45))
-                            .frame(width: stagePage == i ? 16 : 6, height: 6)
-                            .animation(.easeOut(duration: 0.18), value: stagePage)
+        // 批次 33：分页点那一行在「单页大封面」和「封面/歌词分页」两种状态下都占同样高度，
+        // 只改变透明度 —— 之前大封面模式没有分页点，切过去时封面和歌词整体会上下跳 22pt。
+        VStack(spacing: 8) {
+            Group {
+                if largeCover {
+                    coverPage(song)
+                } else {
+                    TabView(selection: $stagePage) {
+                        coverPage(song).tag(0)
+                        lyricPage(song).tag(1)
                     }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
             }
-        )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 6) {
+                ForEach(0..<2, id: \.self) { i in
+                    Capsule()
+                        .fill(stagePage == i ? TF.ink : TF.ink3.opacity(0.45))
+                        .frame(width: stagePage == i ? 16 : 6, height: 6)
+                        .animation(.easeOut(duration: 0.18), value: stagePage)
+                }
+            }
+            .opacity(largeCover ? 0 : 1)
+        }
     }
 
-    /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）+ 底下假频谱。
+    /// 分页 0：大封面 + 两排歌词（双语原文 / 译文，或单语当前句 / 下一句）。
+    /// 批次 33：去掉假频谱，整块重新居中 —— 封面略下移、歌词和封面间距放大到 28pt。
     private func coverPage(_ song: Song) -> some View {
         GeometryReader { geo in
             // 批次 30：封面放大，圆角改回和专辑页一样（10）；歌词往下挪一点。
-            let side = min(max(geo.size.width - 24, 190), min(geo.size.height * 0.76, 430))
+            let side = min(max(geo.size.width - 24, 190), min(geo.size.height * 0.74, 420))
             VStack(spacing: 0) {
                 CoverImage(
                     id: song.cover ?? song.albumId,
@@ -421,16 +408,10 @@ struct HomeView: View {
                 lyricRows(song)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50, alignment: .top)
-                    .padding(.top, 22)
-
-                // 批次 32：假频谱（原作者 iOS 的跳动小条，纯动画不接音频）挪到歌词下面。
-                if player.isPlaying {
-                    TFSpectrum(on: player.isPlaying)
-                        .padding(.top, 16)
-                }
+                    .padding(.top, 28)
             }
-            // 批次 32：整块往下移一点（居中布局 + 顶部留白，视觉下移约 12pt）。
-            .padding(.top, 24)
+            // 批次 33：没有频谱以后整块在舞台里居中偏下一点（顶 30pt 让封面也往下）。
+            .padding(.top, 30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .contentShape(Rectangle())
@@ -441,7 +422,8 @@ struct HomeView: View {
         }
     }
 
-    /// 大封面下的小歌词：双语时原文 + 译文两排，单语一排；占位高度一致，看起来不跳。
+    /// 大封面下的小歌词，永远两排：双语时原文（灰）+ 译文（亮）；
+    /// 单语（只有中文）时当前句（亮）+ 下一句（灰）—— 批次 33。
     @ViewBuilder
     private func lyricRows(_ song: Song) -> some View {
         let rows = tfLockLyricRows(in: player.lyrics, at: player.currentLineIndex)
@@ -452,15 +434,32 @@ struct HomeView: View {
                     .foregroundStyle(TF.ink)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-            } else {
-                let bilingual = rows.count >= 2
+            } else if rows.count >= 2 {
                 ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { i, line in
                     // 批次 25：两排同字号；原文（第一排）灰色，译文（第二排）更显著（颜色对调）。
                     Text(line)
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(bilingual && i == 0 ? TF.ink3 : TF.ink)
+                        .foregroundStyle(i == 0 ? TF.ink3 : TF.ink)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
+                }
+            } else {
+                Text(rows[0])
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(TF.ink)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                if let next = tfNextLyricRow(in: player.lyrics, after: player.currentLineIndex) {
+                    Text(next)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(TF.ink3)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                } else {
+                    // 最后一句没有下一句：留一个空占位，高度不比双语时矮。
+                    Text(" ")
+                        .font(.system(size: 17, weight: .medium))
+                        .opacity(0)
                 }
             }
         }

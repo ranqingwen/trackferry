@@ -355,25 +355,28 @@ struct TFSectionHead: View {
 }
 
 /// 页面顶部统一的垂直节奏（批次 32）：页签根页、推入详情页、设置子页共用 ——
-/// 左上角胶囊（「播放到」/ 返回）同一高度（34pt，离安全区 8pt），下面隔 12pt 是 30pt 大标题。
+/// 左上角胶囊（「播放到」/ 返回）同一高度（34pt，离安全区 5pt，与系统导航栏里「‹ 曲库」胶囊同高同位），
+/// 下面隔 12pt 是 24pt 大标题（批次 33：由 30 改 24；曲库「N 首歌」单独保持 30pt）。
 /// 之前曲库 / 歌单的锚点占了 VStack 间距（16 / 14）、更多页标题直接顶在最上面、
 /// 设置页标题 32pt、搜索页 34pt，各页上下不齐、字号也不统一。
 enum TFHead {
-    static let top: CGFloat = 8
+    static let top: CGFloat = 5
     static let bar: CGFloat = 34
     static let gap: CGFloat = 12
-    static let title: CGFloat = 30
+    static let title: CGFloat = 24
 }
 
 /// 页面大标题（PWA 的 h1）。
 struct TFPageTitle: View {
     let text: String
     var count: String?
+    /// 标题字号，默认跟随 `TFHead.title`（24pt）；曲库「N 首歌」单独传 30 保持不变。
+    var size: CGFloat = TFHead.title
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
-                .font(.system(size: TFHead.title, weight: .bold))
+                .font(.system(size: size, weight: .bold))
                 .foregroundStyle(TF.ink)
             if let count {
                 Text(count)

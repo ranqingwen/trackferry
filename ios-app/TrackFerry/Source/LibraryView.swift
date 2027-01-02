@@ -136,7 +136,8 @@ struct LibraryView: View {
                     }
                     .frame(height: TFHead.bar)
 
-                    TFPageTitle(text: "\(tfCount(titleCount)) 首歌")
+                    // 批次 33：其他页大标题统一 24pt，曲库「N 首歌」保持 30pt。
+                    TFPageTitle(text: "\(tfCount(titleCount)) 首歌", size: 30)
 
                     VStack(alignment: .leading, spacing: 16) {
                         Text(subtitle)

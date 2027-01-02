@@ -91,7 +91,7 @@ struct ChartsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, TFHead.top)
                 .padding(.bottom, 40)
             }
             .background(TFBackground())

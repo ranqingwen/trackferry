@@ -72,7 +72,7 @@ struct TvCastView: View {
                     airplaySection
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, TFHead.top)
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
@@ -557,7 +557,7 @@ struct TvRemoteView: View {
                     .disabled(isHandingOff)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, TFHead.top)
                 .padding(.bottom, 40)
             }
             .background(TFBackground())

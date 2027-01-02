@@ -487,6 +487,30 @@ func tfLockLyricRows(in lines: [LyricLine], at index: Int?) -> [String] {
     return []
 }
 
+/// 下一句歌词（封面页单语歌补第二排用）：跳过空行，取下一组的第一行；没有下一句返回 nil。
+func tfNextLyricRow(in lines: [LyricLine], after index: Int?) -> String? {
+    guard let index, lines.indices.contains(index) else { return nil }
+    var end = index
+    let at = lines[index].at
+    while end + 1 < lines.count && lines[end + 1].at == at { end += 1 }
+    var cursor = end + 1
+    while cursor < lines.count {
+        let nextAt = lines[cursor].at
+        var segEnd = cursor
+        while segEnd + 1 < lines.count && lines[segEnd + 1].at == nextAt { segEnd += 1 }
+        var segments: [String] = []
+        for line in lines[cursor...segEnd] {
+            for part in line.text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                let text = part.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty && !segments.contains(text) { segments.append(text) }
+            }
+        }
+        if !segments.isEmpty { return segments[0] }
+        cursor = segEnd + 1
+    }
+    return nil
+}
+
 /// 有没有汉字。
 private func tfHasHan(_ text: String) -> Bool {
     text.unicodeScalars.contains { scalar in
