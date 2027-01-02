@@ -226,7 +226,10 @@ enum MoreRoute: String, Identifiable, Hashable {
     }
 }
 
-/// 设置：服务器、账号、曲库、音源、退出登录。
+// MARK: - 设置（对齐 PWA Account：顶部分组胶囊 + 分组玻璃卡片）
+
+/// 设置页：顶部「设置」大标题 + 玻璃胶囊分组条（全部 / 曲库 / 播放 / 小爱音箱 / 找歌 / 设备与安全 / 关于），
+/// 按 PWA `ADMIN_SETTING_GROUPS` 的分组摆玻璃卡片，一行一个入口。
 struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
@@ -235,179 +238,78 @@ struct SettingsView: View {
     @State private var status: LibraryStatusResponse?
     @State private var errorText: String?
     @State private var confirmSignOut = false
+    /// 当前分组（「全部」或某个分组名）。
+    @State private var group = "全部"
+
+    private var isAdmin: Bool { me?.user.role == "admin" }
+    private var mode: String { me?.experience?.mode ?? "" }
+
+    private var groupNames: [String] {
+        var names = ["全部", "曲库", "播放"]
+        if mode != "local_player" { names.append("小爱音箱") }
+        names.append(contentsOf: ["找歌", "设备与安全", "关于"])
+        return names
+    }
+
+    private func shows(_ name: String) -> Bool { group == "全部" || group == name }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("地址与账号") {
-                    LabeledContent("地址", value: APIClient.shared.config?.baseURL ?? "未配置")
-                    NavigationLink {
-                        ConnectionSettingsView()
-                    } label: {
-                        Text("连接（在家 / 在外）")
-                    }
-                    if let me {
-                        LabeledContent("账号", value: me.user.username ?? me.user.name)
-                        LabeledContent("身份", value: me.user.role == "admin" ? "管理员" : "成员")
-                    }
-                    if let serverId = me?.serverId {
-                        LabeledContent("服务器编号", value: String(serverId.prefix(8)))
-                    }
-                }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    groupBar
 
-                Section("曲库") {
-                    if let library = status?.library {
-                        LabeledContent("歌曲", value: "\(library.tracks)")
-                        LabeledContent("歌手", value: "\(library.artists)")
-                        LabeledContent("正在扫描", value: library.running ? "是" : "否")
-                    } else {
-                        Text("曲库状态还没取到")
-                            .foregroundStyle(TF.ink3)
-                    }
-                    if let use = status?.use {
-                        if let order = use.order, !order.isEmpty {
-                            LabeledContent("音源顺序", value: order.joined(separator: " → "))
-                        }
-                        if let servers = use.servers, !servers.isEmpty {
-                            LabeledContent("服务器", value: servers.map(\.name).joined(separator: "、"))
-                        }
-                    }
                     if let errorText {
                         Text(errorText)
+                            .font(.system(size: 13))
                             .foregroundStyle(TF.bad)
+                            .padding(.horizontal, 16)
                     }
-                }
 
-                Section("播放") {
-                    NavigationLink {
-                        ExperienceModeView()
-                    } label: {
-                        Text("使用模式")
+                    if shows("曲库") {
+                        groupBlock("曲库", info: libraryStatusLines, entries: libraryEntries)
                     }
-                }
-
-                Section("播放偏好") {
-                    NavigationLink {
-                        ClientPlayPrefsView()
-                    } label: {
-                        Text("预加载与音质、循环、歌词偏移")
+                    if shows("播放") {
+                        groupBlock("播放", entries: playEntries)
                     }
-                }
+                    if mode != "local_player" && shows("小爱音箱") && !speakerEntries.isEmpty {
+                        groupBlock("小爱音箱", entries: speakerEntries)
+                    }
+                    if shows("找歌") && !findEntries.isEmpty {
+                        groupBlock("找歌", entries: findEntries)
+                    }
+                    if shows("设备与安全") {
+                        groupBlock("设备与安全", entries: deviceEntries)
+                    }
+                    if shows("关于") {
+                        groupBlock("关于", info: accountLines, entries: aboutEntries)
+                    }
 
-                // 纯听模式下这些都不该出现（服务端也会拒），跟网页端 visibleSettingGroups 一致。
-                if me?.experience?.mode != "local_player" {
-                    Section("语音与点歌") {
-                        NavigationLink {
-                            ListeningPrefsView()
+                    if group == "全部" || group == "关于" {
+                        Button {
+                            confirmSignOut = true
                         } label: {
-                            Text("听歌识别")
+                            Text("退出登录")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(TF.bad)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .tfGlass(corner: 20, stroke: 0.14)
                         }
-                        NavigationLink {
-                            PlayingPrefsView()
-                        } label: {
-                            Text("连续播放")
-                        }
-                        if me?.user.role == "admin" {
-                            NavigationLink {
-                                XiaomiAccountView()
-                            } label: {
-                                Text("小米账号")
-                            }
-                            NavigationLink {
-                                VoiceFormatView()
-                            } label: {
-                                Text("点歌格式")
-                            }
-                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
                     }
                 }
-
-                Section("账号") {
-                    NavigationLink {
-                        OfflineView()
-                    } label: {
-                        Text("离线缓存")
-                    }
-                    NavigationLink {
-                        MyDevicesView()
-                    } label: {
-                        Text("这台设备")
-                    }
-                    NavigationLink {
-                        PasswordView()
-                    } label: {
-                        Text("改密码")
-                    }
-                    NavigationLink {
-                        VersionLicenceView()
-                    } label: {
-                        Text("版本与许可")
-                    }
-                }
-
-                // 管理员的整块设置，按原作者 iOS 的分组命名。
-                if me?.user.role == "admin" {
-                    Section("服务器与成员") {
-                        NavigationLink { FamilyMembersView() } label: { Text("家庭成员") }
-                        NavigationLink { BrandSettingsView() } label: { Text("界面形象") }
-                        NavigationLink { UpdateOpsView() } label: { Text("服务端更新") }
-                        NavigationLink { DiagnosticsView() } label: { Text("诊断包") }
-                    }
-
-                    Section("曲库与来源") {
-                        NavigationLink { OnlineSourcesView() } label: { Text("音乐服务器") }
-                        NavigationLink { ListsSettingsView() } label: { Text("收藏和歌单") }
-                        NavigationLink { LibrarySourcesView() } label: { Text("曲库来源") }
-                        NavigationLink { LibraryOrderView() } label: { Text("来源顺序") }
-                        NavigationLink { MusicFolderSettingsView() } label: { Text("音乐文件夹") }
-                        NavigationLink { SubsonicServersView() } label: { Text("曲库服务器") }
-                        NavigationLink { NonMusicWordsView() } label: { Text("非音乐放行") }
-                        NavigationLink { PublicURLView() } label: { Text("取歌地址") }
-                        NavigationLink { MVFoldersView() } label: { Text("MV 文件夹") }
-                        NavigationLink { CommentsSettingsView() } label: { Text("歌曲热评") }
-                    }
-
-                    Section("缓存与下载") {
-                        NavigationLink { AcquireSettingsView() } label: { Text("下载转存") }
-                        NavigationLink { StorageSettingsView() } label: { Text("缓存与空间") }
-                    }
-
-                    Section("音质与音效") {
-                        NavigationLink { QualitySettingsView() } label: { Text("音质") }
-                    }
-
-                    Section("联动与推送") {
-                        NavigationLink { HomeAssistantView() } label: { Text("Home Assistant") }
-                        NavigationLink { HooksView() } label: { Text("事件推送") }
-                        NavigationLink { PushAudioView() } label: { Text("推送音频") }
-                        NavigationLink { OtherAPIsView() } label: { Text("扩展与接口") }
-                    }
-
-                    Section("备份与恢复") {
-                        NavigationLink { BackupSettingsView() } label: { Text("备份") }
-                    }
-
-                    Section("日志与更新") {
-                        NavigationLink { LogsView() } label: { Text("运行日志") }
-                        NavigationLink { UpdateView() } label: { Text("更新") }
-                    }
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        confirmSignOut = true
-                    } label: {
-                        Text("退出登录")
-                    }
-                }
+                .padding(.top, 6)
+                .padding(.bottom, 40)
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
+            .background(
+                LinearGradient(colors: [TF.waterTop, TF.bg], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            )
+            .toolbar(.hidden, for: .navigationBar)
         }
         .tfScheme()
         .task {
@@ -417,6 +319,7 @@ struct SettingsView: View {
                 errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
             status = try? await APIClient.shared.libraryStatus()
+            if !groupNames.contains(group) { group = "全部" }
         }
         .confirmationDialog("退出登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) {
@@ -426,5 +329,289 @@ struct SettingsView: View {
             }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    // MARK: 顶部
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            Text("设置")
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(TF.ink)
+            Spacer(minLength: 0)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                    .frame(width: 36, height: 36)
+                    .tfGlass(corner: 18, stroke: 0.16)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    /// 分组胶囊条：玻璃胶囊里的滑片，选了哪个就只看哪一组（再点「全部」看全部）。
+    private var groupBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(groupNames, id: \.self) { name in
+                    let active = group == name
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) { group = name }
+                    } label: {
+                        Text(name)
+                            .font(.system(size: 14, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? TF.ink : TF.ink2)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [.white.opacity(0.24), .white.opacity(0.10)],
+                                                startPoint: .top, endPoint: .bottom
+                                            )
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(.white.opacity(0.20), lineWidth: 0.5)
+                                        )
+                                        .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4)
+            .tfGlass(corner: 22, stroke: 0.16)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    // MARK: 分组卡片
+
+    private struct Entry: Identifiable {
+        let title: String
+        let icon: String
+        var note: String = ""
+        let view: AnyView
+        var id: String { title }
+    }
+
+    private func entry(_ title: String, icon: String, note: String = "", _ destination: some View) -> Entry {
+        Entry(title: title, icon: icon, note: note, view: AnyView(destination))
+    }
+
+    private func groupBlock(_ title: String, info: [(String, String)] = [], entries: [Entry]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(TF.ink)
+                .padding(.horizontal, 18)
+            if !info.isEmpty { infoCard(info) }
+            if !entries.isEmpty { entriesCard(entries) }
+        }
+    }
+
+    private func infoCard(_ lines: [(String, String)]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                HStack(spacing: 12) {
+                    Text(line.0)
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink2)
+                    Spacer(minLength: 12)
+                    Text(line.1)
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                if index < lines.count - 1 {
+                    Rectangle()
+                        .fill(TF.ink.opacity(0.07))
+                        .frame(height: 0.5)
+                        .padding(.leading, 16)
+                }
+            }
+        }
+        .tfGlass(corner: 20, stroke: 0.14)
+        .padding(.horizontal, 16)
+    }
+
+    private func entriesCard(_ entries: [Entry]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, item in
+                NavigationLink {
+                    item.view
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(TF.ink)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(TF.ink.opacity(0.08))
+                            )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(TF.ink)
+                                .lineLimit(1)
+                            if !item.note.isEmpty {
+                                Text(item.note)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(TF.ink3)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if index < entries.count - 1 {
+                    Rectangle()
+                        .fill(TF.ink.opacity(0.07))
+                        .frame(height: 0.5)
+                        .padding(.leading, 60)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .tfGlass(corner: 20, stroke: 0.14)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: 各组条目（可见性与旧版一致，仅按 PWA 的分组重新摆放）
+
+    private var libraryStatusLines: [(String, String)] {
+        var lines: [(String, String)] = []
+        if let library = status?.library {
+            lines.append(("歌曲", "\(library.tracks)"))
+            lines.append(("歌手", "\(library.artists)"))
+            lines.append(("正在扫描", library.running ? "是" : "否"))
+        } else {
+            lines.append(("曲库状态", "还没取到"))
+        }
+        if let use = status?.use {
+            if let order = use.order, !order.isEmpty {
+                lines.append(("音源顺序", order.joined(separator: " → ")))
+            }
+            if let servers = use.servers, !servers.isEmpty {
+                lines.append(("服务器", servers.map(\.name).joined(separator: "、")))
+            }
+        }
+        return lines
+    }
+
+    private var accountLines: [(String, String)] {
+        var lines: [(String, String)] = []
+        lines.append(("地址", APIClient.shared.config?.baseURL ?? "未配置"))
+        if let me {
+            lines.append(("账号", me.user.username ?? me.user.name))
+            lines.append(("身份", me.user.role == "admin" ? "管理员" : "成员"))
+        }
+        if let serverId = me?.serverId {
+            lines.append(("服务器编号", String(serverId.prefix(8))))
+        }
+        return lines
+    }
+
+    private var libraryEntries: [Entry] {
+        var list: [Entry] = []
+        if isAdmin {
+            list.append(entry("曲库来源", icon: "books.vertical", LibrarySourcesView()))
+            list.append(entry("来源顺序", icon: "arrow.up.arrow.down", LibraryOrderView()))
+            list.append(entry("收藏和歌单", icon: "music.note.list", ListsSettingsView()))
+            list.append(entry("音乐文件夹", icon: "folder", MusicFolderSettingsView()))
+            list.append(entry("MV 文件夹", icon: "film", MVFoldersView()))
+            list.append(entry("非音乐放行", icon: "exclamationmark.triangle", NonMusicWordsView()))
+        }
+        return list
+    }
+
+    private var playEntries: [Entry] {
+        var list: [Entry] = []
+        list.append(entry("使用模式", icon: "play.circle", ExperienceModeView()))
+        if isAdmin {
+            list.append(entry("音质", icon: "waveform", note: "按设备设音质", QualitySettingsView()))
+        }
+        list.append(entry("连接", icon: "network", note: "在家 / 在外", ConnectionSettingsView()))
+        list.append(entry("预加载与循环", icon: "slider.horizontal.3", note: "预加载与音质、循环、歌词偏移", ClientPlayPrefsView()))
+        return list
+    }
+
+    private var speakerEntries: [Entry] {
+        var list: [Entry] = []
+        if isAdmin {
+            list.append(entry("小米账号", icon: "person.crop.circle", XiaomiAccountView()))
+            list.append(entry("取歌地址", icon: "link", PublicURLView()))
+        }
+        list.append(entry("听歌识别", icon: "ear", ListeningPrefsView()))
+        list.append(entry("连续播放", icon: "repeat", PlayingPrefsView()))
+        if isAdmin {
+            list.append(entry("点歌格式", icon: "textformat", VoiceFormatView()))
+        }
+        return list
+    }
+
+    private var findEntries: [Entry] {
+        var list: [Entry] = []
+        if isAdmin {
+            list.append(entry("在线音源", icon: "cloud", OnlineSourcesView()))
+            list.append(entry("Subsonic 服务器", icon: "server.rack", SubsonicServersView()))
+            list.append(entry("转存", icon: "arrow.down.to.line", note: "下载转存", AcquireSettingsView()))
+            list.append(entry("歌曲热评", icon: "bubble.left", CommentsSettingsView()))
+            list.append(entry("扩展与接口", icon: "puzzlepiece", OtherAPIsView()))
+        }
+        return list
+    }
+
+    private var deviceEntries: [Entry] {
+        var list: [Entry] = []
+        list.append(entry("离线缓存", icon: "arrow.down.circle", OfflineView()))
+        list.append(entry("这台设备", icon: "iphone", MyDevicesView()))
+        if isAdmin {
+            list.append(entry("界面形象", icon: "paintpalette", BrandSettingsView()))
+            list.append(entry("缓存与空间", icon: "internaldrive", StorageSettingsView()))
+            list.append(entry("家庭成员", icon: "person.2", FamilyMembersView()))
+            list.append(entry("Home Assistant", icon: "house", HomeAssistantView()))
+            list.append(entry("事件推送", icon: "bell.badge", HooksView()))
+            list.append(entry("推送音频", icon: "waveform", PushAudioView()))
+            list.append(entry("运行日志", icon: "doc.text.magnifyingglass", LogsView()))
+            list.append(entry("备份与恢复", icon: "externaldrive", BackupSettingsView()))
+        }
+        list.append(entry("改密码", icon: "lock", PasswordView()))
+        return list
+    }
+
+    private var aboutEntries: [Entry] {
+        var list: [Entry] = []
+        list.append(entry("版本与许可", icon: "info.circle", VersionLicenceView()))
+        list.append(entry("关于 TrackFerry", icon: "sailboat", AboutView()))
+        if isAdmin {
+            list.append(entry("服务端更新", icon: "arrow.triangle.2.circlepath", UpdateOpsView()))
+            list.append(entry("诊断包", icon: "stethoscope", DiagnosticsView()))
+            list.append(entry("更新", icon: "arrow.down.circle", UpdateView()))
+        }
+        return list
     }
 }

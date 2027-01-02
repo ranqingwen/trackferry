@@ -22,6 +22,8 @@ final class LibraryFrontCache: ObservableObject {
     @Published var sources: LibrarySources?
     @Published var shelf: Shelf?
     @Published var lack = 0
+    /// 服务器开没开「文件夹视图」（`folders_enabled && folders_available`），没开就不摆文件夹入口。
+    @Published var foldersReady = false
     /// 上一次问成功是什么时候。
     @Published var at = Date.distantPast
 
@@ -29,11 +31,12 @@ final class LibraryFrontCache: ObservableObject {
 
     var hasData: Bool { status != nil }
 
-    func adopt(status: LibraryStatus, sources: LibrarySources?, shelf: Shelf, lack: Int) {
+    func adopt(status: LibraryStatus, sources: LibrarySources?, shelf: Shelf, lack: Int, foldersReady: Bool) {
         self.status = status
         self.sources = sources
         self.shelf = shelf
         self.lack = lack
+        self.foldersReady = foldersReady
         at = Date()
     }
 }
@@ -81,6 +84,8 @@ struct LibraryView: View {
     private var sources: LibrarySources? { cache.sources }
     private var shelf: Shelf? { cache.shelf }
     private var lack: Int { cache.lack }
+    /// 文件夹入口只在服务器开了文件夹视图时出现（跟 PWA 的 `foldersReady` 一样）。
+    private var foldersReady: Bool { cache.foldersReady }
 
     private var tracks: Int { status?.tracks ?? 0 }
     private var running: Bool { status?.running ?? false }
@@ -162,7 +167,7 @@ struct LibraryView: View {
                         wallView
                     }
 
-                    if shelf != nil || lack > 0 {
+                    if shelf != nil || lack > 0 || foldersReady {
                         pills
                             .padding(.horizontal, 16)
                     }
@@ -238,69 +243,90 @@ struct LibraryView: View {
     // MARK: 缺歌 / 换一批
 
     private var pills: some View {
-        HStack(spacing: 12) {
-            Spacer(minLength: 0)
-            if lack > 0 {
-                Button {
-                    showMissing = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "circle.dashed")
-                            .font(.system(size: 14))
-                        Text("缺歌")
-                            .font(.system(size: 14))
-                            .foregroundStyle(TF.ink2)
-                        Text(tfCount(lack))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(TF.stone)
-                    }
-                    .foregroundStyle(TF.ink)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .tfGlass(corner: 20, stroke: 0.18)
-                }
-                .buttonStyle(.plain)
+        // 放得下就一行靠右；放不下就自动排成竖排，每个按钮都保持单行文字，不互相挤压变形。
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                pillRow
             }
-            if shelf != nil {
-                Button {
-                    showFolders = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 14))
-                        Text("文件夹")
-                    }
-                    .font(.system(size: 14))
-                    .foregroundStyle(TF.ink)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .tfGlass(corner: 20, stroke: 0.18)
-                }
-                .buttonStyle(.plain)
-                Button {
-                    Task { await redraw() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isRedrawing {
-                            ProgressView().tint(TF.ink).frame(width: 16, height: 16)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 14))
-                        }
-                        Text("换一批")
-                    }
-                    .font(.system(size: 14))
-                    .foregroundStyle(TF.ink)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .tfGlass(corner: 20, stroke: 0.18)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRedrawing)
+            VStack(alignment: .trailing, spacing: 10) {
+                pillRow
             }
-            Spacer(minLength: 0)
         }
     }
+
+    @ViewBuilder
+    private var pillRow: some View {
+        if lack > 0 {
+            Button {
+                showMissing = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.dashed")
+                        .font(.system(size: 14))
+                    Text("缺歌")
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink2)
+                    Text(tfCount(lack))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(TF.stone)
+                }
+                .foregroundStyle(TF.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .tfGlass(corner: 20, stroke: 0.18)
+            }
+            .buttonStyle(.plain)
+        }
+        if folderVisible {
+            Button {
+                showFolders = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 14))
+                    Text("文件夹")
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .tfGlass(corner: 20, stroke: 0.18)
+            }
+            .buttonStyle(.plain)
+        }
+        if shelf != nil {
+            Button {
+                Task { await redraw() }
+            } label: {
+                HStack(spacing: 6) {
+                    if isRedrawing {
+                        ProgressView().tint(TF.ink).frame(width: 16, height: 16)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14))
+                    }
+                    Text("换一批")
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(TF.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .tfGlass(corner: 20, stroke: 0.18)
+            }
+            .buttonStyle(.plain)
+            .disabled(isRedrawing)
+        }
+    }
+
+    /// 文件夹按钮：只在服务器开了「文件夹视图」且可用时显示。
+    private var folderVisible: Bool { foldersReady }
 
     // MARK: 发现（原作者 iOS 的 DiscoveryRow：榜单 / 在线找歌 / 最近播放）
 
@@ -524,7 +550,8 @@ struct LibraryView: View {
             async let shelfTask = APIClient.shared.shelf()
             async let lackTask = APIClient.shared.missingSongs()
             let (s, sh, missing) = try await (statusTask, shelfTask, lackTask)
-            cache.adopt(status: s.library, sources: s.use, shelf: sh, lack: missing.count)
+            cache.adopt(status: s.library, sources: s.use, shelf: sh, lack: missing.count,
+                        foldersReady: s.foldersEnabled == true && s.foldersAvailable == true)
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             if let apiError = error as? APIError, case .unauthorized = apiError {
