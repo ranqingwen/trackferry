@@ -18,6 +18,8 @@ struct HomeView: View {
     @ObservedObject private var player = AudioPlayerManager.shared
     /// 当前「界面形象」：顶部 logo 与进度条上的小形象都跟着它走。
     @ObservedObject private var brand = BrandStore.shared
+    @ObservedObject private var theme = TFTheme.shared
+    @State private var showTheme = false
 
     /// 大封面模式：点封面切换。
     @State private var largeCover = false
@@ -94,6 +96,11 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showTimer) { SleepTimerSheet() }
         .sheet(isPresented: $showHistory) { RecentHistorySheet() }
+        .sheet(isPresented: $showTheme) {
+            ThemePickerSheet { id in
+                TFTheme.shared.pick(id)
+            }
+        }
         .overlay(alignment: .top) {
             if let toast {
                 Text(toast)
@@ -119,6 +126,23 @@ struct HomeView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(TF.ink)
             Spacer(minLength: 0)
+            // 批次 31：界面颜色按钮回到主界面（此刻页右上角），和「更多」页那枚同一套四色预设。
+            Button {
+                showTheme = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.lefthalf.filled")
+                    Text(theme.preset.label)
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(TF.ink2)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .tfGlass(corner: 16, stroke: 0.18)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("界面颜色：\(theme.preset.label)")
         }
         .padding(.top, 8)
     }
@@ -412,7 +436,6 @@ struct HomeView: View {
                 )
                 .frame(width: side, height: side)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.38), radius: 20, x: 0, y: 10)
                 .overlay(alignment: .topTrailing) {
                     acts
                         .padding(6)
@@ -959,30 +982,9 @@ private struct ReflectedCover: View {
     let size: CGFloat
 
     var body: some View {
-        VStack(spacing: 0) {
-            CoverImage(id: id, size: .medium, corner: 10, find: find)
-                .frame(width: size, height: size)
-                .shadow(color: .black.opacity(0.35), radius: 14, x: 0, y: 8)
-
-            CoverImage(id: id, size: .medium, corner: 10, find: find)
-                .frame(width: size, height: size)
-                .scaleEffect(y: -1)
-                .blur(radius: 1.5)
-                .frame(width: size, height: size * 0.34, alignment: .top)
-                .clipped()
-                .opacity(0.35)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black.opacity(0.45), location: 0.35),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-        }
+        // 批次 31：去掉封面投影与水面倒影（浅色主题下那圈阴影看着像一块渐变背景）。
+        CoverImage(id: id, size: .medium, corner: 10, find: find)
+            .frame(width: size, height: size)
     }
 }
 

@@ -40,6 +40,7 @@ struct MoreView: View {
                         .tfGlass(corner: 16, stroke: 0.18)
                     }
                     .buttonStyle(.plain)
+                    .fixedSize()
                     .accessibilityLabel("界面颜色：\(theme.preset.label)")
                 }
 

@@ -78,7 +78,7 @@ final class FoldCenter: ObservableObject {
             }
             return
         }
-        feed(k, y: y, allowFold: true)
+        feed(k, y: y, allowFold: !searchOpen)
     }
 
     private func feed(_ key: String, y raw: CGFloat, allowFold: Bool) {
@@ -125,39 +125,12 @@ final class FoldCenter: ObservableObject {
     }
 }
 
-/// 挂在页签页 ScrollView 上的滚动偏移回报。
-private struct ScrollFoldKey: PreferenceKey {
-    static var defaultValue: ScrollFoldMetrics = ScrollFoldMetrics(minY: 0, height: 0)
-    static func reduce(value: inout ScrollFoldMetrics, nextValue: () -> ScrollFoldMetrics) { value = nextValue() }
-}
-
-struct ScrollFoldMetrics: Equatable {
-    var minY: CGFloat
-    var height: CGFloat
-}
-
-struct ScrollFoldTracker: ViewModifier {
-    var tab: TFDockTab
-    @EnvironmentObject private var fold: FoldCenter
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                GeometryReader { g in
-                    Color.clear.preference(
-                        key: ScrollFoldKey.self,
-                        value: ScrollFoldMetrics(
-                            minY: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY,
-                            height: g.size.height
-                        )
-                    )
-                }
-            )
-            .onPreferenceChange(ScrollFoldKey.self) { fold.report(tab, minY: $0.minY, contentHeight: $0.height) }
-    }
-}
-
 /// 每个页签页的 ScrollView 都套这层：滚动回报 + 返回顶部。
+///
+/// 批次 31：根页和推入页统一改用 UIScrollView KVO 探针（`TFScrollFoldProbe`）——
+/// 之前根页靠 GeometryReader 偏好值上报，歌单页的可刷新 ScrollView 下经常收不到稳定偏移，
+/// 导致「更多能折、歌单不折」。现在直接读 UIScrollView.contentOffset，并只在拖动/减速时
+/// 累计（跟 PWA 的 scrolling/scrollend 一致），底部橡皮筋回弹也不会误展开。
 struct FoldedScroll<Content: View>: View {
     var tab: TFDockTab
     @ViewBuilder var content: () -> Content
@@ -165,33 +138,15 @@ struct FoldedScroll<Content: View>: View {
     @EnvironmentObject private var fold: FoldCenter
 
     var body: some View {
-        GeometryReader { outer in
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    content()
-                        // 滚动回报必须挂在滚动内容里：挂在 ScrollView 自身上时，
-                        // 它自己的坐标系里永远是 0，滚多少都不会折（批次 15 修）。
-                        .background(
-                            GeometryReader { g in
-                                Color.clear.preference(
-                                    key: ScrollFoldKey.self,
-                                    value: ScrollFoldMetrics(
-                                        minY: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY,
-                                        height: g.size.height
-                                    )
-                                )
-                            }
-                        )
-                }
-                .coordinateSpace(name: "tf-fold-\(tab.rawValue)")
-                .onPreferenceChange(ScrollFoldKey.self) { m in
-                    fold.report(tab, minY: m.minY, contentHeight: m.height, viewport: outer.size.height)
-                }
-                .onChange(of: fold.scrollTopTick) { _ in
-                    guard fold.scrollTopTick > 0 else { return }
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                        proxy.scrollTo(TFScrollTopAnchor.id, anchor: .top)
-                    }
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                content()
+            }
+            .background(TFScrollFoldProbe())
+            .onChange(of: fold.scrollTopTick) { _ in
+                guard fold.scrollTopTick > 0 else { return }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    proxy.scrollTo(TFScrollTopAnchor.id, anchor: .top)
                 }
             }
         }
@@ -221,16 +176,16 @@ final class TFScrollFoldProbeView: UIView {
     private let key = UUID().uuidString
     private weak var target: UIScrollView?
     private var obs: NSKeyValueObservation?
-    private var tries = 0
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            findTask?.cancel()
+            findTask = nil
             obs = nil
             target = nil
             return
         }
-        tries = 0
         findSoon()
     }
 
@@ -239,16 +194,23 @@ final class TFScrollFoldProbeView: UIView {
         if target == nil { findSoon() }
     }
 
+    private var findTask: Task<Void, Never>?
+
     private func findSoon() {
-        guard target == nil, tries < 10 else { return }
-        tries += 1
-        Task { @MainActor [weak self] in
-            guard let self, self.window != nil else { return }
-            if let sv = self.discover() {
-                self.attach(sv)
-            } else {
-                self.findSoon()
+        guard target == nil, findTask == nil else { return }
+        findTask = Task { @MainActor [weak self] in
+            // 内容（歌单网格 / 书架）是异步加载的，刚进来时页面可能还不够高、找不到可滚的
+            // UIScrollView，这里每 150ms 再试一次，最多约 9 秒。
+            for _ in 0..<60 {
+                guard let s = self, s.window != nil else { break }
+                if let sv = s.discover() {
+                    s.findTask = nil
+                    s.attach(sv)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
             }
+            self?.findTask = nil
         }
     }
 
@@ -288,6 +250,11 @@ final class TFScrollFoldProbeView: UIView {
     private func attach(_ sv: UIScrollView) {
         target = sv
         let k = key
+        // 先同步一次基准位置，避免第一次拖动从旧的 0 起算。
+        let inset0 = sv.adjustedContentInset
+        let max0 = max(0, sv.contentSize.height + inset0.top + inset0.bottom - sv.bounds.height)
+        let raw0 = min(max(0, sv.contentOffset.y + inset0.top), max0)
+        Task { @MainActor in FoldCenter.shared.reportPush(k, y: raw0, active: false) }
         obs = sv.observe(\.contentOffset, options: [.new]) { v, _ in
             // 批次 30：
             // - 只在手指拖动 / 惯性减速时算滚动；布局变化、程序滚动（返回顶部）不算；
