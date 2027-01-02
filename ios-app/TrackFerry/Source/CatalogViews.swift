@@ -39,18 +39,22 @@ struct SongRow: View {
                         .frame(width: 44, height: 44)
                 }
 
+                // 批次 35：超长的歌名 / 歌手·专辑改成左右滚动，不再截断。
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(isCurrent ? TF.stone : TF.ink)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.ink3)
-                        .lineLimit(1)
+                    TFMarqueeText(
+                        text: song.title,
+                        font: .system(size: 15, weight: .medium),
+                        color: isCurrent ? TF.stone : TF.ink,
+                        height: 19
+                    )
+                    TFMarqueeText(
+                        text: subtitle,
+                        font: .system(size: 12),
+                        color: TF.ink3,
+                        height: 16
+                    )
                 }
-
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let tech, !tech.isEmpty {
                     Text(tech)
@@ -356,15 +360,19 @@ struct AlbumTile: View {
                 CoverImage(id: album.cover ?? album.id, size: .medium, corner: 10)
                     .frame(width: width, height: width)
             }
-            Text(album.name)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(TF.ink)
-                .lineLimit(1)
+            TFMarqueeText(
+                text: album.name,
+                font: .system(size: 14, weight: .medium),
+                color: TF.ink,
+                height: 19
+            )
             if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(TF.ink3)
-                    .lineLimit(1)
+                TFMarqueeText(
+                    text: subtitle,
+                    font: .system(size: 12),
+                    color: TF.ink3,
+                    height: 16
+                )
             }
         }
     }
@@ -392,10 +400,13 @@ struct ArtistTile: View {
                 CoverImage(id: artist.cover, size: .medium, corner: 999, find: (artist.name, artist.name))
                     .aspectRatio(1, contentMode: .fit)
             }
-            Text(artist.name)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(TF.ink)
-                .lineLimit(1)
+            TFMarqueeText(
+                text: artist.name,
+                font: .system(size: 15, weight: .medium),
+                color: TF.ink,
+                height: 20,
+                alignment: .center
+            )
             Text("\(artist.tracks) 首")
                 .font(.system(size: 12))
                 .foregroundStyle(TF.ink3)
@@ -1892,20 +1903,33 @@ func tfDraw<T>(_ list: [T], seed: Int) -> [T] {
 }
 
 /// 返回曲库按钮（PWA 的 `Back`：← 曲库）。
+/// 固定尺寸的左箭头：不用 SF Symbol，免得系统 toolbar 与自定义头部两处渲染出来的大小不一样。
+private struct TFBackChevron: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        return p
+    }
+}
+
 struct TFBackButton: View {
     var title: String = "曲库"
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .semibold))
+            // 批次 35：跟曲库页系统 toolbar 里的胶囊对齐 —— 箭头放大到同样大小、胶囊加宽到同样宽度。
+            HStack(spacing: 9) {
+                TFBackChevron()
+                    .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .frame(width: 6.5, height: 12.5)
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
             }
             .foregroundStyle(TF.ink)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 15)
             .frame(height: TFHead.bar)
             .background(Capsule().fill(TF.ink.opacity(0.08)))
             .overlay(Capsule().stroke(TF.ink.opacity(0.14), lineWidth: 1))

@@ -244,21 +244,24 @@ struct HomeView: View {
                 size: 76
             )
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.24)) {
-                    largeCover.toggle()
-                }
+                toggleLargeCover()
             }
 
+            // 批次 35：超长的歌名 / 歌手·专辑改成左右滚动，不再截断。
             VStack(alignment: .leading, spacing: 3) {
-                Text(song.title)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(TF.inkBright)
-                    .lineLimit(1)
+                TFMarqueeText(
+                    text: song.title,
+                    font: .system(size: 22, weight: .medium),
+                    color: TF.inkBright,
+                    height: 28
+                )
 
-                Text(artistAlbum(song))
-                    .font(.system(size: 15))
-                    .foregroundStyle(TF.ink2)
-                    .lineLimit(1)
+                TFMarqueeText(
+                    text: artistAlbum(song),
+                    font: .system(size: 15),
+                    color: TF.ink2,
+                    height: 20
+                )
 
                 if hasTech {
                     techPill
@@ -359,18 +362,22 @@ struct HomeView: View {
     private func stage(_ song: Song) -> some View {
         // 批次 33：分页点那一行在「单页大封面」和「封面/歌词分页」两种状态下都占同样高度，
         // 只改变透明度 —— 之前大封面模式没有分页点，切过去时封面和歌词整体会上下跳 22pt。
+        // 批次 35：显示 / 不显示大封面时不再把整个 TabView 换成单个封面页再换回来
+        // （那样封面和歌词会整块重建 + 淡入淡出，看着闪一下）。TabView 常驻，只是大封面模式下
+        // 第 2 页也换成封面页（等于不能滑到歌词页），第 1 页的封面视图完全不重建，不闪。
         VStack(spacing: 8) {
-            Group {
-                if largeCover {
-                    coverPage(song)
-                } else {
-                    TabView(selection: $stagePage) {
-                        coverPage(song).tag(0)
-                        lyricPage(song).tag(1)
+            TabView(selection: $stagePage) {
+                coverPage(song).tag(0)
+                Group {
+                    if largeCover {
+                        coverPage(song)
+                    } else {
+                        lyricPage(song)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
+                .tag(1)
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 6) {
@@ -382,6 +389,18 @@ struct HomeView: View {
                 }
             }
             .opacity(largeCover ? 0 : 1)
+        }
+    }
+
+    /// 切换「显示 / 不显示」大封面：同时回到封面页，避免停在歌词页时切换产生滑动。
+    private func toggleLargeCover() {
+        if stagePage != 0 {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { stagePage = 0 }
+        }
+        withAnimation(.easeInOut(duration: 0.24)) {
+            largeCover.toggle()
         }
     }
 
@@ -416,9 +435,7 @@ struct HomeView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.24)) {
-                largeCover.toggle()
-            }
+            toggleLargeCover()
         }
     }
 
@@ -655,9 +672,9 @@ struct HomeView: View {
         HStack(spacing: 4) {
             // PWA 纯听模式的智能来源胶囊（`SourceChip`）：有来源列就回来源，
             // 否则落到专辑 / 歌手 / 搜这首，空态是「随机听听」。
+            // 批次 35：来源胶囊占满左侧剩余宽度，里面的超长文字左右滚动。
             sourceChip
-
-            Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.current != nil {
                 Button {
@@ -778,11 +795,12 @@ struct HomeView: View {
                 Image(systemName: sourceChipIcon)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(TF.ink2)
-                Text(sourceChipTitle)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(TF.ink2)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                TFMarqueeText(
+                    text: sourceChipTitle,
+                    font: .system(size: 14, weight: .medium),
+                    color: TF.ink2,
+                    height: 20
+                )
             }
             .frame(height: 44)
         }

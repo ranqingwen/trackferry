@@ -213,18 +213,22 @@ struct DockNowBar: View {
                     CoverImage(id: player.current?.cover ?? player.current?.albumId, size: .small, corner: compact ? 18 : 11)
                         .frame(width: compact ? 36 : 40, height: compact ? 36 : 40)
 
+                    // 批次 35：超长的歌名 / 歌手改左右滚动。
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(player.current?.title ?? "")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(TF.ink)
-                            .lineLimit(1)
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink2)
-                            .lineLimit(1)
+                        TFMarqueeText(
+                            text: player.current?.title ?? "",
+                            font: .system(size: 15, weight: .medium),
+                            color: TF.ink,
+                            height: 19
+                        )
+                        TFMarqueeText(
+                            text: subtitle,
+                            font: .system(size: 12),
+                            color: TF.ink2,
+                            height: 16
+                        )
                     }
-
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }

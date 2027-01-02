@@ -49,22 +49,14 @@ extension View {
 
     /// 按可选值 push 新页面。
     ///
-    /// 系统 pop 时会把绑定置回 false；这里延迟一点再清 nil，
-    /// 免得退回动画还没播完内容就先变空。
+    /// 系统 pop 时会把绑定置回 false；延迟一点再清 nil，免得退回动画还没播完内容就先变空。
+    /// 批次 35：
+    /// - 以前这里延迟清 nil 不看有没有新的推入 —— 刚退回 0.6 秒内点别的卡片，新选中的会被那次延迟清掉
+    ///   （表现成「要点两次才能进」）。现在用 `TFNavGate` 记一个代数，只有期间没有新的推入才清；
+    /// - 左缘右滑返回有时不会回调绑定 set(false)，item 一直是旧值，之后再点卡片状态不变就永远推不进去
+    ///   （表现成「一直打不开，要重开 App」）。现在由被推入页的 `onDisappear` 兜底清掉旧值。
     func tfPushItem<I, D: View>(_ item: Binding<I?>, @ViewBuilder destination: @escaping (I) -> D) -> some View {
-        let live = Binding<Bool>(
-            get: { item.wrappedValue != nil },
-            set: { on in
-                if !on {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        if item.wrappedValue != nil { item.wrappedValue = nil }
-                    }
-                }
-            }
-        )
-        return self.navigationDestination(isPresented: live) {
-            TFNavTarget(item: item, build: destination)
-        }
+        modifier(TFPushItemModifier(item: item, destination: destination))
     }
 
     /// 打开导航栈时启用系统左缘右滑返回（自定义左上角返回按钮时系统默认会关掉手势）。
@@ -153,14 +145,57 @@ extension TFSubPage where Trailing == EmptyView {
     }
 }
 
+/// 推入页的「代数」：每次有页面真正出现（onAppear）就 +1，
+/// 延迟清 nil 之前核对代数没变，避免把刚选中、刚开始推入的新页面误清掉。
+final class TFNavGate: ObservableObject {
+    var generation = 0
+}
+
+private struct TFPushItemModifier<I, D: View>: ViewModifier {
+    let item: Binding<I?>
+    let destination: (I) -> D
+    @StateObject private var gate = TFNavGate()
+
+    func body(content: Content) -> some View {
+        let live = Binding<Bool>(
+            get: { item.wrappedValue != nil },
+            set: { on in
+                guard !on else { return }
+                let gen = gate.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if gate.generation == gen, item.wrappedValue != nil {
+                        item.wrappedValue = nil
+                    }
+                }
+            }
+        )
+        return content.navigationDestination(isPresented: live) {
+            TFNavTarget(item: item, gate: gate, build: destination)
+        }
+    }
+}
+
 /// 按可选值渲染被推入的页面（值还在就画，不做类型擦除）。
 private struct TFNavTarget<I, D: View>: View {
     let item: Binding<I?>
+    let gate: TFNavGate
     let build: (I) -> D
 
     var body: some View {
         if let value = item.wrappedValue {
             build(value)
+                .onAppear {
+                    gate.generation += 1
+                }
+                .onDisappear {
+                    // 左缘右滑返回不一定回调 binding set(false)：这里兜底把旧值清掉（同样延迟 + 代数核对）。
+                    let gen = gate.generation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        if gate.generation == gen, item.wrappedValue != nil {
+                            item.wrappedValue = nil
+                        }
+                    }
+                }
         }
     }
 }

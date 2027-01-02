@@ -50,7 +50,10 @@ struct LibraryView: View {
 
     var onOpenSearch: () -> Void
 
-    @ObservedObject private var player = AudioPlayerManager.shared
+    /// 批次 35：不再 `@ObservedObject` 整个播放器 —— `position` 每 0.5 秒发布一次，会让整个曲库页
+    /// （含专辑墙、新到专辑、歌手网格）跟着重算，点击卡片时很容易被这次重算打断。
+    /// 这里只用到 `play` / `current`，直接取单例就好。
+    private var player: AudioPlayerManager { AudioPlayerManager.shared }
     /// 首屏数据放在缓存里：进页面先画缓存，再后台刷新。
     @ObservedObject private var cache = LibraryFrontCache.shared
 
@@ -774,13 +777,21 @@ struct WallDriftRow: View {
     }
 
     var body: some View {
+        // 批次 35：Canvas 版在真机上整面墙画不出来，改回普通视图格子（预载好的 UIImage，不挂 .task）；
+        // 点击不再挂在格子里的 Button 上（那样每帧重建按钮手势，会点不动 / 要点两次），
+        // 而是整行只挂一个稳定的 SpatialTapGesture，按落点 + 当前漂移相位反算是哪一张。
         TimelineView(.animation) { timeline in
-            let off = offset(at: timeline.date)
-            Canvas { ctx, canvasSize in
-                draw(&ctx, canvasSize: canvasSize, offset: off)
+            HStack(spacing: gap) {
+                ForEach(0..<2, id: \.self) { pass in
+                    ForEach(albums) { album in
+                        tile(album)
+                            .accessibilityHidden(pass == 1)
+                    }
+                }
             }
+            .offset(x: offset(at: timeline.date))
         }
-        .frame(width: totalWidth, height: size)
+        .frame(width: totalWidth, height: size, alignment: .leading)
         .contentShape(Rectangle())
         .gesture(
             SpatialTapGesture(count: 1, coordinateSpace: .local)
@@ -790,37 +801,23 @@ struct WallDriftRow: View {
         )
     }
 
-    private func draw(_ ctx: inout GraphicsContext, canvasSize: CGSize, offset off: CGFloat) {
-        guard !albums.isEmpty, span > 0, size > 0 else { return }
-        let boundsW = canvasSize.width
-        for pass in 0..<2 {
-            for (i, album) in albums.enumerated() {
-                let x = CGFloat(pass) * span + CGFloat(i) * (size + gap) + off
-                if x + size < 0 || x > boundsW { continue }
-                let rect = CGRect(x: x, y: 0, width: size, height: size)
-                let clip = Path(roundedRect: rect, cornerRadius: 4, style: .continuous)
-                ctx.fill(clip, with: .color(TF.ink.opacity(0.08)))
-                if let image = covers[album.cover ?? album.id] {
-                    let iw = max(image.size.width, 1)
-                    let ih = max(image.size.height, 1)
-                    let scale = max(rect.width / iw, rect.height / ih)
-                    let dw = iw * scale
-                    let dh = ih * scale
-                    let dest = CGRect(x: rect.midX - dw / 2, y: rect.midY - dh / 2, width: dw, height: dh)
-                    ctx.drawLayer { layer in
-                        layer.clip(to: clip)
-                        layer.draw(Image(uiImage: image), in: dest)
-                    }
-                } else {
-                    ctx.draw(
-                        Text(Image(systemName: "music.note"))
-                            .font(.caption)
-                            .foregroundColor(TF.ink3),
-                        at: CGPoint(x: rect.midX, y: rect.midY)
-                    )
-                }
+    private func tile(_ album: Album) -> some View {
+        let image = covers[album.cover ?? album.id]
+        return ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(TF.ink.opacity(0.08))
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "music.note")
+                    .font(.caption)
+                    .foregroundStyle(TF.ink3)
             }
         }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
     /// 落点在当前相位下对应哪一张封面。
