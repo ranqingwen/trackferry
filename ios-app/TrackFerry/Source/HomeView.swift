@@ -27,6 +27,10 @@ struct HomeView: View {
     @State private var showAddToList = false
     @State private var showOutputs = false
     @State private var showComments = false
+    /// 批次 13：睡眠定时 / 最近播放 两个面板（PWA 纯听模式的 foot 两颗按钮）。
+    @State private var showTimer = false
+    @State private var showHistory = false
+    @State private var randomBusy = false
     @State private var showMV = false
     /// 这首歌有没有 MV（只对曲库里的歌有意义）。
     @State private var hasMV = false
@@ -35,6 +39,8 @@ struct HomeView: View {
 
     /// 歌词字号记在 `PlayerPrefs` 里，播放设置页改了这儿跟着变。
     @ObservedObject private var prefs = PlayerPrefs.shared
+    @ObservedObject private var sleepTimer = SleepTimer.shared
+    @ObservedObject private var historyStore = HistoryStore.shared
 
     @State private var favorite = false
     @State private var favoriteBusy = false
@@ -83,6 +89,8 @@ struct HomeView: View {
                 }
             }
         }
+        .sheet(isPresented: $showTimer) { SleepTimerSheet() }
+        .sheet(isPresented: $showHistory) { RecentHistorySheet() }
         .overlay(alignment: .top) {
             if let toast {
                 Text(toast)
@@ -138,14 +146,29 @@ struct HomeView: View {
 
             Spacer().frame(height: 16)
 
-            Button(action: onFindSongs) {
-                Text("去找歌")
-                    .font(.system(size: 17))
-                    .foregroundStyle(TF.ink2)
-                    .underline()
-                    .padding(.vertical, 4)
+            HStack(spacing: 20) {
+                Button(action: onFindSongs) {
+                    Text("去找歌")
+                        .font(.system(size: 17))
+                        .foregroundStyle(TF.ink2)
+                        .underline()
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+
+                // PWA 纯听模式空态的第二条链接：随机播放（`RandomButton idle`）。
+                Button {
+                    playRandom()
+                } label: {
+                    Text(randomBusy ? "正在准备…" : "随机播放")
+                        .font(.system(size: 17))
+                        .foregroundStyle(TF.ink2)
+                        .underline()
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .disabled(randomBusy)
             }
-            .buttonStyle(.plain)
 
             Spacer(minLength: 8)
 
@@ -593,29 +616,9 @@ struct HomeView: View {
 
     private var foot: some View {
         HStack(spacing: 4) {
-            Button {
-                showOutputs = true
-            } label: {
-                HStack(spacing: 8) {
-                    if player.isPlaying {
-                        MiniWave()
-                    } else {
-                        Image(systemName: "iphone")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(TF.ink2)
-                    }
-                    Text("本机")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(TF.ink2)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(TF.ink3)
-                }
-                .frame(height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("播放设备：本机")
+            // PWA 纯听模式的智能来源胶囊（`SourceChip`）：有来源列就回来源，
+            // 否则落到专辑 / 歌手 / 搜这首，空态是「随机听听」。
+            sourceChip
 
             Spacer(minLength: 8)
 
@@ -645,6 +648,30 @@ struct HomeView: View {
                     .accessibilityLabel(comments.isEmpty ? "这首歌暂无热评" : "热评，\(comments.count) 条")
                 }
 
+                // 睡眠定时（PWA 纯听模式 foot 的 TimerButton）。
+                Button {
+                    showTimer = true
+                } label: {
+                    Image(systemName: "timer")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(sleepTimer.isOn ? TF.stone : TF.ink2)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(sleepTimer.isOn ? "睡眠定时，已开启" : "睡眠定时")
+
+                // 最近播放（PWA 纯听模式 foot 的 HistoryButton）。
+                Button {
+                    showHistory = true
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(TF.ink2)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("最近播放")
+
                 // 跟 PWA 底栏那颗「词」一样：收着灰、开着金。
                 if !player.lyrics.isEmpty {
                     Button {
@@ -657,6 +684,117 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lyricsOff ? "显示歌词" : "收起歌词")
+                }
+            }
+        }
+    }
+
+    // MARK: 来源胶囊（PWA `SourceChip` + `resolveSourceAction`）
+
+    private enum SourceAction {
+        case album(Album)
+        case artist(Artist)
+        case search(String)
+        case random
+    }
+
+    private var sourceAction: SourceAction {
+        guard let song = player.current else { return .random }
+        let albumName = (song.album ?? "").trimmingCharacters(in: .whitespaces)
+        let artistName = song.artist.trimmingCharacters(in: .whitespaces)
+        if isOnline {
+            if !artistName.isEmpty { return .search(artistName) }
+            if !albumName.isEmpty { return .search(albumName) }
+            return .random
+        }
+        if let aid = song.albumId, !aid.isEmpty, !albumName.isEmpty {
+            return .album(Album(id: aid, name: albumName, artist: song.artist, cover: song.cover, tracks: 0, addedMs: nil, year: song.year))
+        }
+        if !artistName.isEmpty {
+            return .artist(Artist(name: artistName, cover: nil, tracks: 0, albums: nil))
+        }
+        if !albumName.isEmpty { return .search(albumName) }
+        return .random
+    }
+
+    private var sourceChipTitle: String {
+        switch sourceAction {
+        case .album(let album): return album.name
+        case .artist(let artist): return artist.name
+        case .search(let query): return query
+        case .random: return randomBusy ? "正在准备…" : "随机听听"
+        }
+    }
+
+    private var sourceChipIcon: String {
+        switch sourceAction {
+        case .album: return "opticaldisc"
+        case .artist: return "music.mic"
+        case .search: return "magnifyingglass"
+        case .random: return "shuffle"
+        }
+    }
+
+    private var sourceChip: some View {
+        Button {
+            switch sourceAction {
+            case .album(let album):
+                onFindSongs()
+                NotificationCenter.default.post(name: .trackFerryOpenAlbum, object: album)
+            case .artist(let artist):
+                onFindSongs()
+                NotificationCenter.default.post(name: .trackFerryOpenArtist, object: artist)
+            case .search(let query):
+                NotificationCenter.default.post(name: .trackFerryOpenSearch, object: query)
+            case .random:
+                playRandom()
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: sourceChipIcon)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                Text(sourceChipTitle)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(TF.ink2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(randomBusy)
+        .accessibilityLabel("播放来源：\(sourceChipTitle)")
+    }
+
+    /// 「随机听听」：取曲库曲目（最多 4 页）打乱后整队播放。
+    private func playRandom() {
+        guard !randomBusy else { return }
+        randomBusy = true
+        Task {
+            do {
+                let first = try await APIClient.shared.catalogTracks(page: 1, sort: .added)
+                var songs = first.items
+                var page = 2
+                while page <= min(first.pages, 4) {
+                    if let next = try? await APIClient.shared.catalogTracks(page: page, sort: .added) {
+                        songs.append(contentsOf: next.items)
+                    }
+                    page += 1
+                }
+                songs.shuffle()
+                await MainActor.run {
+                    randomBusy = false
+                    if let lead = songs.first {
+                        player.play(lead, queue: songs)
+                    } else {
+                        say("曲库里还没有歌")
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    randomBusy = false
+                    say("随机播放没成功：\(error.localizedDescription)")
                 }
             }
         }
@@ -1608,5 +1746,131 @@ struct TFWaterBackdrop: View {
             }
         }
         .ignoresSafeArea()
+    }
+}
+
+
+// MARK: - 批次 13：睡眠定时 / 最近播放面板（对齐 PWA 纯听模式的 `Timer` / `Recent`）
+
+private struct SleepTimerSheet: View {
+
+    @ObservedObject private var timer = SleepTimer.shared
+    @Environment(\.dismiss) private var dismiss
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var now = Date()
+
+    private var minutesLeft: Int {
+        guard let until = timer.until else { return 0 }
+        return max(1, Int(ceil(until.timeIntervalSince(now) / 60)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("睡眠定时")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(TF.ink)
+
+            VStack(spacing: 0) {
+                if timer.isOn {
+                    row(title: "取消定时", detail: "还剩 \(minutesLeft) 分钟") {
+                        timer.cancel()
+                        dismiss()
+                    }
+                    Divider().overlay(TF.lineSoft)
+                }
+                ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                    row(title: "\(minutes) 分钟后暂停", detail: nil) {
+                        timer.start(minutes: minutes)
+                        dismiss()
+                    }
+                    if minutes != 60 { Divider().overlay(TF.lineSoft) }
+                }
+            }
+            .tfCard(corner: 16)
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .padding(.top, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tfSheetChrome()
+        .onReceive(tick) { now = $0 }
+    }
+
+    private func row(title: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink3)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct RecentHistorySheet: View {
+
+    @ObservedObject private var store = HistoryStore.shared
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("最近播放")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(TF.ink)
+                Spacer()
+                if !store.items.isEmpty {
+                    Button("清空") { confirmClear = true }
+                        .font(.system(size: 14))
+                        .foregroundStyle(TF.ink2)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 24)
+
+            if store.items.isEmpty {
+                VStack(spacing: 6) {
+                    Text("还没有播放记录")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(TF.ink)
+                    Text("在这台设备上听过的歌会留在这里")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink3)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.items) { entry in
+                            SongRow(song: entry.song, isCurrent: player.current?.id == entry.song.id) {
+                                player.play(entry.song, queue: store.items.map(\.song))
+                                dismiss()
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tfSheetChrome()
+        .confirmationDialog("清空最近播放？", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("清空", role: .destructive) { store.clear() }
+            Button("取消", role: .cancel) {}
+        }
     }
 }

@@ -207,6 +207,13 @@ struct LibraryView: View {
         .sheet(isPresented: $showCharts) { ChartsView() }
         .sheet(isPresented: $showOnline) { OnlineView() }
         .sheet(isPresented: $showHistory) { HistoryView() }
+        // 此刻页「来源胶囊」：点了歌名旁边的专辑/歌手，直接弹对应的专辑页/歌手页。
+        .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenAlbum)) { note in
+            if let album = note.object as? Album { selectedAlbum = album }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenArtist)) { note in
+            if let artist = note.object as? Artist { selectedArtist = artist }
+        }
     }
 
     // MARK: 封面墙

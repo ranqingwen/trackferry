@@ -8,6 +8,8 @@ struct RootView: View {
     @State private var tab: TFDockTab = .home
     @StateObject private var fold = FoldCenter()
     @State private var showSearch = false
+    /// 搜索页的初始词（此刻页「来源胶囊」找歌时带进来）。
+    @State private var searchQuery = ""
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -57,7 +59,14 @@ struct RootView: View {
             fold.activate(.library)
         }
         .sheet(isPresented: $showSearch) {
-            SearchView()
+            SearchView(initialText: searchQuery)
+        }
+        // 此刻页的来源胶囊要「去搜这首」：带词弹搜索页。
+        .onReceive(NotificationCenter.default.publisher(for: .trackFerryOpenSearch)) { note in
+            if let query = note.object as? String, !query.isEmpty {
+                searchQuery = query
+                showSearch = true
+            }
         }
         // 桌面小组件 / 灵动岛点进来的跳转：trackferry://now | search | library | home
         .onOpenURL { url in

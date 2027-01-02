@@ -48,4 +48,10 @@ extension Notification.Name {
     static let trackFerrySignedOut = Notification.Name("trackferry.signedOut")
     /// 详情页「回到曲库首页」用：RootView 收到后切到曲库 tab。
     static let trackFerryGotoLibrary = Notification.Name("trackferry.gotoLibrary")
+    /// 批次 13 此刻页底部「来源胶囊」：object 是 `Album`，曲库页收到后弹专辑页。
+    static let trackFerryOpenAlbum = Notification.Name("trackferry.openAlbum")
+    /// 同理：object 是 `Artist`，曲库页收到后弹歌手页。
+    static let trackFerryOpenArtist = Notification.Name("trackferry.openArtist")
+    /// object 是 `String` 搜索词，RootView 收到后弹搜索页（PWA 的 `lookFor` + `navigate({page:'search'})`）。
+    static let trackFerryOpenSearch = Notification.Name("trackferry.openSearch")
 }
