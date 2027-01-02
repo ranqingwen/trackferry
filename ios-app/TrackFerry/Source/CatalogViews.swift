@@ -484,6 +484,7 @@ struct AlbumSongsView: View {
                             Text("暂无专辑简介")
                                 .font(.system(size: 13))
                                 .foregroundStyle(TF.ink3)
+                                .padding(.horizontal, 16)
                         }
                     }
 
@@ -504,13 +505,17 @@ struct AlbumSongsView: View {
                     // 顺序与进度（PWA 的 `RandomRule` 折叠）。
                     progressFold
 
-                    // 音轨排序（PWA 折叠成一颗「音轨 ⌄」胶囊）。
+                    // 排序（PWA 专辑页 `SortChips album noYear`：音轨 / 拼音 A→Z / 拼音 Z→A）。
                     if !selecting {
                         HStack(spacing: 10) {
-                            TFSortMenu(title: trackSortTitle) {
-                                Button { trackSort = .track } label: { Label("音轨", systemImage: trackSort == .track ? "checkmark" : "music.note") }
-                                Button { trackSort = .name } label: { Label("歌名", systemImage: trackSort == .name ? "checkmark" : "textformat") }
-                                Button { trackSort = .duration } label: { Label("时长", systemImage: trackSort == .duration ? "checkmark" : "clock") }
+                            TFSortMenu(title: trackSort.title) {
+                                ForEach(TrackSort.all, id: \.self) { option in
+                                    Button {
+                                        trackSort = option
+                                    } label: {
+                                        Label(option.title, systemImage: trackSort == option ? "checkmark" : option.icon)
+                                    }
+                                }
                             }
                             Spacer(minLength: 0)
                         }
@@ -573,13 +578,14 @@ struct AlbumSongsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(selecting ? "取消" : "选择") {
-                        selecting.toggle()
-                        if !selecting { batch.clear() }
+                    if selecting {
+                        Button("取消") {
+                            selecting = false
+                            batch.clear()
+                        }
+                    } else {
+                        TFBackButton { dismiss() }
                     }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -659,6 +665,11 @@ struct AlbumSongsView: View {
                         Spacer(minLength: 0)
                         Menu {
                     Button {
+                        selecting = true
+                    } label: {
+                        Label("选择歌曲", systemImage: "checkmark.circle")
+                    }
+                    Button {
                         player.play(tracks[0], queue: tracks)
                     } label: {
                         Label("播放整张", systemImage: "play.circle")
@@ -691,14 +702,6 @@ struct AlbumSongsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
-    }
-
-    private var trackSortTitle: String {
-        switch trackSort {
-        case .track: return "音轨"
-        case .name: return "歌名"
-        case .duration: return "时长"
-        }
     }
 
     /// 顺序与进度：折叠起来的随机播放设置（PWA `RandomRule`）。
@@ -841,34 +844,26 @@ struct ArtistSongsView: View {
     @State private var bioLoaded = false
     /// 专辑「查看全部」面板。
     @State private var showAllAlbums = false
-    /// PWA 的分组折叠与排序（0 默认 / 1 名称 / 2 时长；专辑 0 发行 / 1 名称）。
+    /// PWA 的分组折叠与排序。
     @State private var albumsOpen = true
     @State private var songsOpen = true
-    @State private var albumOrder = 0
-    @State private var songOrder = 0
+    /// 专辑排序（PWA AlbumSortChips：发行 ↑ / 发行 ↓ / 专辑名 A→Z / 专辑名 Z→A）。
+    @State private var albumOrder: ArtistAlbumOrder = .old
+    /// 歌曲排序（PWA 歌手页 SortChips：随机 / 发行 ↑ / 发行 ↓ / 拼音 A→Z / 拼音 Z→A）。
+    @State private var songOrder: ArtistSongOrder = .old
+    /// 随机排序的种子：每次点「随机」重新抽一批，同一批播放期间顺序不变。
+    @State private var songSeed = Int.random(in: 0..<1_000_000_000)
 
     private var tracks: [Song] { loaded?.tracks ?? songs }
 
-    /// 排序后的歌曲列表（PWA 歌手页的排序按钮：默认 / 歌名 / 时长）。
+    /// 排序后的歌曲列表（PWA 歌手页的 SortChips：随机 / 发行 ↑ / 发行 ↓ / 拼音 A→Z / 拼音 Z→A）。
     private var orderedTracks: [Song] {
-        switch songOrder {
-        case 1: return tracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case 2: return tracks.sorted { $0.durationMs > $1.durationMs }
-        default: return tracks
-        }
+        songOrder.sorted(tracks, seed: songSeed)
     }
 
-    /// 专辑按发行年（最早在前）或按名称排（PWA 的「发行 ↑ / 名称」）。
+    /// 专辑排序（PWA AlbumSortChips：发行 ↑ / 发行 ↓ / 专辑名 A→Z / 专辑名 Z→A）。
     private var sortedAlbums: [Album] {
-        if albumOrder == 1 {
-            return albums.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        }
-        return albums.sorted { a, b in
-            let ya = a.year ?? 9999
-            let yb = b.year ?? 9999
-            if ya != yb { return ya < yb }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
+        albumOrder.sorted(albums)
     }
 
     private var hit: [Song] {
@@ -927,9 +922,14 @@ struct ArtistSongsView: View {
                         HStack(spacing: 10) {
                             TFFoldHead(title: "专辑", count: albums.count, open: $albumsOpen)
                             Spacer(minLength: 0)
-                            TFSortMenu(title: albumOrder == 0 ? "发行" : "名称") {
-                                Button { albumOrder = 0 } label: { Label("发行", systemImage: albumOrder == 0 ? "checkmark" : "calendar") }
-                                Button { albumOrder = 1 } label: { Label("名称", systemImage: albumOrder == 1 ? "checkmark" : "textformat") }
+                            TFSortMenu(title: albumOrder.title) {
+                                ForEach(ArtistAlbumOrder.allCases, id: \.self) { option in
+                                    Button {
+                                        albumOrder = option
+                                    } label: {
+                                        Label(option.title, systemImage: albumOrder == option ? "checkmark" : option.icon)
+                                    }
+                                }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -953,10 +953,18 @@ struct ArtistSongsView: View {
                     HStack(spacing: 10) {
                         TFFoldHead(title: "歌曲", count: tracks.count, open: $songsOpen)
                         Spacer(minLength: 0)
-                        TFSortMenu(title: songOrder == 0 ? "默认" : (songOrder == 1 ? "歌名" : "时长")) {
-                            Button { songOrder = 0 } label: { Label("默认", systemImage: songOrder == 0 ? "checkmark" : "music.note") }
-                            Button { songOrder = 1 } label: { Label("歌名", systemImage: songOrder == 1 ? "checkmark" : "textformat") }
-                            Button { songOrder = 2 } label: { Label("时长", systemImage: songOrder == 2 ? "checkmark" : "clock") }
+                        TFSortMenu(title: songOrder.title) {
+                            ForEach(ArtistSongOrder.allCases, id: \.self) { option in
+                                Button {
+                                    if option == .random {
+                                        // 再点一次「随机」就重新抽一批（跟 PWA 一样）。
+                                        songSeed = Int.random(in: 0..<1_000_000_000)
+                                    }
+                                    songOrder = option
+                                } label: {
+                                    Label(option.title, systemImage: songOrder == option ? "checkmark" : option.icon)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -1025,22 +1033,13 @@ struct ArtistSongsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(selecting ? "取消" : "选择") {
-                        selecting.toggle()
-                        if !selecting { batch.clear() }
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 14) {
-                        // 原作者 iOS：详情页可以一键回到曲库首页。
-                        Button {
-                            dismiss()
-                            NotificationCenter.default.post(name: .trackFerryGotoLibrary, object: nil)
-                        } label: {
-                            Image(systemName: "books.vertical")
-                                .font(.system(size: 15))
+                    if selecting {
+                        Button("取消") {
+                            selecting = false
+                            batch.clear()
                         }
-                        Button("完成") { dismiss() }
+                    } else {
+                        TFBackButton { dismiss() }
                     }
                 }
             }
@@ -1098,8 +1097,23 @@ struct ArtistSongsView: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
                 if !tracks.isEmpty {
-                    TFGlassButton(icon: "play.fill", title: "播放这个歌手") {
-                        player.play(tracks[0], queue: tracks)
+                    HStack(spacing: 10) {
+                        TFGlassButton(icon: "play.fill", title: "播放这个歌手") {
+                            player.play(tracks[0], queue: tracks)
+                        }
+                        if !selecting {
+                            Button {
+                                selecting = true
+                            } label: {
+                                Text("选择")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(TF.ink2)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 38)
+                                    .tfGlass(corner: 19, stroke: 0.16)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.top, 2)
                 }
@@ -1262,6 +1276,7 @@ struct TFBio: View {
                 .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 16)
     }
 }
 
@@ -1639,19 +1654,178 @@ struct SortChip: View {
 }
 
 
-/// 专辑页音轨排序（原作者 iOS 的「默认曲目排序 / 按歌名排序 / 按时长播放」）。
-enum TrackSort {
-    case track, name, duration
+/// 专辑页排序（PWA 专辑页 `SortChips album noYear`：音轨 / 拼音 A→Z / 拼音 Z→A）。
+enum TrackSort: String, CaseIterable {
+    case track, pinyin, reverse
+
+    static var all: [TrackSort] { [.track, .pinyin, .reverse] }
+
+    var title: String {
+        switch self {
+        case .track: return "音轨"
+        case .pinyin: return "拼音 A→Z"
+        case .reverse: return "拼音 Z→A"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .track: return "music.note"
+        case .pinyin, .reverse: return "textformat"
+        }
+    }
 
     func sorted(_ songs: [Song]) -> [Song] {
         switch self {
         case .track:
             return songs
-        case .name:
-            return songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .duration:
-            return songs.sorted { $0.durationMs > $1.durationMs }
+        case .pinyin:
+            return songs.sorted { TFPinyin.less($0.title, $1.title) }
+        case .reverse:
+            return songs.sorted { TFPinyin.less($1.title, $0.title) }
         }
+    }
+}
+
+/// 歌手页专辑排序（PWA 的 AlbumSortChips：发行 ↑ / 发行 ↓ / 专辑名 A→Z / 专辑名 Z→A）。
+enum ArtistAlbumOrder: String, CaseIterable {
+    case old, new, name, reverse
+
+    var title: String {
+        switch self {
+        case .old: return "发行 ↑"
+        case .new: return "发行 ↓"
+        case .name: return "专辑名 A→Z"
+        case .reverse: return "专辑名 Z→A"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .old, .new: return "calendar"
+        case .name, .reverse: return "textformat"
+        }
+    }
+
+    func sorted(_ albums: [Album]) -> [Album] {
+        switch self {
+        case .old:
+            return albums.sorted { a, b in
+                Self.byYear(a, b, newestFirst: false) ?? TFPinyin.less(a.name, b.name)
+            }
+        case .new:
+            return albums.sorted { a, b in
+                Self.byYear(a, b, newestFirst: true) ?? TFPinyin.less(a.name, b.name)
+            }
+        case .name:
+            return albums.sorted { TFPinyin.less($0.name, $1.name) }
+        case .reverse:
+            return albums.sorted { TFPinyin.less($1.name, $0.name) }
+        }
+    }
+
+    /// 有年份的排前面（发行 ↑ 旧的先，发行 ↓ 新的先），没年份的排后面；同年返回 nil 交给名字比。
+    private static func byYear(_ a: Album, _ b: Album, newestFirst: Bool) -> Bool? {
+        let x = (a.year ?? 0) > 0 ? (a.year ?? 0) : 0
+        let y = (b.year ?? 0) > 0 ? (b.year ?? 0) : 0
+        if x == 0 || y == 0 {
+            if (x == 0) != (y == 0) { return y == 0 }
+            return nil
+        }
+        if x == y { return nil }
+        return newestFirst ? x > y : x < y
+    }
+}
+
+/// 歌手页歌曲排序（PWA 歌手页 `SortChips random defaultChip={false}`：
+/// 随机 / 发行 ↑ / 发行 ↓ / 拼音 A→Z / 拼音 Z→A）。
+enum ArtistSongOrder: String, CaseIterable {
+    case random, old, new, pinyin, reverse
+
+    var title: String {
+        switch self {
+        case .random: return "随机"
+        case .old: return "发行 ↑"
+        case .new: return "发行 ↓"
+        case .pinyin: return "拼音 A→Z"
+        case .reverse: return "拼音 Z→A"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .random: return "shuffle"
+        case .old, .new: return "calendar"
+        case .pinyin, .reverse: return "textformat"
+        }
+    }
+
+    func sorted(_ songs: [Song], seed: Int) -> [Song] {
+        switch self {
+        case .random:
+            return tfDraw(songs, seed: seed)
+        case .old:
+            guard songs.contains(where: { ($0.year ?? 0) > 0 }) else { return songs }
+            return songs.sorted { a, b in
+                Self.byYear(a, b, newestFirst: false) ?? TFPinyin.less(a.title, b.title)
+            }
+        case .new:
+            guard songs.contains(where: { ($0.year ?? 0) > 0 }) else { return songs }
+            return songs.sorted { a, b in
+                Self.byYear(a, b, newestFirst: true) ?? TFPinyin.less(a.title, b.title)
+            }
+        case .pinyin:
+            return songs.sorted { TFPinyin.less($0.title, $1.title) }
+        case .reverse:
+            return songs.sorted { TFPinyin.less($1.title, $0.title) }
+        }
+    }
+
+    /// 有年份的排前面（发行 ↑ 旧的先，发行 ↓ 新的先），没年份的排后面；同年返回 nil 交给标题比。
+    private static func byYear(_ a: Song, _ b: Song, newestFirst: Bool) -> Bool? {
+        let x = (a.year ?? 0) > 0 ? (a.year ?? 0) : 0
+        let y = (b.year ?? 0) > 0 ? (b.year ?? 0) : 0
+        if x == 0 || y == 0 {
+            if (x == 0) != (y == 0) { return y == 0 }
+            return nil
+        }
+        if x == y { return nil }
+        return newestFirst ? x > y : x < y
+    }
+}
+
+/// 带种子的洗牌：跟 PWA `draw` 同一套算法，同一个种子顺序不变，再点「随机」换种子重抽。
+func tfDraw<T>(_ list: [T], seed: Int) -> [T] {
+    var out = list
+    guard out.count > 1 else { return out }
+    var s = UInt32(truncatingIfNeeded: seed)
+    if s == 0 { s = 1 }
+    for i in stride(from: out.count - 1, through: 1, by: -1) {
+        s = s &+ 0x6d2b79f5
+        var t = s
+        t = (t ^ (t >> 15)) &* (t | 1)
+        t ^= t &+ (t ^ (t >> 7)) &* (t | 61)
+        let at = Int((UInt64(t ^ (t >> 14)) * UInt64(i + 1)) >> 32)
+        out.swapAt(i, at)
+    }
+    return out
+}
+
+/// 返回曲库按钮（PWA 的 `Back`：← 曲库）。
+struct TFBackButton: View {
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("曲库")
+                    .font(.system(size: 16, weight: .medium))
+            }
+            .foregroundStyle(TF.ink)
+        }
+        .buttonStyle(.plain)
     }
 }
 

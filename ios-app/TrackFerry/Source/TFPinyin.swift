@@ -52,4 +52,18 @@ enum TFPinyin {
         if full(lower).contains(key) { return true }
         return initials(lower).contains(key)
     }
+
+    /// 按拼音比大小：全拼比较，数字按数值大小（跟 PWA 的 pinyin collator 一样）；
+    /// 全拼相同时退回原文比较，保证顺序稳定。
+    static func compare(_ a: String, _ b: String) -> ComparisonResult {
+        let x = full(a), y = full(b)
+        if x.isEmpty || y.isEmpty || x == y { return a.localizedStandardCompare(b) }
+        let result = x.compare(y, options: [.numeric])
+        return result == .orderedSame ? a.localizedStandardCompare(b) : result
+    }
+
+    /// 拼音升序。
+    static func less(_ a: String, _ b: String) -> Bool {
+        compare(a, b) == .orderedAscending
+    }
 }
