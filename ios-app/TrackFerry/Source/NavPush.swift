@@ -18,6 +18,8 @@ struct TFNavShell<Content: View>: View {
     var body: some View {
         if pushed {
             content()
+                // 批次 30：被推入的页面底部给 Dock 让位，滑到底最后一行不会被底栏 / 迷你播放条挡住。
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: TFInsets.dock) }
                 .navigationBarBackButtonHidden(true)
                 .tfSwipeBack()
                 // 批次 27：推入的详情页往下滑时，底栏照 PWA 一样折叠。
@@ -128,6 +130,8 @@ struct TFSubPage<Content: View, Trailing: View>: View {
             content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // 批次 30：设置子页底部同样给 Dock 留空（List / ScrollView 最后一行能滑到 Dock 上面）。
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: TFInsets.dock) }
         .tfNavHidden()
         .tfSwipeBack()
         .tfFoldProbe()
@@ -152,13 +156,42 @@ private struct TFNavTarget<I, D: View>: View {
     }
 }
 
+/// 底部给 Dock 让出的高度：展开 62 + 底距 6 + 迷你播放条 56 + 间距 8 = 132，再留 8 余量。
+enum TFInsets {
+    static let dock: CGFloat = 140
+}
+
 /// 找到所在的 `UINavigationController`，把右滑返回手势的 delegate 接过来，只要求「栈里多于一层」。
+///
+/// 批次 30：以前这里是个单例、只有一个 `weak nav`，而四个页签的 NavigationStack 常驻叠在一起，
+/// 每个页面上的 Probe 都会去写同一个 `nav` —— 最后挂上去的往往是别的页签的栈（只有一层），
+/// 于是右滑返回时 `shouldBegin` 返回 false，只能点左上角按钮。现在每个 nav 一个 delegate。
 final class TFNavPopDelegate: NSObject, UIGestureRecognizerDelegate {
-    static let shared = TFNavPopDelegate()
-    weak var nav: UINavigationController?
+
+    private static var delegates: [ObjectIdentifier: TFNavPopDelegate] = [:]
+    private static let lock = NSLock()
+
+    private weak var nav: UINavigationController?
+
+    static func attach(to nav: UINavigationController) {
+        let key = ObjectIdentifier(nav)
+        lock.lock()
+        let delegate: TFNavPopDelegate
+        if let existing = delegates[key] {
+            delegate = existing
+        } else {
+            delegate = TFNavPopDelegate()
+            delegates[key] = delegate
+        }
+        delegate.nav = nav
+        lock.unlock()
+        nav.interactivePopGestureRecognizer?.delegate = delegate
+        nav.interactivePopGestureRecognizer?.isEnabled = true
+    }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        (nav?.viewControllers.count ?? 0) > 1
+        guard let nav else { return false }
+        return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
     }
 }
 
@@ -166,6 +199,10 @@ struct TFNavGestureEnabler: UIViewControllerRepresentable {
     final class Probe: UIViewController {
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
+            attach()
+        }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
             attach()
         }
         override func viewDidAppear(_ animated: Bool) {
@@ -176,9 +213,7 @@ struct TFNavGestureEnabler: UIViewControllerRepresentable {
             var vc: UIViewController? = self
             while let cur = vc {
                 if let nav = cur.navigationController {
-                    TFNavPopDelegate.shared.nav = nav
-                    nav.interactivePopGestureRecognizer?.delegate = TFNavPopDelegate.shared
-                    nav.interactivePopGestureRecognizer?.isEnabled = true
+                    TFNavPopDelegate.attach(to: nav)
                     break
                 }
                 vc = cur.parent

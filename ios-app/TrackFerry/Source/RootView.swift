@@ -28,17 +28,22 @@ struct RootView: View {
                 .allowsHitTesting(tab == .home)
                 .accessibilityHidden(tab != .home)
 
+                // 批次 30：曲库 / 歌单 / 更多 主界面支持左右滑动切换页签（跟 PWA 在这些主界面左右滑一致）。
+                // 此刻页不挂：它的舞台本来就是横向分页（封面 ↔ 歌词）。
                 LibraryView(onOpenSearch: { openSearch() })
+                    .simultaneousGesture(tabSwipe)
                     .opacity(tab == .library ? 1 : 0)
                     .allowsHitTesting(tab == .library)
                     .accessibilityHidden(tab != .library)
 
                 PlaylistsView()
+                    .simultaneousGesture(tabSwipe)
                     .opacity(tab == .playlists ? 1 : 0)
                     .allowsHitTesting(tab == .playlists)
                     .accessibilityHidden(tab != .playlists)
 
                 MoreView()
+                    .simultaneousGesture(tabSwipe)
                     .opacity(tab == .more ? 1 : 0)
                     .allowsHitTesting(tab == .more)
                     .accessibilityHidden(tab != .more)
@@ -97,6 +102,24 @@ struct RootView: View {
             default: break
             }
         }
+    }
+
+    /// 主界面左右滑动切页签：横向位移明显大于纵向、够远才切，避免和上下滚动打架。
+    private var tabSwipe: some Gesture {
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+            .onEnded { value in
+                guard !showSearch else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) >= 72, abs(dx) > abs(dy) * 1.6 else { return }
+                let all = TFDockTab.allCases
+                guard let index = all.firstIndex(of: tab) else { return }
+                let target = dx < 0 ? index + 1 : index - 1
+                guard all.indices.contains(target) else { return }
+                withAnimation(.easeOut(duration: 0.22)) {
+                    tab = all[target]
+                }
+            }
     }
 
     /// 打开整页搜索；带词时填进去并直接在线搜（PWA 的 `lookFor`）。

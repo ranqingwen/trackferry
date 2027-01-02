@@ -525,6 +525,7 @@ struct LibraryView: View {
             let (s, sh, missing) = try await (statusTask, shelfTask, lackTask)
             cache.adopt(status: s.library, sources: s.use, shelf: sh, lack: missing.count,
                         foldersReady: s.foldersEnabled == true && s.foldersAvailable == true)
+            prefetchCovers(sh)
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             if let apiError = error as? APIError, case .unauthorized = apiError {
@@ -534,6 +535,25 @@ struct LibraryView: View {
         }
         isLoading = false
         await loadAllSongs()
+    }
+
+    /// 曲库首页的封面先在后台拉进缓存：专辑墙、新到的专辑、歌手头像，滑过去就有图，不闪空白。
+    private func prefetchCovers(_ shelf: Shelf?) {
+        guard let shelf else { return }
+        var urls: [URL] = []
+        let albums = (shelf.wall ?? []) + Array((shelf.newest ?? []).prefix(6))
+        for album in albums {
+            let id = album.cover ?? album.id
+            if !id.isEmpty, let url = try? APIClient.shared.coverURL(id: id, size: .medium) {
+                urls.append(url)
+            }
+        }
+        for artist in (shelf.artists ?? []).prefix(12) {
+            if let id = artist.cover, !id.isEmpty, let url = try? APIClient.shared.coverURL(id: id, size: .medium) {
+                urls.append(url)
+            }
+        }
+        TFCoverCache.shared.prefetch(urls)
     }
 
     /// 曲库随机歌曲：取曲库曲目（最多 4 页）打乱后整队播放。
@@ -619,6 +639,10 @@ struct WallStage: View {
     private static let tile: CGFloat = 110
     private static let gap: CGFloat = 14
 
+    /// 封面图预载好再交给漂移行：漂移行里不放带 `.task` 的视图，
+    /// 免得每帧重算时封面反复进入加载态（批次 30：以前会闪白/空白、看着还不流畅）。
+    @State private var covers: [String: UIImage] = [:]
+
     /// 第 r 行放第 r、r+3、r+6… 张。
     private func row(_ index: Int) -> [Album] {
         var out: [Album] = []
@@ -628,6 +652,12 @@ struct WallStage: View {
             offset += 3
         }
         return out
+    }
+
+    private func coverKey(_ album: Album) -> String { album.cover ?? album.id }
+
+    private var wallKey: String {
+        albums.map { "\($0.id)|\(coverKey($0))" }.joined(separator: ",")
     }
 
     var body: some View {
@@ -641,6 +671,7 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: false,
+                    covers: covers,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -648,6 +679,7 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: true,
+                    covers: covers,
                     onOpen: onOpen
                 )
                 WallDriftRow(
@@ -655,6 +687,7 @@ struct WallStage: View {
                     size: Self.tile,
                     gap: Self.gap,
                     reverse: false,
+                    covers: covers,
                     onOpen: onOpen
                 )
             }
@@ -664,6 +697,31 @@ struct WallStage: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
+        .task(id: wallKey) { await loadCovers() }
+    }
+
+    private func loadCovers() async {
+        let ids = Array(Set(albums.map { coverKey($0) }))
+        var loaded: [String: UIImage] = [:]
+        for id in ids {
+            if let hit = TFCoverCache.shared.cached(id: id, size: .medium) { loaded[id] = hit }
+        }
+        covers = loaded
+        let missing = ids.filter { loaded[$0] == nil }
+        guard !missing.isEmpty else { return }
+        await withTaskGroup(of: (String, UIImage?).self) { group in
+            for id in missing {
+                group.addTask {
+                    guard let url = try? APIClient.shared.coverURL(id: id, size: .medium) else { return (id, nil) }
+                    let image = await TFCoverCache.shared.load(url)
+                    return (id, image)
+                }
+            }
+            for await (id, image) in group {
+                if let image { loaded[id] = image }
+            }
+        }
+        covers = loaded
     }
 }
 
@@ -674,12 +732,15 @@ struct WallStage: View {
 /// 跟 PWA 的 `.wall-row` 一样：同一排封面摆两遍，漂过一遍的宽度就接回开头，看不出接缝；
 /// 一排有几张就漂几秒一张（`len * 6s`），奇偶行方向相反。用 `TimelineView(.animation)`
 /// 按真实时间取相位，所以一直连续滚动，跟渲染、手势都无关（PWA 手机端本来也没有暂停）。
+///
+/// 批次 30：格子只画预载好的 `UIImage`（不再挂 `.task` 拉图），每帧重算也不会有封面加载/闪白。
 struct WallDriftRow: View {
 
     let albums: [Album]
     let size: CGFloat
     let gap: CGFloat
     let reverse: Bool
+    let covers: [String: UIImage]
     let onOpen: (Album) -> Void
 
     /// 一排的宽度：摆两遍，漂过一份就接回开头。
@@ -714,12 +775,25 @@ struct WallDriftRow: View {
     }
 
     private func tile(_ album: Album) -> some View {
-        Button {
+        let image = covers[album.cover ?? album.id]
+        return Button {
             onOpen(album)
         } label: {
-            CoverImage(id: album.cover ?? album.id, size: .medium, corner: 4)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            ZStack {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(TF.ink.opacity(0.08))
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.caption)
+                        .foregroundStyle(TF.ink3)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .buttonStyle(.plain)
     }

@@ -99,18 +99,26 @@ func tfTechLine(_ song: Song) -> String {
 
 // MARK: - 封面
 
-/// 封面图的内存缓存：同一张封面只下载一次。
+/// 封面缓存：内存 + 磁盘两级，同一张封面只下一次。
 ///
-/// 曲库页、歌单页每次进去都要重画一遍封面墙，没有缓存的话每次都重新下载一遍，
-/// 页面就一直转圈。
+/// 批次 30：之前只有一块 `NSCache`（600 张上限），一滚就挤掉、每次进页面都重新下，
+/// 看着就是「每次打开都重新加载封面」，还会闪占位图。现在内存放最近看过的，
+/// 磁盘（Caches/TrackFerryCovers）放所有下载过的，重开 App 也还在；
+/// 同一个 URL 的并发请求合并成一次，格子进进出出不会取消/重下。
 final class TFCoverCache {
 
     static let shared = TFCoverCache()
 
     private let store = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var running: [String: Task<UIImage?, Never>] = [:]
+    private let folder: URL? = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("TrackFerryCovers", isDirectory: true)
 
     private init() {
-        store.countLimit = 600
+        store.countLimit = 2000
+        store.totalCostLimit = 180 * 1024 * 1024
     }
 
     func image(for url: URL) -> UIImage? {
@@ -118,7 +126,95 @@ final class TFCoverCache {
     }
 
     func put(_ image: UIImage, for url: URL) {
-        store.setObject(image, forKey: url.absoluteString as NSString)
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        let cost = max(Int(pixels * 4), 1)
+        store.setObject(image, forKey: url.absoluteString as NSString, cost: cost)
+    }
+
+    /// 同步查内存缓存（给 CoverImage 建 State 时用，命中就根本不经过占位图）。
+    func cached(id: String?, size: CoverSize = .medium) -> UIImage? {
+        guard let id, !id.isEmpty,
+              let url = try? APIClient.shared.coverURL(id: id, size: size) else { return nil }
+        return image(for: url)
+    }
+
+    /// 取一张封面：内存 → 磁盘 → 网络。不取消、不重复下。
+    func load(_ url: URL) async -> UIImage? {
+        if let hit = image(for: url) { return hit }
+        let key = url.absoluteString
+        lock.lock()
+        if let sitting = running[key] {
+            lock.unlock()
+            return await sitting.value
+        }
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            guard let self else { return nil }
+            let result = await self.loadUncached(url)
+            self.lock.lock()
+            self.running.removeValue(forKey: key)
+            self.lock.unlock()
+            return result
+        }
+        running[key] = task
+        lock.unlock()
+        return await task.value
+    }
+
+    /// 预取一批封面（专辑墙 / 新到的专辑 / 歌手），后台慢慢拉，等滑到那里已经在缓存里了。
+    func prefetch(_ urls: [URL]) {
+        for url in urls where image(for: url) == nil {
+            Task { [weak self] in _ = await self?.load(url) }
+        }
+    }
+
+    private func loadUncached(_ url: URL) async -> UIImage? {
+        if let hit = image(for: url) { return hit }
+        if let cached = readDisk(url) {
+            put(cached, for: url)
+            return cached
+        }
+        guard let data = await fetchData(url), let loaded = UIImage(data: data) else { return nil }
+        put(loaded, for: url)
+        writeDisk(data, for: url)
+        return loaded
+    }
+
+    private func fetchData(_ url: URL) async -> Data? {
+        var request = URLRequest(url: url)
+        for (field, value) in APIClient.shared.authHeaders {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        request.timeoutInterval = 30
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              !data.isEmpty else { return nil }
+        return data
+    }
+
+    // MARK: 磁盘缓存
+
+    private func fileName(_ key: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16) + "-" + String(key.utf8.count)
+    }
+
+    private func readDisk(_ url: URL) -> UIImage? {
+        guard let folder else { return nil }
+        let file = folder.appendingPathComponent(fileName(url.absoluteString))
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private func writeDisk(_ data: Data, for url: URL) {
+        guard let folder else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(fileName(url.absoluteString))
+        try? data.write(to: file, options: .atomic)
     }
 }
 
@@ -129,25 +225,80 @@ final class TFCoverCache {
 ///
 /// `find` 是「自己没有封面时让服务端给一张」用的（歌名 + 歌手）；
 /// 平台把封面给成一整条 http 地址时，`coverURL` 会自己把它编成 `net-…`。
+///
+/// 批次 30：
+/// - 默认裁成正方形（PWA `.cover { aspect-ratio: 1; object-fit: cover }`）：
+///   以前非方封面会把格子撑高 / 溢出（例如竖版或横版专辑图）；
+/// - 建视图时先同步取内存缓存，命中就不闪占位图；已经画好的同一张不再重拉。
 struct CoverImage: View {
 
     let id: String?
     var size: CoverSize = .medium
     var corner: CGFloat = 10
     var find: (title: String, artist: String)? = nil
+    /// 说法的横幅大图之类的非方图传 false；其余一律裁成正方形。
+    var square: Bool = true
 
     @State private var image: UIImage?
+    /// 当前 `image` 对应的是哪个 key：换了封面而新图还没到时不显示旧图。
+    @State private var loadedKey: String = ""
+
+    init(id: String?, size: CoverSize = .medium, corner: CGFloat = 10,
+         find: (title: String, artist: String)? = nil, square: Bool = true) {
+        self.id = id
+        self.size = size
+        self.corner = corner
+        self.find = find
+        self.square = square
+        let k = Self.cacheKey(id: id, find: find, size: size)
+        var first: UIImage?
+        for url in Self.candidateURLs(id: id, find: find, size: size) {
+            if let hit = TFCoverCache.shared.image(for: url) { first = hit; break }
+        }
+        _image = State(initialValue: first)
+        _loadedKey = State(initialValue: first == nil ? "" : k)
+    }
 
     /// 换图才重拉：编号变了，或者要找的那首歌变了。
     private var key: String {
+        Self.cacheKey(id: id, find: find, size: size)
+    }
+
+    private static func cacheKey(id: String?, find: (title: String, artist: String)?, size: CoverSize) -> String {
         [id ?? "", find?.title ?? "", find?.artist ?? "", size.rawValue].joined(separator: "|")
     }
 
+    private static func candidateURLs(id: String?, find: (title: String, artist: String)?, size: CoverSize) -> [URL] {
+        var out: [URL] = []
+        if let id, !id.isEmpty, let url = try? APIClient.shared.coverURL(id: id, size: size) {
+            out.append(url)
+        }
+        // 自己没有封面：让服务端按歌名歌手给一张（不现去线上找，列表里不能每首都问）。
+        if let find, let url = try? APIClient.shared.coverFindURL(title: find.title, artist: find.artist, size: size, quick: true) {
+            out.append(url)
+        }
+        return out
+    }
+
     var body: some View {
+        Group {
+            if square {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { art }
+            } else {
+                art
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: key) { await load() }
+    }
+
+    private var art: some View {
         ZStack {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(TF.ink.opacity(0.08))
-            if let image {
+            if let image, loadedKey == key {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -157,35 +308,29 @@ struct CoverImage: View {
                     .foregroundStyle(TF.ink3)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .task(id: key) {
-            await load()
-        }
     }
 
     private func load() async {
-        image = nil
-        if let id, !id.isEmpty, let url = try? APIClient.shared.coverURL(id: id, size: size) {
-            if let cached = TFCoverCache.shared.image(for: url) { image = cached; return }
-            if let loaded = await fetch(url) { image = loaded; return }
+        // 这张已经画好了，`.task` 重跑也不用再来一遍。
+        if loadedKey == key, image != nil { return }
+        let urls = Self.candidateURLs(id: id, find: find, size: size)
+        // 内存里有的同步就能画，不经过占位图（不闪）。
+        for url in urls {
+            if let hit = TFCoverCache.shared.image(for: url) {
+                image = hit
+                loadedKey = key
+                return
+            }
         }
-        // 自己没有封面：让服务端按歌名歌手给一张（不现去线上找，列表里不能每首都问）。
-        if let find, let url = try? APIClient.shared.coverFindURL(title: find.title, artist: find.artist, size: size, quick: true) {
-            if let cached = TFCoverCache.shared.image(for: url) { image = cached; return }
-            if let loaded = await fetch(url) { image = loaded; return }
+        if loadedKey != key { image = nil }
+        for url in urls {
+            if let loaded = await TFCoverCache.shared.load(url) {
+                if Task.isCancelled { return }
+                image = loaded
+                loadedKey = key
+                return
+            }
         }
-    }
-
-    private func fetch(_ url: URL) async -> UIImage? {
-        var request = URLRequest(url: url)
-        for (field, value) in APIClient.shared.authHeaders {
-            request.setValue(value, forHTTPHeaderField: field)
-        }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let loaded = UIImage(data: data), !Task.isCancelled else { return nil }
-        TFCoverCache.shared.put(loaded, for: url)
-        return loaded
     }
 }
 

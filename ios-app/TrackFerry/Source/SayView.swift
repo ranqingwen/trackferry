@@ -168,7 +168,7 @@ struct SayView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
                 if let song = way.song, let cover = song.cover {
-                    CoverImage(id: cover, size: .large, corner: 18)
+                    CoverImage(id: cover, size: .large, corner: 18, square: false)
                         .frame(maxWidth: .infinity)
                         .frame(height: 360)
                         .overlay(

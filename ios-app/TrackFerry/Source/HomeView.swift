@@ -401,16 +401,17 @@ struct HomeView: View {
     /// 分页 0：大封面 + 当前句（双语时原文 / 译文两排）。
     private func coverPage(_ song: Song) -> some View {
         GeometryReader { geo in
-            // 批次 28：封面放大、不要圆角（原始方角）；歌词往下挪一点。
+            // 批次 30：封面放大，圆角改回和专辑页一样（10）；歌词往下挪一点。
             let side = min(max(geo.size.width - 24, 190), min(geo.size.height * 0.76, 430))
             VStack(spacing: 0) {
                 CoverImage(
                     id: song.cover ?? song.albumId,
                     size: .large,
-                    corner: 0,
+                    corner: 10,
                     find: (song.title, song.artist)
                 )
                 .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .shadow(color: .black.opacity(0.38), radius: 20, x: 0, y: 10)
                 .overlay(alignment: .topTrailing) {
                     acts

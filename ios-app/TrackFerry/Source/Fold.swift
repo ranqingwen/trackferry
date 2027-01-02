@@ -50,15 +50,35 @@ final class FoldCenter: ObservableObject {
     }
 
     /// 每页滚动偏移回报（minY：0 = 顶部，往下滚为负）。
-    func report(_ tab: TFDockTab, minY: CGFloat) {
+    ///
+    /// 批次 30：底部橡皮筋回弹时 offset 会超过内容底边、再弹回来（d 为负），
+    /// 以前会误当成「往回滚」把折叠又展开（滑到底界面弹一下）。现在按内容高度与
+    /// 视口高度把偏移夹在 [0, maxY]，回弹段 d 恒为 0，不会误触发。
+    func report(_ tab: TFDockTab, minY: CGFloat, contentHeight: CGFloat = 0, viewport: CGFloat = 0) {
         guard tab == activeTab else { return }
-        feed("tab-\(tab.rawValue)", y: -minY, allowFold: tab != .home && !searchOpen)
+        var y = -minY
+        if contentHeight > 0, viewport > 0 {
+            y = min(max(0, y), max(0, contentHeight - viewport))
+        }
+        feed("tab-\(tab.rawValue)", y: y, allowFold: tab != .home && !searchOpen)
     }
 
     /// 被推入的详情页滚动偏移回报（contentOffset.y，已加上顶部内边距）。
     /// 不管当前停在哪个页签（从搜索里推出来的详情页也可能压在此刻页上面），都按 PWA 一样可折叠。
-    func reportPush(_ key: String, y: CGFloat) {
-        feed("push-\(key)", y: y, allowFold: true)
+    ///
+    /// `active`：当前是不是手指拖动 / 惯性减速（UIScrollView 的 isDragging || isDecelerating）。
+    /// 不是就不累计，只把基准挪过去并清掉这轮累计 —— 对应 PWA 的 `scrollend` 归零 run。
+    func reportPush(_ key: String, y raw: CGFloat, active: Bool = true) {
+        let k = "push-\(key)"
+        let y = max(0, raw)
+        guard active else {
+            if k == lastKey {
+                lastY = y
+                run = 0
+            }
+            return
+        }
+        feed(k, y: y, allowFold: true)
     }
 
     private func feed(_ key: String, y raw: CGFloat, allowFold: Bool) {
@@ -107,8 +127,13 @@ final class FoldCenter: ObservableObject {
 
 /// 挂在页签页 ScrollView 上的滚动偏移回报。
 private struct ScrollFoldKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    static var defaultValue: ScrollFoldMetrics = ScrollFoldMetrics(minY: 0, height: 0)
+    static func reduce(value: inout ScrollFoldMetrics, nextValue: () -> ScrollFoldMetrics) { value = nextValue() }
+}
+
+struct ScrollFoldMetrics: Equatable {
+    var minY: CGFloat
+    var height: CGFloat
 }
 
 struct ScrollFoldTracker: ViewModifier {
@@ -119,11 +144,16 @@ struct ScrollFoldTracker: ViewModifier {
         content
             .background(
                 GeometryReader { g in
-                    Color.clear.preference(key: ScrollFoldKey.self,
-                                           value: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY)
+                    Color.clear.preference(
+                        key: ScrollFoldKey.self,
+                        value: ScrollFoldMetrics(
+                            minY: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY,
+                            height: g.size.height
+                        )
+                    )
                 }
             )
-            .onPreferenceChange(ScrollFoldKey.self) { fold.report(tab, minY: $0) }
+            .onPreferenceChange(ScrollFoldKey.self) { fold.report(tab, minY: $0.minY, contentHeight: $0.height) }
     }
 }
 
@@ -135,26 +165,33 @@ struct FoldedScroll<Content: View>: View {
     @EnvironmentObject private var fold: FoldCenter
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                content()
-                    // 滚动回报必须挂在滚动内容里：挂在 ScrollView 自身上时，
-                    // 它自己的坐标系里永远是 0，滚多少都不会折（批次 15 修）。
-                    .background(
-                        GeometryReader { g in
-                            Color.clear.preference(
-                                key: ScrollFoldKey.self,
-                                value: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY
-                            )
-                        }
-                    )
-            }
-            .coordinateSpace(name: "tf-fold-\(tab.rawValue)")
-            .onPreferenceChange(ScrollFoldKey.self) { fold.report(tab, minY: $0) }
-            .onChange(of: fold.scrollTopTick) { _ in
-                guard fold.scrollTopTick > 0 else { return }
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    proxy.scrollTo(TFScrollTopAnchor.id, anchor: .top)
+        GeometryReader { outer in
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    content()
+                        // 滚动回报必须挂在滚动内容里：挂在 ScrollView 自身上时，
+                        // 它自己的坐标系里永远是 0，滚多少都不会折（批次 15 修）。
+                        .background(
+                            GeometryReader { g in
+                                Color.clear.preference(
+                                    key: ScrollFoldKey.self,
+                                    value: ScrollFoldMetrics(
+                                        minY: g.frame(in: .named("tf-fold-\(tab.rawValue)")).minY,
+                                        height: g.size.height
+                                    )
+                                )
+                            }
+                        )
+                }
+                .coordinateSpace(name: "tf-fold-\(tab.rawValue)")
+                .onPreferenceChange(ScrollFoldKey.self) { m in
+                    fold.report(tab, minY: m.minY, contentHeight: m.height, viewport: outer.size.height)
+                }
+                .onChange(of: fold.scrollTopTick) { _ in
+                    guard fold.scrollTopTick > 0 else { return }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                        proxy.scrollTo(TFScrollTopAnchor.id, anchor: .top)
+                    }
                 }
             }
         }
@@ -252,9 +289,16 @@ final class TFScrollFoldProbeView: UIView {
         target = sv
         let k = key
         obs = sv.observe(\.contentOffset, options: [.new]) { v, _ in
-            let raw = v.contentOffset.y + v.adjustedContentInset.top
+            // 批次 30：
+            // - 只在手指拖动 / 惯性减速时算滚动；布局变化、程序滚动（返回顶部）不算；
+            // - 把偏移夹在内容范围内：滑到底的橡皮筋回弹（offset 超过底边再弹回）不会再被当成
+            //   往回滚 24pt 而把折叠展开（PWA 里 scrollY 本身就不会超过底边）。
+            let active = v.isDragging || v.isDecelerating
+            let inset = v.adjustedContentInset
+            let maxY = max(0, v.contentSize.height + inset.top + inset.bottom - v.bounds.height)
+            let raw = min(max(0, v.contentOffset.y + inset.top), maxY)
             Task { @MainActor in
-                FoldCenter.shared.reportPush(k, y: raw)
+                FoldCenter.shared.reportPush(k, y: raw, active: active)
             }
         }
     }
