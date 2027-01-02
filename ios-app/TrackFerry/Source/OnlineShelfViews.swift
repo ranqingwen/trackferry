@@ -682,8 +682,8 @@ struct OnlineAlbumView: View {
             .padding(.horizontal, 16)
 
             LazyVStack(spacing: 0) {
-                ForEach(orderedSongs) { row in
-                    songRow(row)
+                ForEach(orderedSongs.indices, id: \.self) { index in
+                    songRow(orderedSongs[index], index: index)
                 }
             }
 
@@ -697,17 +697,17 @@ struct OnlineAlbumView: View {
         }
     }
 
-    private func songRow(_ row: ORow) -> some View {
+    private func songRow(_ row: ORow, index: Int) -> some View {
         let current = player.currentOnlineKey != nil && player.currentOnlineKey == row.key
+        let track = row.track ?? 0
         return Button {
             play(row)
         } label: {
             // 批次 37：顶部对齐，歌名第一行跟序号 / 右侧波形上下对齐。
+            // 批次 39：专辑页行首只显示音轨号、不放封面；平台没给曲序（QQ 专辑 track 恒 0）
+            // 就按专辑顺序从 1 数 —— 跟本地专辑 song.trackNo ?? index + 1 一个规矩。
             HStack(alignment: .top, spacing: 12) {
-                // 批次 36：没有曲序的行也占住序号列；正在播放的右侧也占同样宽，跟未播放行左右对齐。
-                TrackNumberLabel(number: (row.track ?? 0) > 0 ? row.track : nil)
-                CoverImage(id: row.cover, size: .small, corner: 8)
-                    .frame(width: 44, height: 44)
+                TrackNumberLabel(number: track > 0 ? track : index + 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.title)
                         .font(.system(size: 15, weight: .medium))
