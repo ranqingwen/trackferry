@@ -103,6 +103,11 @@ struct AnnounceView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    TFBackButton(title: "更多") {
+                        recorder.discard()
+                        dismiss()
+                    }
+                    TFPageTitle(text: "传声")
                     if isLoading && targets == nil {
                         ProgressView("正在读音箱…")
                             .tint(TF.ink)
@@ -133,16 +138,8 @@ struct AnnounceView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationTitle("传声")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") {
-                        recorder.discard()
-                        dismiss()
-                    }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task { await load() }
             .onDisappear {
                 pollTask?.cancel()

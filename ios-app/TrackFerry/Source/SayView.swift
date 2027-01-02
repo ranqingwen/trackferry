@@ -117,6 +117,8 @@ struct SayView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    TFBackButton(title: "更多") { dismiss() }
+                    TFPageTitle(text: "怎么说")
                     if let way = currentWay {
                         hero(way)
                     }
@@ -139,12 +141,8 @@ struct SayView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task {
                 await store.load()
                 if guide == nil {

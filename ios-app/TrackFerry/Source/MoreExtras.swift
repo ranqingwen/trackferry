@@ -138,7 +138,9 @@ struct PlayerSettingsView: View {
 
     var body: some View {
         TFNavShell(pushed: pushed) {
-            List {
+            VStack(alignment: .leading, spacing: 0) {
+                TFPageHeader(title: "播放设置", backTitle: "更多") { dismiss() }
+                List {
                 Section("睡眠定时") {
                     if timer.isOn {
                         HStack {
@@ -183,13 +185,9 @@ struct PlayerSettingsView: View {
                     .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("播放设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
             }
+            .tfNavHidden()
+            .tfSwipeBack()
         }
         .tfScheme()
     }
@@ -206,7 +204,9 @@ struct SoundSettingsView: View {
 
     var body: some View {
         TFNavShell(pushed: pushed) {
-            List {
+            VStack(alignment: .leading, spacing: 0) {
+                TFPageHeader(title: "音质与音效", backTitle: "更多") { dismiss() }
+                List {
                 Section {
                     ForEach(StreamQuality.allCases, id: \.self) { item in
                         Button {
@@ -229,13 +229,9 @@ struct SoundSettingsView: View {
                     Text("原文件最好听，也最费流量；选了转码档，下一首开始按这个码率放。")
                 }
             }
-            .navigationTitle("音质与音效")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
             }
+            .tfNavHidden()
+            .tfSwipeBack()
         }
         .tfScheme()
     }
@@ -262,7 +258,14 @@ struct HistoryView: View {
 
     var body: some View {
         TFNavShell(pushed: pushed) {
-            List {
+            VStack(alignment: .leading, spacing: 0) {
+                TFPageHeader(title: "最近播放", backTitle: "更多", onBack: { dismiss() }) {
+                    Button("清空") { confirmClear = true }
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(store.items.isEmpty ? TF.ink3 : TF.ink2)
+                        .disabled(store.items.isEmpty)
+                }
+                List {
                 if store.items.isEmpty {
                     Text("这台设备上还没有听过歌。")
                         .font(.system(size: 14))
@@ -275,17 +278,9 @@ struct HistoryView: View {
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("最近播放")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("清空") { confirmClear = true }
-                        .disabled(store.items.isEmpty)
-                }
             }
+            .tfNavHidden()
+            .tfSwipeBack()
             .confirmationDialog("清空最近播放？", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("清空", role: .destructive) { store.clear() }
                 Button("取消", role: .cancel) {}
@@ -311,7 +306,9 @@ struct AboutView: View {
 
     var body: some View {
         TFNavShell(pushed: pushed) {
-            List {
+            VStack(alignment: .leading, spacing: 0) {
+                TFPageHeader(title: "关于", backTitle: "更多") { dismiss() }
+                List {
                 Section("这台设备") {
                     LabeledContent("TrackFerry", value: appVersion)
                 }
@@ -320,13 +317,9 @@ struct AboutView: View {
                     LabeledContent("版本", value: serverVersion ?? "还没问到")
                 }
             }
-            .navigationTitle("关于")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
             }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task {
                 if let ping = try? await APIClient.shared.ping() {
                     serverVersion = ping.version

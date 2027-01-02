@@ -37,6 +37,7 @@ struct TvCastView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TFBackButton(title: "更多") { dismiss() }
                     header
 
                     Text("打开电视上的 TrackFerry，选择服务器后输入屏幕上的配对码。")
@@ -71,12 +72,8 @@ struct TvCastView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task { await reload() }
             .refreshable { await reload() }
         }
@@ -503,6 +500,8 @@ struct TvRemoteView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TFBackButton(title: "更多") { dismiss() }
+                    TFPageTitle(text: device.name)
                     if let playback {
                         nowPlaying(playback)
                         controls(playback)
@@ -552,13 +551,8 @@ struct TvRemoteView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationTitle(device.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task { await load() }
             .refreshable { await load() }
         }

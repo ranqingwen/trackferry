@@ -107,6 +107,7 @@ struct OnlineView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    TFBackButton(title: "更多") { dismiss() }
                     TFPageTitle(text: "在线音源")
 
                     TFSearchField(placeholder: "搜线上歌名、歌手", text: $keyword) {
@@ -149,12 +150,8 @@ struct OnlineView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
         }
         .tfScheme()
     }

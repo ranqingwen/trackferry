@@ -324,6 +324,7 @@ struct SettingsView: View {
                     .ignoresSafeArea()
             )
             .toolbar(.hidden, for: .navigationBar)
+            .tfSwipeBack()
         }
         .tfScheme()
         .task {

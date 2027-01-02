@@ -101,7 +101,7 @@ struct FoldersView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
+                    TFBackButton(title: "曲库") { dismiss() }
                 }
             }
         }

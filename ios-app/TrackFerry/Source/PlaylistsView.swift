@@ -497,11 +497,6 @@ struct PlaylistDetailView: View {
     @State private var editError: String?
     @State private var isSaving = false
 
-    /// 批次 14：顺序与进度（PWA 歌单页 `playlist-random-rule`）。
-    @State private var showProgress = false
-    @State private var randomExcluded = false
-    @State private var byTitle = false
-    @State private var ruleBusy = false
 
     /// 能播的条目，连着它在歌单里的位次和引用，点哪一首就从哪一首起放。
     private struct Playable: Identifiable {
@@ -567,8 +562,6 @@ struct PlaylistDetailView: View {
                             resumeLine(resume)
                         }
 
-
-                        progressFold
 
                         if let editError, !showRename {
                             Text(editError)
@@ -735,152 +728,6 @@ struct PlaylistDetailView: View {
         .padding(.horizontal, 16)
     }
 
-    @ViewBuilder
-    private func acts(_ detail: PlaylistDetail) -> some View {
-        HStack(spacing: 14) {
-            if detail.isLocal, canManage {
-                Button {
-                    newName = detail.name
-                    editError = nil
-                    showRename = true
-                } label: {
-                    Text("重命名")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink2)
-                }
-                .buttonStyle(.plain)
-            }
-            if (detail.isLocal || detail.deletable == true), canManage {
-                Button {
-                    editError = nil
-                    showDelete = true
-                } label: {
-                    Text("删除歌单")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.bad)
-                }
-                .buttonStyle(.plain)
-            }
-            if let managers = detail.managers, !managers.isEmpty {
-                Text("由 \(managers.map(\.name).joined(separator: "、")) 管理")
-                    .font(.system(size: 12))
-                    .foregroundStyle(TF.ink3)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-    }
-
-    // MARK: 播放
-
-    // MARK: 顺序与进度
-
-    private var progressFold: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showProgress.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(TF.ink3)
-                        .rotationEffect(.degrees(showProgress ? 90 : 0))
-                    Text("顺序与进度")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(TF.ink2)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if showProgress {
-                VStack(spacing: 0) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("其中的曲目不参与音乐随机")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            Text("适合故事、有声书等歌单。主动播放这个歌单照常。")
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.ink3)
-                        }
-                        Spacer(minLength: 8)
-                        Toggle("", isOn: Binding(
-                            get: { randomExcluded },
-                            set: { next in setExcluded(next) }
-                        ))
-                        .labelsHidden()
-                        .tint(TF.stone)
-                        .disabled(ruleBusy)
-                    }
-                    .padding(.vertical, 8)
-
-                    Divider().overlay(TF.lineSoft)
-
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("曲目排序")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            Text(byTitle ? "按名称和集数" : "按歌单原顺序")
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.ink3)
-                        }
-                        Spacer(minLength: 8)
-                        Toggle("", isOn: Binding(
-                            get: { byTitle },
-                            set: { next in setByTitle(next) }
-                        ))
-                        .labelsHidden()
-                        .tint(TF.stone)
-                        .disabled(ruleBusy)
-                    }
-                    .padding(.vertical, 8)
-                }
-                .padding(.horizontal, 12)
-                .tfCard(corner: 14)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func setExcluded(_ next: Bool) {
-        guard !ruleBusy else { return }
-        ruleBusy = true
-        Task {
-            do {
-                let on = try await APIClient.shared.setRandomExcluded(listID: opened.id, exclude: next)
-                await MainActor.run { randomExcluded = on; ruleBusy = false }
-            } catch {
-                await MainActor.run { ruleBusy = false }
-            }
-        }
-    }
-
-    private func setByTitle(_ next: Bool) {
-        guard !ruleBusy else { return }
-        let listening = detail?.listening
-        ruleBusy = true
-        Task {
-            do {
-                let saved = try await APIClient.shared.setPlaylistListening(
-                    listID: opened.id,
-                    ordered: listening?.ordered ?? true,
-                    remember: listening?.remember ?? true,
-                    byTitle: next
-                )
-                await MainActor.run {
-                    byTitle = saved.byTitle
-                    ruleBusy = false
-                }
-                await load()
-            } catch {
-                await MainActor.run { ruleBusy = false }
-            }
-        }
-    }
-
     private func isCurrent(_ entry: PlaylistEntry) -> Bool {
         guard let current = player.current else { return false }
         if let track = entry.track, track.id == current.id { return true }
@@ -920,8 +767,6 @@ struct PlaylistDetailView: View {
         do {
             let d = try await APIClient.shared.playlist(id: opened.id)
             detail = d
-            randomExcluded = d.randomExcluded ?? false
-            byTitle = d.listening?.byTitle ?? false
             errorText = nil
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

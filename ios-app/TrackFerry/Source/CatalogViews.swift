@@ -438,10 +438,6 @@ struct AlbumSongsView: View {
     @State private var keyword = ""
     /// 整张加入歌单。
     @State private var showAlbumAdd = false
-    /// 顺序与进度（PWA 的 `RandomRule` 折叠）。
-    @State private var showProgress = false
-    @State private var randomExcluded = false
-    @State private var randomBusy = false
 
     /// 排好序、筛好的列表缓存：播放进度每半秒推一次 body，不能每次重排 + 重转拼音。
     @State private var sortedTracks: [Song]?
@@ -514,9 +510,6 @@ struct AlbumSongsView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(TF.bad)
                     }
-
-                    // 顺序与进度（PWA 的 `RandomRule` 折叠）。
-                    progressFold
 
                     // 排序（PWA 专辑页 `SortChips album noYear`：音轨 / 拼音 A→Z / 拼音 Z→A）。
                     if !selecting {
@@ -675,109 +668,10 @@ struct AlbumSongsView: View {
                         .lineLimit(2)
                 }
 
-                // 整张的更多操作（对齐原作者 iOS）。
-                if !tracks.isEmpty {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Menu {
-                    Button {
-                        selecting = true
-                    } label: {
-                        Label("选择歌曲", systemImage: "checkmark.circle")
-                    }
-                    Button {
-                        player.play(tracks[0], queue: tracks)
-                    } label: {
-                        Label("播放整张", systemImage: "play.circle")
-                    }
-                    Button {
-                        player.appendToQueue(tracks.map { PlayItem.library($0) })
-                    } label: {
-                        Label("追加到队列", systemImage: "plus.circle")
-                    }
-                    Button {
-                        showAlbumAdd = true
-                    } label: {
-                        Label("加入歌单", systemImage: "music.badge.plus")
-                    }
-                    Button {
-                        for song in tracks { offline.download(song) }
-                    } label: {
-                        Label("下载整张", systemImage: "arrow.down.circle")
-                    }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(TF.ink2)
-                                .frame(width: 34, height: 34)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                }
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
-    }
-
-    /// 顺序与进度：折叠起来的随机播放设置（PWA `RandomRule`）。
-    private var progressFold: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showProgress.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(TF.ink3)
-                        .rotationEffect(.degrees(showProgress ? 90 : 0))
-                    Text("顺序与进度")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(TF.ink2)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if showProgress {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("其中的曲目不参与音乐随机")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(TF.ink)
-                        Text("适合故事、有声书等专辑。主动播放这张专辑照常。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { randomExcluded },
-                        set: { next in setExcluded(next) }
-                    ))
-                    .labelsHidden()
-                    .tint(TF.stone)
-                    .disabled(randomBusy)
-                }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 12)
-                .tfCard(corner: 14)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func setExcluded(_ next: Bool) {
-        guard !randomBusy else { return }
-        randomBusy = true
-        Task {
-            do {
-                let on = try await APIClient.shared.setRandomExcluded(listID: "libalbum:\(album.id)", exclude: next)
-                await MainActor.run { randomExcluded = on; randomBusy = false }
-            } catch {
-                await MainActor.run { randomBusy = false }
-            }
-        }
     }
 
     private var countLine: String {
@@ -824,7 +718,6 @@ struct AlbumSongsView: View {
         do {
             let detail = try await APIClient.shared.albumDetail(id: album.id)
             loaded = detail
-            randomExcluded = detail.randomExcluded ?? false
             errorText = nil
         } catch {
             // 本地那份已经在页上，服务器读不到不算错。
@@ -1227,7 +1120,7 @@ struct MissingSongsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
+                    TFBackButton(title: "曲库") { dismiss() }
                 }
             }
         }
@@ -1856,13 +1749,17 @@ struct TFBackButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
             }
             .foregroundStyle(TF.ink)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(TF.ink.opacity(0.08)))
+            .overlay(Capsule().stroke(TF.ink.opacity(0.14), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1904,7 +1801,7 @@ struct AlbumGridSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
+                    TFBackButton(title: "曲库") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .top) {

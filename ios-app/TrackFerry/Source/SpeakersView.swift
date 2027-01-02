@@ -90,6 +90,7 @@ struct SpeakersView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TFBackButton(title: "更多") { dismiss() }
                     header
 
                     TFSegments(items: segments, selected: $tab)
@@ -129,12 +130,8 @@ struct SpeakersView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task { await reload() }
             .refreshable { await reload() }
         }

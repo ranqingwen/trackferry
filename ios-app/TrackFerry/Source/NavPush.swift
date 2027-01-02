@@ -18,6 +18,8 @@ struct TFNavShell<Content: View>: View {
     var body: some View {
         if pushed {
             content()
+                .navigationBarBackButtonHidden(true)
+                .tfSwipeBack()
         } else {
             NavigationStack {
                 content()
@@ -60,6 +62,43 @@ extension View {
     /// 打开导航栈时启用系统左缘右滑返回（自定义左上角返回按钮时系统默认会关掉手势）。
     func tfSwipeBack() -> some View {
         self.background(TFNavGestureEnabler())
+    }
+}
+
+/// 批次 24：被推入页面的顶部「返回胶囊 + 大标题」（PWA `.back` + `h1` 的样式）。
+struct TFPageHeader<Trailing: View>: View {
+    let title: String
+    var backTitle: String = "返回"
+    let onBack: () -> Void
+    let trailing: () -> Trailing
+
+    init(title: String, backTitle: String = "返回", onBack: @escaping () -> Void, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.backTitle = backTitle
+        self.onBack = onBack
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                TFBackButton(title: backTitle, action: onBack)
+                Spacer(minLength: 8)
+                trailing()
+            }
+            Text(title)
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(TF.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+}
+
+extension TFPageHeader where Trailing == EmptyView {
+    init(title: String, backTitle: String = "返回", onBack: @escaping () -> Void) {
+        self.init(title: title, backTitle: backTitle, onBack: onBack) { EmptyView() }
     }
 }
 

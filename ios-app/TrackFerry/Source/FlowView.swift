@@ -39,6 +39,7 @@ struct FlowView: View {
         TFNavShell(pushed: pushed) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TFBackButton(title: "更多") { dismiss() }
                     capsules
 
                     if let selected {
@@ -67,12 +68,8 @@ struct FlowView: View {
                 .padding(.bottom, 40)
             }
             .background(TFBackground())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
-                }
-            }
+            .tfNavHidden()
+            .tfSwipeBack()
             .task {
                 if ear == nil { ear = deviceID }
                 await reload()

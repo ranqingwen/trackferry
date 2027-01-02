@@ -65,7 +65,7 @@ struct OnlineAlbumView: View {
             .navigationTitle(album?.name ?? fallbackName ?? "专辑")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
+                    TFBackButton(title: "搜索") { dismiss() }
                 }
             }
             .task { await load() }
@@ -216,7 +216,7 @@ struct OnlineArtistView: View {
             .navigationTitle(shelf.name)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    TFBackButton(title: "返回") { dismiss() }
+                    TFBackButton(title: "搜索") { dismiss() }
                 }
             }
             .task { await loadMore() }
