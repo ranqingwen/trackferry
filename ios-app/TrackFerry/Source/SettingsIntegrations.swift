@@ -125,62 +125,62 @@ struct BrandSettingsView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let state {
-                Section {
-                    ForEach(state.presets) { preset in
-                        Button {
-                            Task { await pick(preset.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.name)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text(preset.note)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TF.ink3)
-                                }
-                                Spacer(minLength: 8)
-                                if busy && state.preset == preset.id {
-                                    ProgressView().tint(TF.ink).scaleEffect(0.7)
-                                } else {
-                                    Image(systemName: state.preset == preset.id ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(state.preset == preset.id ? TF.teal : TF.ink3)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(busy)
-                    }
-                } footer: {
-                    Text("换了自己上传的图片要去网页端上传；这里只切换内置的八套。")
+        TFSubPage(title: "界面形象") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if state.custom {
+                if let state {
                     Section {
-                        Button(role: .destructive) {
-                            Task { await dropCustom() }
-                        } label: {
-                            Text("删掉自己上传的图片")
+                        ForEach(state.presets) { preset in
+                            Button {
+                                Task { await pick(preset.id) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(preset.name)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        Text(preset.note)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(TF.ink3)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if busy && state.preset == preset.id {
+                                        ProgressView().tint(TF.ink).scaleEffect(0.7)
+                                    } else {
+                                        Image(systemName: state.preset == preset.id ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(state.preset == preset.id ? TF.teal : TF.ink3)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
                         }
-                        .disabled(busy)
+                    } footer: {
+                        Text("换了自己上传的图片要去网页端上传；这里只切换内置的八套。")
                     }
+
+                    if state.custom {
+                        Section {
+                            Button(role: .destructive) {
+                                Task { await dropCustom() }
+                            } label: {
+                                Text("删掉自己上传的图片")
+                            }
+                            .disabled(busy)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("界面形象")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {
@@ -232,51 +232,51 @@ struct HomeAssistantView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let state {
-                Section {
-                    Toggle("打开接口", isOn: Binding(
-                        get: { state.enabled },
-                        set: { value in Task { await setEnabled(value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy)
-                    LabeledContent("令牌", value: state.hasToken ? "已生成" : "还没生成")
-                    LabeledContent("连着的客户端", value: "\(state.connected ?? 0)")
-                } footer: {
-                    Text("接口在 /api/ha/ 下，用自己的令牌，只开它，不开别的。")
+        TFSubPage(title: "Home Assistant") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
+                if let state {
+                    Section {
+                        Toggle("打开接口", isOn: Binding(
+                            get: { state.enabled },
+                            set: { value in Task { await setEnabled(value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy)
+                        LabeledContent("令牌", value: state.hasToken ? "已生成" : "还没生成")
+                        LabeledContent("连着的客户端", value: "\(state.connected ?? 0)")
+                    } footer: {
+                        Text("接口在 /api/ha/ 下，用自己的令牌，只开它，不开别的。")
+                    }
 
-                Section("令牌") {
-                    Button {
-                        Task { await newToken() }
-                    } label: {
-                        Text(state.hasToken ? "换一枚新令牌" : "生成令牌")
+                    Section("令牌") {
+                        Button {
+                            Task { await newToken() }
+                        } label: {
+                            Text(state.hasToken ? "换一枚新令牌" : "生成令牌")
+                        }
+                        .disabled(busy)
+                        if let token {
+                            Text(token)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(TF.ink)
+                                .textSelection(.enabled)
+                            Text("只显示这一次，服务端只存它的哈希。旧令牌立刻作废。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
                     }
-                    .disabled(busy)
-                    if let token {
-                        Text(token)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(TF.ink)
-                            .textSelection(.enabled)
-                        Text("只显示这一次，服务端只存它的哈希。旧令牌立刻作废。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
-                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("Home Assistant")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {
@@ -323,59 +323,56 @@ struct HooksView: View {
     @State private var showAdd = false
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
+        TFSubPage(title: "事件推送") {
+            Button {
+                showAdd = true
+            } label: {
+                Image(systemName: "plus")
             }
-            if let feedback {
-                Text(feedback)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.ink2)
-            }
-            if let response {
-                if response.hooks.isEmpty {
-                    Text("还没有推送地址。右上角加一个。")
-                        .foregroundStyle(TF.ink3)
+            .disabled(busy)
+        } content: {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-                ForEach(response.hooks) { hook in
-                    HookRow(hook: hook, last: response.last?[hook.id], onToggle: { value in
-                        Task { await toggle(hook, on: value) }
-                    }, onTry: {
-                        Task { await trySend(hook) }
-                    }, onDelete: {
-                        Task { await remove(hook) }
-                    })
+                if let feedback {
+                    Text(feedback)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink2)
                 }
-
-                if let header = response.header, !header.isEmpty {
-                    Section {
-                        Text("通用 Webhook 会带一个 \(header) 头：sha256= 加上请求体的 HMAC-SHA256（十六进制），密钥就是这个地址自己的 secret。")
-                            .font(.system(size: 12))
+                if let response {
+                    if response.hooks.isEmpty {
+                        Text("还没有推送地址。右上角加一个。")
                             .foregroundStyle(TF.ink3)
                     }
+                    ForEach(response.hooks) { hook in
+                        HookRow(hook: hook, last: response.last?[hook.id], onToggle: { value in
+                            Task { await toggle(hook, on: value) }
+                        }, onTry: {
+                            Task { await trySend(hook) }
+                        }, onDelete: {
+                            Task { await remove(hook) }
+                        })
+                    }
+
+                    if let header = response.header, !header.isEmpty {
+                        Section {
+                            Text("通用 Webhook 会带一个 \(header) 头：sha256= 加上请求体的 HMAC-SHA256（十六进制），密钥就是这个地址自己的 secret。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
-        }
-        .navigationTitle("事件推送")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    showAdd = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .disabled(busy)
+            .tfScheme()
+            .task { await load() }
+            .sheet(isPresented: $showAdd) {
+                HookEditor(events: response?.events ?? []) { await load() }
             }
-        }
-        .tfScheme()
-        .task { await load() }
-        .sheet(isPresented: $showAdd) {
-            HookEditor(events: response?.events ?? []) { await load() }
         }
     }
 

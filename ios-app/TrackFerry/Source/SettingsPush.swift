@@ -97,41 +97,41 @@ struct PushAudioView: View {
     }
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if status != nil {
-                Section {
-                    Toggle("启用推送音频", isOn: Binding(
-                        get: { form.enabled },
-                        set: { value in Task { await save(PushConfig.changing(enabled: value)) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy)
-                } footer: {
-                    Text("让别的程序把一个音频网址推到音箱上播，比如提醒、门铃、播客。")
+        TFSubPage(title: "推送音频") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
+                if status != nil {
+                    Section {
+                        Toggle("启用推送音频", isOn: Binding(
+                            get: { form.enabled },
+                            set: { value in Task { await save(PushConfig.changing(enabled: value)) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy)
+                    } footer: {
+                        Text("让别的程序把一个音频网址推到音箱上播，比如提醒、门铃、播客。")
+                    }
 
-                if form.enabled {
-                    addressSection
-                    tokenSection
-                    if !speakers.isEmpty { speakerSection }
-                    volumeSection
-                    quietSection
-                    hostsSection
-                    howSection
+                    if form.enabled {
+                        addressSection
+                        tokenSection
+                        if !speakers.isEmpty { speakerSection }
+                        volumeSection
+                        quietSection
+                        hostsSection
+                        howSection
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("推送音频")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     // MARK: 推送地址与令牌

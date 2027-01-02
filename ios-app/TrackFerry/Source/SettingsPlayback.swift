@@ -197,42 +197,42 @@ struct ExperienceModeView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let experience {
-                Section {
-                    TFKeptRow("管家里的音箱", note: "能点歌、控制音箱、看「此刻」和电视投放") {
-                        Image(systemName: experience.mode == "home_control" ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(experience.mode == "home_control" ? TF.teal : TF.ink3)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { Task { await set("home_control") } }
-
-                    TFKeptRow("只自己听", note: "只放歌，不碰家里的音箱；也不读音箱在说什么") {
-                        Image(systemName: experience.mode == "local_player" ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(experience.mode == "local_player" ? TF.teal : TF.ink3)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { Task { await set("local_player") } }
-                } header: {
-                    Text("这台设备")
-                } footer: {
-                    Text(experience.canChangeMode
-                         ? "换了之后要重新进一次 App 才完全生效。"
-                         : "你的账号被设成了固定一种模式，改不了。")
+        TFSubPage(title: "使用模式") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-            } else if busy {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
+                if let experience {
+                    Section {
+                        TFKeptRow("管家里的音箱", note: "能点歌、控制音箱、看「此刻」和电视投放") {
+                            Image(systemName: experience.mode == "home_control" ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(experience.mode == "home_control" ? TF.teal : TF.ink3)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { Task { await set("home_control") } }
+
+                        TFKeptRow("只自己听", note: "只放歌，不碰家里的音箱；也不读音箱在说什么") {
+                            Image(systemName: experience.mode == "local_player" ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(experience.mode == "local_player" ? TF.teal : TF.ink3)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { Task { await set("local_player") } }
+                    } header: {
+                        Text("这台设备")
+                    } footer: {
+                        Text(experience.canChangeMode
+                             ? "换了之后要重新进一次 App 才完全生效。"
+                             : "你的账号被设成了固定一种模式，改不了。")
+                    }
+                } else if busy {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
+                }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("使用模式")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {
@@ -268,42 +268,42 @@ struct PlayingPrefsView: View {
     private static let hours = [1, 2, 3, 4, 6, 8, 12, 24]
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let prefs {
-                Section {
-                    TFKeptRow("单曲播完", note: "手动排入队列的歌曲先播；标记了排除的歌单曲目不会被自动抽中") {
-                        TFPick([(false, "播完停止"), (true, "继续随机放音乐")], value: prefs.single) { value in
-                            Task { await save(PlayingPrefs(single: value, pool: prefs.pool, hours: prefs.hours)) }
-                        }
-                    }
-                    if prefs.single {
-                        TFKeptRow("随机音乐来源", note: "音乐收藏里没有可抽的歌曲时，从音乐曲库补上") {
-                            TFPick([("library", "音乐曲库"), ("favorites", "音乐收藏")], value: prefs.pool) { value in
-                                Task { await save(PlayingPrefs(single: prefs.single, pool: value, hours: prefs.hours)) }
+        TFSubPage(title: "连续播放") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                if let prefs {
+                    Section {
+                        TFKeptRow("单曲播完", note: "手动排入队列的歌曲先播；标记了排除的歌单曲目不会被自动抽中") {
+                            TFPick([(false, "播完停止"), (true, "继续随机放音乐")], value: prefs.single) { value in
+                                Task { await save(PlayingPrefs(single: value, pool: prefs.pool, hours: prefs.hours)) }
                             }
                         }
-                    }
-                    TFKeptRow("音箱自动续播时长", note: "达到时限后，播放完正在放的这一首") {
-                        TFPick(hourChoices(prefs.hours), value: prefs.hours) { value in
-                            Task { await save(PlayingPrefs(single: prefs.single, pool: prefs.pool, hours: value)) }
+                        if prefs.single {
+                            TFKeptRow("随机音乐来源", note: "音乐收藏里没有可抽的歌曲时，从音乐曲库补上") {
+                                TFPick([("library", "音乐曲库"), ("favorites", "音乐收藏")], value: prefs.pool) { value in
+                                    Task { await save(PlayingPrefs(single: prefs.single, pool: value, hours: prefs.hours)) }
+                                }
+                            }
                         }
+                        TFKeptRow("音箱自动续播时长", note: "达到时限后，播放完正在放的这一首") {
+                            TFPick(hourChoices(prefs.hours), value: prefs.hours) { value in
+                                Task { await save(PlayingPrefs(single: prefs.single, pool: prefs.pool, hours: value)) }
+                            }
+                        }
+                    } footer: {
+                        Text("按列表播放（歌单、专辑、歌手、收藏）按自己的队列继续，到尾按当前播放模式停止或循环。")
                     }
-                } footer: {
-                    Text("按列表播放（歌单、专辑、歌手、收藏）按自己的队列继续，到尾按当前播放模式停止或循环。")
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("连续播放")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func hourChoices(_ have: Int) -> [(Int, String)] {
@@ -351,113 +351,113 @@ struct ListeningPrefsView: View {
     private static let quietChoices = [4000, 6000, 10000, 15000, 20000, 30000]
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let prefs {
-                Section {
-                    TFKeptRow("听音箱说的话", note: "关掉后语音点歌不再响应，从网页、电视推歌照常") {
-                        Toggle("", isOn: Binding(
-                            get: { prefs.listen },
-                            set: { value in Task { await save(ListeningPrefs.toggled(prefs, listen: value)) } }
-                        ))
-                        .labelsHidden()
-                        .tint(TF.teal)
-                    }
-                } footer: {
-                    Text("说「小爱同学，放晴天」靠的就是它。")
+        TFSubPage(title: "听歌识别") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if prefs.listen {
+                if let prefs {
                     Section {
-                        TFKeptRow("多久读一次", note: "越短出歌越快。默认 1 秒；常被拒或音箱五台以上时调到 2 秒") {
-                            TFPick(msChoices(Self.busyChoices, have: prefs.intervalMs, from: 0), value: prefs.intervalMs) { value in
-                                var next = prefs
-                                next.intervalMs = value
-                                next.idleMs = max(prefs.idleMs, value)
-                                Task { await save(next) }
-                            }
-                        }
-                        TFKeptRow("没人说话时放慢", note: "音箱 \(prefs.quietMin) 分钟没人说话就改用下面的间隔，一有人说话马上恢复") {
+                        TFKeptRow("听音箱说的话", note: "关掉后语音点歌不再响应，从网页、电视推歌照常") {
                             Toggle("", isOn: Binding(
-                                get: { prefs.idle },
-                                set: { value in Task { await save(ListeningPrefs.toggled(prefs, idle: value)) } }
+                                get: { prefs.listen },
+                                set: { value in Task { await save(ListeningPrefs.toggled(prefs, listen: value)) } }
                             ))
                             .labelsHidden()
                             .tint(TF.teal)
                         }
-                        if prefs.idle {
-                            TFKeptRow("多久没人说话算安静", note: "短一些更省请求；常在固定时段用音箱的，可以调长") {
-                                TFPick(minuteChoices(prefs.quietMin), value: prefs.quietMin) { value in
-                                    var next = prefs
-                                    next.quietMin = value
-                                    Task { await save(next) }
-                                }
-                            }
-                            TFKeptRow("放慢后多久读一次") {
-                                TFPick(msChoices(Self.quietChoices, have: prefs.idleMs, from: prefs.intervalMs), value: prefs.idleMs) { value in
-                                    var next = prefs
-                                    next.idleMs = value
-                                    Task { await save(next) }
-                                }
-                            }
-                        }
-                        TFKeptRow("被限流时所有音箱一起等", note: "一台被拒，同账号的音箱一起歇一会儿（最多 5 分钟）") {
-                            Toggle("", isOn: Binding(
-                                get: { prefs.together },
-                                set: { value in Task { await save(ListeningPrefs.toggled(prefs, together: value)) } }
-                            ))
-                            .labelsHidden()
-                            .tint(TF.teal)
-                        }
+                    } footer: {
+                        Text("说「小爱同学，放晴天」靠的就是它。")
                     }
 
-                    Section {
-                        TFKeptRow("睡眠时段", note: "这段时间完全不读，说话点歌没反应，网页送歌照常") {
-                            Toggle("", isOn: Binding(
-                                get: { prefs.sleep },
-                                set: { value in Task { await save(ListeningPrefs.toggled(prefs, sleep: value)) } }
-                            ))
-                            .labelsHidden()
-                            .tint(TF.teal)
+                    if prefs.listen {
+                        Section {
+                            TFKeptRow("多久读一次", note: "越短出歌越快。默认 1 秒；常被拒或音箱五台以上时调到 2 秒") {
+                                TFPick(msChoices(Self.busyChoices, have: prefs.intervalMs, from: 0), value: prefs.intervalMs) { value in
+                                    var next = prefs
+                                    next.intervalMs = value
+                                    next.idleMs = max(prefs.idleMs, value)
+                                    Task { await save(next) }
+                                }
+                            }
+                            TFKeptRow("没人说话时放慢", note: "音箱 \(prefs.quietMin) 分钟没人说话就改用下面的间隔，一有人说话马上恢复") {
+                                Toggle("", isOn: Binding(
+                                    get: { prefs.idle },
+                                    set: { value in Task { await save(ListeningPrefs.toggled(prefs, idle: value)) } }
+                                ))
+                                .labelsHidden()
+                                .tint(TF.teal)
+                            }
+                            if prefs.idle {
+                                TFKeptRow("多久没人说话算安静", note: "短一些更省请求；常在固定时段用音箱的，可以调长") {
+                                    TFPick(minuteChoices(prefs.quietMin), value: prefs.quietMin) { value in
+                                        var next = prefs
+                                        next.quietMin = value
+                                        Task { await save(next) }
+                                    }
+                                }
+                                TFKeptRow("放慢后多久读一次") {
+                                    TFPick(msChoices(Self.quietChoices, have: prefs.idleMs, from: prefs.intervalMs), value: prefs.idleMs) { value in
+                                        var next = prefs
+                                        next.idleMs = value
+                                        Task { await save(next) }
+                                    }
+                                }
+                            }
+                            TFKeptRow("被限流时所有音箱一起等", note: "一台被拒，同账号的音箱一起歇一会儿（最多 5 分钟）") {
+                                Toggle("", isOn: Binding(
+                                    get: { prefs.together },
+                                    set: { value in Task { await save(ListeningPrefs.toggled(prefs, together: value)) } }
+                                ))
+                                .labelsHidden()
+                                .tint(TF.teal)
+                            }
                         }
-                        if prefs.sleep {
-                            TFKeptRow("从几点到几点", note: "结束早于开始时跨过零点，例如 23:00 到 07:00") {
-                                HStack(spacing: 6) {
-                                    Text(local(prefs.sleepFrom))
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(TF.ink)
-                                    Text("到")
-                                        .font(.system(size: 13))
+
+                        Section {
+                            TFKeptRow("睡眠时段", note: "这段时间完全不读，说话点歌没反应，网页送歌照常") {
+                                Toggle("", isOn: Binding(
+                                    get: { prefs.sleep },
+                                    set: { value in Task { await save(ListeningPrefs.toggled(prefs, sleep: value)) } }
+                                ))
+                                .labelsHidden()
+                                .tint(TF.teal)
+                            }
+                            if prefs.sleep {
+                                TFKeptRow("从几点到几点", note: "结束早于开始时跨过零点，例如 23:00 到 07:00") {
+                                    HStack(spacing: 6) {
+                                        Text(local(prefs.sleepFrom))
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(TF.ink)
+                                        Text("到")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(TF.ink3)
+                                        Text(local(prefs.sleepTo))
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(TF.ink)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(TF.cardSolid.opacity(0.9), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(TF.ink.opacity(0.12), lineWidth: 0.5))
+                                }
+                                if let note = clockNote {
+                                    Text(note)
+                                        .font(.system(size: 12))
                                         .foregroundStyle(TF.ink3)
-                                    Text(local(prefs.sleepTo))
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(TF.ink)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(TF.cardSolid.opacity(0.9), in: Capsule())
-                                .overlay(Capsule().strokeBorder(TF.ink.opacity(0.12), lineWidth: 0.5))
-                            }
-                            if let note = clockNote {
-                                Text(note)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(TF.ink3)
                             }
                         }
                     }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("听歌识别")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     // MARK: 时区换算：页面上按本机时间显示，存的时候换回 NAS 的时钟
@@ -565,76 +565,76 @@ struct VoiceFormatView: View {
     ]
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let prefs {
-                Section {
-                    TFKeptRow("同一首歌有几种格式时，先放", note: Self.hints[prefs.mode]) {
-                        TFPick(Self.modes, value: prefs.mode) { value in
-                            Task { await save(mode: value, order: nil) }
-                        }
-                    }
+        TFSubPage(title: "点歌格式") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if prefs.mode == "custom" {
-                    Section("自己排的顺序") {
-                        ForEach(prefs.order.indices.map { VoiceFormatRow(index: $0, kind: prefs.order[$0]) }) { row in
-                            HStack(spacing: 12) {
-                                Text("\(row.index + 1)")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(TF.ink3)
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.meta[row.kind]?.name ?? row.kind)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    if let desc = Self.meta[row.kind]?.desc {
-                                        Text(desc)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(TF.ink3)
-                                    }
-                                }
-                                Spacer(minLength: 8)
-                                Button {
-                                    Task { await move(row.index, by: -1) }
-                                } label: {
-                                    Image(systemName: "arrow.up")
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(busy || row.index == 0)
-
-                                Button {
-                                    Task { await move(row.index, by: 1) }
-                                } label: {
-                                    Image(systemName: "arrow.down")
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(busy || row.index == prefs.order.count - 1)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
-
-                if let speakers = prefs.mp3Speakers, !speakers.isEmpty {
+                if let prefs {
                     Section {
-                        Text("以下音箱会转为 MP3 播放，始终优先放现成的 MP3，不受这项影响：\(speakers.map(\.name).joined(separator: "、"))。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
+                        TFKeptRow("同一首歌有几种格式时，先放", note: Self.hints[prefs.mode]) {
+                            TFPick(Self.modes, value: prefs.mode) { value in
+                                Task { await save(mode: value, order: nil) }
+                            }
+                        }
                     }
+
+                    if prefs.mode == "custom" {
+                        Section("自己排的顺序") {
+                            ForEach(prefs.order.indices.map { VoiceFormatRow(index: $0, kind: prefs.order[$0]) }) { row in
+                                HStack(spacing: 12) {
+                                    Text("\(row.index + 1)")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(TF.ink3)
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(Self.meta[row.kind]?.name ?? row.kind)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        if let desc = Self.meta[row.kind]?.desc {
+                                            Text(desc)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(TF.ink3)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        Task { await move(row.index, by: -1) }
+                                    } label: {
+                                        Image(systemName: "arrow.up")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(busy || row.index == 0)
+
+                                    Button {
+                                        Task { await move(row.index, by: 1) }
+                                    } label: {
+                                        Image(systemName: "arrow.down")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(busy || row.index == prefs.order.count - 1)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+
+                    if let speakers = prefs.mp3Speakers, !speakers.isEmpty {
+                        Section {
+                            Text("以下音箱会转为 MP3 播放，始终优先放现成的 MP3，不受这项影响：\(speakers.map(\.name).joined(separator: "、"))。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("点歌格式")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {

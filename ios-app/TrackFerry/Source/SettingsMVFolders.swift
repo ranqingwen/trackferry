@@ -50,87 +50,87 @@ struct MVFoldersView: View {
     private var custom: [MVFolder] { (data?.folders ?? []).filter { $0.deploy != true } }
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let data {
-                Section {
-                    ForEach(custom) { folder in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(folder.dir)
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .foregroundStyle(TF.ink)
-                                    .lineLimit(2)
-                                Text(folder.trouble ?? "\(folder.videos) 个视频")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(folder.trouble == nil ? TF.ink3 : TF.bad)
-                            }
-                            Spacer(minLength: 8)
-                            Button {
-                                Task { await remove(folder.dir) }
-                            } label: {
-                                Image(systemName: "xmark.circle")
-                                    .foregroundStyle(TF.ink3)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(busy)
-                        }
-                    }
-                    if custom.isEmpty {
-                        Text("还没有单独加 MV 文件夹。")
-                            .font(.system(size: 14))
-                            .foregroundStyle(TF.ink3)
-                    }
-                    HStack {
-                        TextField("文件夹的完整路径", text: $input)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.system(size: 14))
-                        Button("添加") { Task { await add() } }
-                            .disabled(busy || input.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                } header: {
-                    Text("单独存放的 MV")
-                } footer: {
-                    Text("和歌放在一起的不用加。")
+        TFSubPage(title: "MV 文件夹") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if let auto = data.auto, !auto.isEmpty {
-                    Section("服务端自己找到的") {
-                        ForEach(auto) { folder in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(folder.dir)
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .foregroundStyle(TF.ink2)
-                                    .lineLimit(2)
-                                Text(folder.trouble ?? "\(folder.videos) 个视频")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(folder.trouble == nil ? TF.ink3 : TF.bad)
+                if let data {
+                    Section {
+                        ForEach(custom) { folder in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(folder.dir)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .foregroundStyle(TF.ink)
+                                        .lineLimit(2)
+                                    Text(folder.trouble ?? "\(folder.videos) 个视频")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(folder.trouble == nil ? TF.ink3 : TF.bad)
+                                }
+                                Spacer(minLength: 8)
+                                Button {
+                                    Task { await remove(folder.dir) }
+                                } label: {
+                                    Image(systemName: "xmark.circle")
+                                        .foregroundStyle(TF.ink3)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(busy)
                             }
                         }
+                        if custom.isEmpty {
+                            Text("还没有单独加 MV 文件夹。")
+                                .font(.system(size: 14))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        HStack {
+                            TextField("文件夹的完整路径", text: $input)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 14))
+                            Button("添加") { Task { await add() } }
+                                .disabled(busy || input.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    } header: {
+                        Text("单独存放的 MV")
+                    } footer: {
+                        Text("和歌放在一起的不用加。")
                     }
-                }
 
-                if data.scanning == true {
-                    HStack {
-                        ProgressView().tint(TF.ink).scaleEffect(0.7)
-                        Text("还在扫描…")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink3)
+                    if let auto = data.auto, !auto.isEmpty {
+                        Section("服务端自己找到的") {
+                            ForEach(auto) { folder in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(folder.dir)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .foregroundStyle(TF.ink2)
+                                        .lineLimit(2)
+                                    Text(folder.trouble ?? "\(folder.videos) 个视频")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(folder.trouble == nil ? TF.ink3 : TF.bad)
+                                }
+                            }
+                        }
                     }
+
+                    if data.scanning == true {
+                        HStack {
+                            ProgressView().tint(TF.ink).scaleEffect(0.7)
+                            Text("还在扫描…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("MV 文件夹")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {

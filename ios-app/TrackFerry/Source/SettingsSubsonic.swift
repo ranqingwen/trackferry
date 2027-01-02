@@ -115,85 +115,85 @@ struct SubsonicServersView: View {
     @State private var deleting: SubsonicServer?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-
-            Section {
-                if servers.isEmpty {
-                    Text("还没加。")
-                        .foregroundStyle(TF.ink3)
+        TFSubPage(title: "曲库服务器") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-                ForEach(servers) { server in
-                    NavigationLink {
-                        SubsonicServerDetail(server: server) {
-                            await load()
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(server.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            Text("\(server.user) @ \(server.url)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.ink3)
-                                .lineLimit(1)
-                            Text([server.kindText, server.keep ? "留歌" : "不留歌"].joined(separator: " · "))
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.ink3)
-                        }
-                        .padding(.vertical, 2)
+
+                Section {
+                    if servers.isEmpty {
+                        Text("还没加。")
+                            .foregroundStyle(TF.ink3)
                     }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            deleting = server
+                    ForEach(servers) { server in
+                        NavigationLink {
+                            SubsonicServerDetail(server: server) {
+                                await load()
+                            }
                         } label: {
-                            Text("删除")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(server.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                Text("\(server.user) @ \(server.url)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
+                                Text([server.kindText, server.keep ? "留歌" : "不留歌"].joined(separator: " · "))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                deleting = server
+                            } label: {
+                                Text("删除")
+                            }
                         }
                     }
+                } header: {
+                    Text("服务器（\(servers.count) / \(maxCount)）")
+                } footer: {
+                    Text("Navidrome、Gonic、洛雪这些 Subsonic 系服务器都能加。加进来之后在「在线音源」里开关。")
                 }
-            } header: {
-                Text("服务器（\(servers.count) / \(maxCount)）")
-            } footer: {
-                Text("Navidrome、Gonic、洛雪这些 Subsonic 系服务器都能加。加进来之后在「在线音源」里开关。")
-            }
 
-            Section {
-                Button {
-                    adding = true
-                } label: {
-                    Text("添加服务器")
-                }
-                .disabled(busy || servers.count >= maxCount)
-            }
-        }
-        .navigationTitle("曲库服务器")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
-        .refreshable { await load() }
-        .sheet(isPresented: $adding) {
-            SubsonicEditor(server: nil) { await load() }
-        }
-        .sheet(item: $editing) { server in
-            SubsonicEditor(server: server) { await load() }
-        }
-        .alert("删除这台服务器？", isPresented: Binding(
-            get: { deleting != nil },
-            set: { if !$0 { deleting = nil } }
-        )) {
-            Button("取消", role: .cancel) { deleting = nil }
-            Button("删除", role: .destructive) {
-                if let target = deleting {
-                    deleting = nil
-                    Task { await remove(target.id) }
+                Section {
+                    Button {
+                        adding = true
+                    } label: {
+                        Text("添加服务器")
+                    }
+                    .disabled(busy || servers.count >= maxCount)
                 }
             }
-        } message: {
-            Text("删掉之后它的歌就不能从这里放了；已经留在本机的歌不受影响。")
+            .tfScheme()
+            .task { await load() }
+            .refreshable { await load() }
+            .sheet(isPresented: $adding) {
+                SubsonicEditor(server: nil) { await load() }
+            }
+            .sheet(item: $editing) { server in
+                SubsonicEditor(server: server) { await load() }
+            }
+            .alert("删除这台服务器？", isPresented: Binding(
+                get: { deleting != nil },
+                set: { if !$0 { deleting = nil } }
+            )) {
+                Button("取消", role: .cancel) { deleting = nil }
+                Button("删除", role: .destructive) {
+                    if let target = deleting {
+                        deleting = nil
+                        Task { await remove(target.id) }
+                    }
+                }
+            } message: {
+                Text("删掉之后它的歌就不能从这里放了；已经留在本机的歌不受影响。")
+            }
         }
     }
 
@@ -245,52 +245,52 @@ private struct SubsonicServerDetail: View {
     }
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-
-            Section("这台服务器") {
-                LabeledContent("名字", value: server.name)
-                LabeledContent("地址", value: server.url)
-                LabeledContent("账号", value: server.user)
-                LabeledContent("类型", value: server.kindText)
-                LabeledContent("管理密码", value: server.adminPass ? "存了" : "没存")
-            }
-
-            Section {
-                Toggle("把听过的歌留在这台机器上", isOn: $keep)
-                    .tint(TF.teal)
-                    .disabled(busy)
-                    .onChange(of: keep) { _ in Task { await push() } }
-                Toggle("留成 MP3（省地方）", isOn: $keepMp3)
-                    .tint(TF.teal)
-                    .disabled(busy || !keep)
-                    .onChange(of: keepMp3) { _ in Task { await push() } }
-                Toggle("投屏时转成 MP3", isOn: $castMp3)
-                    .tint(TF.teal)
-                    .disabled(busy)
-                    .onChange(of: castMp3) { _ in Task { await push() } }
-            } footer: {
-                Text("留歌之后，在线放过的歌会存一份在这台 NAS 上，下次不用再连服务器。")
-            }
-
-            Section {
-                Button {
-                    showEditor = true
-                } label: {
-                    Text("改地址或密码")
+        TFSubPage(title: server.name) {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-                .disabled(busy)
+
+                Section("这台服务器") {
+                    LabeledContent("名字", value: server.name)
+                    LabeledContent("地址", value: server.url)
+                    LabeledContent("账号", value: server.user)
+                    LabeledContent("类型", value: server.kindText)
+                    LabeledContent("管理密码", value: server.adminPass ? "存了" : "没存")
+                }
+
+                Section {
+                    Toggle("把听过的歌留在这台机器上", isOn: $keep)
+                        .tint(TF.teal)
+                        .disabled(busy)
+                        .onChange(of: keep) { _ in Task { await push() } }
+                    Toggle("留成 MP3（省地方）", isOn: $keepMp3)
+                        .tint(TF.teal)
+                        .disabled(busy || !keep)
+                        .onChange(of: keepMp3) { _ in Task { await push() } }
+                    Toggle("投屏时转成 MP3", isOn: $castMp3)
+                        .tint(TF.teal)
+                        .disabled(busy)
+                        .onChange(of: castMp3) { _ in Task { await push() } }
+                } footer: {
+                    Text("留歌之后，在线放过的歌会存一份在这台 NAS 上，下次不用再连服务器。")
+                }
+
+                Section {
+                    Button {
+                        showEditor = true
+                    } label: {
+                        Text("改地址或密码")
+                    }
+                    .disabled(busy)
+                }
             }
-        }
-        .navigationTitle(server.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .sheet(isPresented: $showEditor) {
-            SubsonicEditor(server: server) { await onChanged() }
+            .tfScheme()
+            .sheet(isPresented: $showEditor) {
+                SubsonicEditor(server: server) { await onChanged() }
+            }
         }
     }
 

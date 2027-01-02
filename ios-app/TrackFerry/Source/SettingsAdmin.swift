@@ -136,87 +136,87 @@ struct PublicURLView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let state {
-                Section {
-                    if let current = state.url, !current.isEmpty {
-                        LabeledContent("现在用的", value: current)
-                        LabeledContent("来自", value: state.from == "page" ? "这一页设的" : "部署时写死的")
-                    } else {
-                        Text("还没设。音箱取不到歌。")
-                            .foregroundStyle(TF.bad)
-                    }
-                } footer: {
-                    Text("要填这台 NAS 在局域网里的地址，比如 http://192.168.1.10:18561。不能填 127.0.0.1、localhost 或会变动的中继域名。")
+        TFSubPage(title: "取歌地址") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                Section("改地址") {
-                    TextField("http://192.168.1.10:18561", text: $draft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    if let lan = state.lanUrls, !lan.isEmpty {
-                        ForEach(lan, id: \.self) { candidate in
-                            Button {
-                                draft = candidate
-                            } label: {
-                                HStack {
-                                    Text(candidate)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(TF.ink2)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "arrow.down.left")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(TF.ink3)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Button {
-                        Task { await check() }
-                    } label: {
-                        Text(busy ? "正在试…" : "试一下")
-                    }
-                    .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        Text("保存")
-                    }
-                    .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                    if state.from == "page" {
-                        Button(role: .destructive) {
-                            Task { await reset() }
-                        } label: {
-                            Text("清空，回到部署时的地址")
-                        }
-                        .disabled(busy)
-                    }
-                }
-
-                if let checkText {
+                if let state {
                     Section {
-                        Text(checkText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(checkOK ? TF.ok : TF.ink2)
+                        if let current = state.url, !current.isEmpty {
+                            LabeledContent("现在用的", value: current)
+                            LabeledContent("来自", value: state.from == "page" ? "这一页设的" : "部署时写死的")
+                        } else {
+                            Text("还没设。音箱取不到歌。")
+                                .foregroundStyle(TF.bad)
+                        }
+                    } footer: {
+                        Text("要填这台 NAS 在局域网里的地址，比如 http://192.168.1.10:18561。不能填 127.0.0.1、localhost 或会变动的中继域名。")
                     }
+
+                    Section("改地址") {
+                        TextField("http://192.168.1.10:18561", text: $draft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        if let lan = state.lanUrls, !lan.isEmpty {
+                            ForEach(lan, id: \.self) { candidate in
+                                Button {
+                                    draft = candidate
+                                } label: {
+                                    HStack {
+                                        Text(candidate)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(TF.ink2)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "arrow.down.left")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(TF.ink3)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Button {
+                            Task { await check() }
+                        } label: {
+                            Text(busy ? "正在试…" : "试一下")
+                        }
+                        .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        Button {
+                            Task { await save() }
+                        } label: {
+                            Text("保存")
+                        }
+                        .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        if state.from == "page" {
+                            Button(role: .destructive) {
+                                Task { await reset() }
+                            } label: {
+                                Text("清空，回到部署时的地址")
+                            }
+                            .disabled(busy)
+                        }
+                    }
+
+                    if let checkText {
+                        Section {
+                            Text(checkText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(checkOK ? TF.ok : TF.ink2)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("取歌地址")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {
@@ -310,115 +310,115 @@ struct StorageSettingsView: View {
     ]
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let state {
-                Section("用量") {
-                    LabeledContent("已用", value: tfBytes(state.usedBytes))
-                    LabeledContent("上限", value: state.limitMb < 0 ? "不限" : tfBytes(Int64(state.limitMb) * 1024 * 1024))
-                    if let free = state.data.freeBytes, let total = state.data.diskBytes, total > 0 {
-                        LabeledContent("数据盘", value: "剩 \(tfBytes(free)) / 共 \(tfBytes(total))")
-                    }
-                    if let dir = state.data.dir {
-                        LabeledContent("数据目录", value: dir)
-                    }
+        TFSubPage(title: "缓存与空间") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                Section("上限") {
-                    Picker("所有缓存共用的上限", selection: Binding(
-                        get: { state.limitMb },
-                        set: { value in Task { await setLimit(value) } }
-                    )) {
-                        ForEach(limitChoices(state.limitMb)) { item in
-                            Text(item.label).tag(item.mb)
+                if let state {
+                    Section("用量") {
+                        LabeledContent("已用", value: tfBytes(state.usedBytes))
+                        LabeledContent("上限", value: state.limitMb < 0 ? "不限" : tfBytes(Int64(state.limitMb) * 1024 * 1024))
+                        if let free = state.data.freeBytes, let total = state.data.diskBytes, total > 0 {
+                            LabeledContent("数据盘", value: "剩 \(tfBytes(free)) / 共 \(tfBytes(total))")
+                        }
+                        if let dir = state.data.dir {
+                            LabeledContent("数据目录", value: dir)
                         }
                     }
-                }
 
-                if let songs = state.songs {
-                    Section("听过的线上歌") {
-                        Toggle("留着听过的歌", isOn: Binding(
-                            get: { songs.on ?? false },
-                            set: { value in Task { await setOn(value) } }
-                        ))
-                        .tint(TF.teal)
-                        LabeledContent("存了", value: "\(songs.songs ?? 0) 首 · \(tfBytes(songs.bytes ?? 0))")
-                        if let folder = songs.folder {
-                            LabeledContent("放在", value: folder)
-                        }
-                        if let fallback = songs.fallback, !fallback.isEmpty {
-                            Text(fallback)
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.bad)
-                        }
-                        Button(role: .destructive) {
-                            confirmClear = "songs"
-                        } label: {
-                            Text("清空听过的歌")
-                        }
-                        .disabled(busy || (songs.songs ?? 0) == 0)
-                    }
-                }
-
-                Section("其他") {
-                    ForEach(state.parts) { part in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(part.title)
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(TF.ink)
-                                Text(part.path ?? "")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(TF.ink3)
-                                    .lineLimit(1)
+                    Section("上限") {
+                        Picker("所有缓存共用的上限", selection: Binding(
+                            get: { state.limitMb },
+                            set: { value in Task { await setLimit(value) } }
+                        )) {
+                            ForEach(limitChoices(state.limitMb)) { item in
+                                Text(item.label).tag(item.mb)
                             }
-                            Spacer(minLength: 8)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(tfBytes(part.bytes))
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(TF.ink)
-                                if let files = part.files {
-                                    Text("\(files) 个文件")
+                        }
+                    }
+
+                    if let songs = state.songs {
+                        Section("听过的线上歌") {
+                            Toggle("留着听过的歌", isOn: Binding(
+                                get: { songs.on ?? false },
+                                set: { value in Task { await setOn(value) } }
+                            ))
+                            .tint(TF.teal)
+                            LabeledContent("存了", value: "\(songs.songs ?? 0) 首 · \(tfBytes(songs.bytes ?? 0))")
+                            if let folder = songs.folder {
+                                LabeledContent("放在", value: folder)
+                            }
+                            if let fallback = songs.fallback, !fallback.isEmpty {
+                                Text(fallback)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.bad)
+                            }
+                            Button(role: .destructive) {
+                                confirmClear = "songs"
+                            } label: {
+                                Text("清空听过的歌")
+                            }
+                            .disabled(busy || (songs.songs ?? 0) == 0)
+                        }
+                    }
+
+                    Section("其他") {
+                        ForEach(state.parts) { part in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(part.title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(TF.ink)
+                                    Text(part.path ?? "")
                                         .font(.system(size: 11))
                                         .foregroundStyle(TF.ink3)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(tfBytes(part.bytes))
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(TF.ink)
+                                    if let files = part.files {
+                                        Text("\(files) 个文件")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(TF.ink3)
+                                    }
                                 }
                             }
-                        }
-                        .padding(.vertical, 2)
-                        .swipeActions(edge: .trailing) {
-                            if part.clearable {
-                                Button(role: .destructive) {
-                                    confirmClear = part.kind
-                                } label: {
-                                    Text("清空")
+                            .padding(.vertical, 2)
+                            .swipeActions(edge: .trailing) {
+                                if part.clearable {
+                                    Button(role: .destructive) {
+                                        confirmClear = part.kind
+                                    } label: {
+                                        Text("清空")
+                                    }
                                 }
                             }
                         }
                     }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
-        }
-        .navigationTitle("缓存与空间")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
-        .confirmationDialog("清空后下次用到会重新生成。", isPresented: Binding(
-            get: { confirmClear != nil },
-            set: { if !$0 { confirmClear = nil } }
-        ), titleVisibility: .visible) {
-            Button("清空", role: .destructive) {
-                if let kind = confirmClear {
-                    Task { await clear(kind) }
+            .tfScheme()
+            .task { await load() }
+            .confirmationDialog("清空后下次用到会重新生成。", isPresented: Binding(
+                get: { confirmClear != nil },
+                set: { if !$0 { confirmClear = nil } }
+            ), titleVisibility: .visible) {
+                Button("清空", role: .destructive) {
+                    if let kind = confirmClear {
+                        Task { await clear(kind) }
+                    }
+                    confirmClear = nil
                 }
-                confirmClear = nil
+                Button("取消", role: .cancel) { confirmClear = nil }
             }
-            Button("取消", role: .cancel) { confirmClear = nil }
         }
     }
 
@@ -488,69 +488,66 @@ struct FamilyMembersView: View {
     @State private var editing: FamilyMember?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
+        TFSubPage(title: "家庭成员") {
+            Button {
+                showAdd = true
+            } label: {
+                Image(systemName: "plus")
             }
-            ForEach(members) { member in
-                Button {
-                    editing = member
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(member.displayName)
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(TF.ink)
-                                if member.isAdmin {
-                                    Text("管理员")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(TF.ink3)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().strokeBorder(TF.ink.opacity(0.2), lineWidth: 0.5))
+            .disabled(busy)
+        } content: {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                ForEach(members) { member in
+                    Button {
+                        editing = member
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(member.displayName)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(TF.ink)
+                                    if member.isAdmin {
+                                        Text("管理员")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(TF.ink3)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().strokeBorder(TF.ink.opacity(0.2), lineWidth: 0.5))
+                                    }
+                                    if member.disabled {
+                                        Text("已停用")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(TF.bad)
+                                    }
                                 }
-                                if member.disabled {
-                                    Text("已停用")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(TF.bad)
-                                }
+                                Text("@\(member.username) · \(member.deviceCount ?? 0) 台设备")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.ink3)
                             }
-                            Text("@\(member.username) · \(member.deviceCount ?? 0) 台设备")
-                                .font(.system(size: 12))
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(TF.ink3)
                         }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(TF.ink3)
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
-        }
-        .navigationTitle("家庭成员")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    showAdd = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .disabled(busy)
+            .tfScheme()
+            .task { await load() }
+            .sheet(isPresented: $showAdd) {
+                FamilyMemberEditor(existing: nil) { await load() }
             }
-        }
-        .tfScheme()
-        .task { await load() }
-        .sheet(isPresented: $showAdd) {
-            FamilyMemberEditor(existing: nil) { await load() }
-        }
-        .sheet(item: $editing) { member in
-            FamilyMemberEditor(existing: member) { await load() }
+            .sheet(item: $editing) { member in
+                FamilyMemberEditor(existing: member) { await load() }
+            }
         }
     }
 

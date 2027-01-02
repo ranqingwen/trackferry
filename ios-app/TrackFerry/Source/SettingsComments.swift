@@ -23,44 +23,44 @@ struct CommentsSettingsView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let prefs {
-                Section {
-                    Toggle("显示热评", isOn: Binding(
-                        get: { prefs.on },
-                        set: { value in Task { await save(CommentsPrefs(on: value, covers: prefs.covers)) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy)
-                } footer: {
-                    Text("打开后，「此刻」页会把这首歌的热评带出来。")
+        TFSubPage(title: "歌曲热评") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if prefs.on {
+                if let prefs {
                     Section {
-                        Toggle("热评带封面", isOn: Binding(
-                            get: { prefs.covers },
-                            set: { value in Task { await save(CommentsPrefs(on: prefs.on, covers: value)) } }
+                        Toggle("显示热评", isOn: Binding(
+                            get: { prefs.on },
+                            set: { value in Task { await save(CommentsPrefs(on: value, covers: prefs.covers)) } }
                         ))
                         .tint(TF.teal)
                         .disabled(busy)
                     } footer: {
-                        Text("关掉只留文字，省流量。")
+                        Text("打开后，「此刻」页会把这首歌的热评带出来。")
                     }
+
+                    if prefs.on {
+                        Section {
+                            Toggle("热评带封面", isOn: Binding(
+                                get: { prefs.covers },
+                                set: { value in Task { await save(CommentsPrefs(on: prefs.on, covers: value)) } }
+                            ))
+                            .tint(TF.teal)
+                            .disabled(busy)
+                        } footer: {
+                            Text("关掉只留文字，省流量。")
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("歌曲热评")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {

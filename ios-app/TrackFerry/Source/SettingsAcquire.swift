@@ -140,194 +140,194 @@ struct AcquireSettingsView: View {
     @State private var toast: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-
-            if let status {
-                Section("下载目录") {
-                    LabeledContent("位置", value: status.effectiveDir.isEmpty ? "还没定" : status.effectiveDir)
-                    LabeledContent("状态", value: status.ready ? "可以用" : "不能用")
-                    LabeledContent("剩余空间", value: tfAcquireBytes(status.freeBytes))
-                    LabeledContent("已经下载", value: "\(status.downloadedFiles) 个文件，\(tfAcquireBytes(status.downloadedBytes))")
-                    if let error = status.error, !error.isEmpty {
-                        Text(error)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
-                    }
+        TFSubPage(title: "下载转存") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
 
-                if status.places.count > 1 {
-                    Section("存到哪儿") {
-                        ForEach(status.places) { place in
-                            Button {
-                                settings.place = place.id
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(place.label)
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(TF.ink)
-                                        Text(place.root)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(TF.ink3)
-                                    }
-                                    Spacer(minLength: 8)
-                                    if settings.place == place.id {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(TF.teal)
-                                    } else if !place.mounted || !place.writable {
-                                        Text(place.mounted ? "不能写" : "没挂上")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(TF.bad)
+                if let status {
+                    Section("下载目录") {
+                        LabeledContent("位置", value: status.effectiveDir.isEmpty ? "还没定" : status.effectiveDir)
+                        LabeledContent("状态", value: status.ready ? "可以用" : "不能用")
+                        LabeledContent("剩余空间", value: tfAcquireBytes(status.freeBytes))
+                        LabeledContent("已经下载", value: "\(status.downloadedFiles) 个文件，\(tfAcquireBytes(status.downloadedBytes))")
+                        if let error = status.error, !error.isEmpty {
+                            Text(error)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
+                    }
+
+                    if status.places.count > 1 {
+                        Section("存到哪儿") {
+                            ForEach(status.places) { place in
+                                Button {
+                                    settings.place = place.id
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(place.label)
+                                                .font(.system(size: 15))
+                                                .foregroundStyle(TF.ink)
+                                            Text(place.root)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(TF.ink3)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if settings.place == place.id {
+                                            Image(systemName: "checkmark")
+                                                .foregroundStyle(TF.teal)
+                                        } else if !place.mounted || !place.writable {
+                                            Text(place.mounted ? "不能写" : "没挂上")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(TF.bad)
+                                        }
                                     }
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
-            }
 
-            Section {
-                TextField("子目录（可留空）", text: binding(\.subdir))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Picker("文件怎么摆", selection: binding(\.layout)) {
-                    Text("歌手 - 歌名").tag("flat")
-                    Text("歌手 / 专辑 / 歌手 - 歌名").tag("nested")
+                Section {
+                    TextField("子目录（可留空）", text: binding(\.subdir))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Picker("文件怎么摆", selection: binding(\.layout)) {
+                        Text("歌手 - 歌名").tag("flat")
+                        Text("歌手 / 专辑 / 歌手 - 歌名").tag("nested")
+                    }
+                    Picker("音质", selection: binding(\.preferQuality)) {
+                        Text("无损优先").tag("lossless")
+                        Text("高品质 MP3").tag("high")
+                    }
+                    Picker("曲库已有这首歌", selection: binding(\.duplicatePolicy)) {
+                        Text("跳过").tag("skip")
+                        Text("有损就升级成无损").tag("upgrade")
+                    }
+                } header: {
+                    Text("怎么存")
+                } footer: {
+                    Text("升级只在「无损优先」时有效。")
                 }
-                Picker("音质", selection: binding(\.preferQuality)) {
-                    Text("无损优先").tag("lossless")
-                    Text("高品质 MP3").tag("high")
-                }
-                Picker("曲库已有这首歌", selection: binding(\.duplicatePolicy)) {
-                    Text("跳过").tag("skip")
-                    Text("有损就升级成无损").tag("upgrade")
-                }
-            } header: {
-                Text("怎么存")
-            } footer: {
-                Text("升级只在「无损优先」时有效。")
-            }
 
-            Section("入库之后") {
-                Toggle("自动收藏", isOn: binding(\.autoFavorite))
-                    .tint(TF.teal)
-                Toggle("自动加进原来的歌单", isOn: binding(\.autoPlaylist))
-                    .tint(TF.teal)
-                Toggle("自动让曲库扫描", isOn: binding(\.autoScan))
-                    .tint(TF.teal)
-            }
-
-            Section("写进文件里") {
-                Toggle("标签（歌名、歌手、专辑）", isOn: binding(\.embedTags))
-                    .tint(TF.teal)
-                Toggle("封面", isOn: binding(\.embedCover))
-                    .tint(TF.teal)
-                Toggle("歌词", isOn: binding(\.embedLyrics))
-                    .tint(TF.teal)
-                Toggle("另存一份 .lrc", isOn: binding(\.lrc))
-                    .tint(TF.teal)
-                Toggle("专辑封面单独存一张", isOn: binding(\.saveAlbumCover))
-                    .tint(TF.teal)
-            }
-
-            Section {
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(busy ? "正在保存…" : "保存设置")
+                Section("入库之后") {
+                    Toggle("自动收藏", isOn: binding(\.autoFavorite))
+                        .tint(TF.teal)
+                    Toggle("自动加进原来的歌单", isOn: binding(\.autoPlaylist))
+                        .tint(TF.teal)
+                    Toggle("自动让曲库扫描", isOn: binding(\.autoScan))
+                        .tint(TF.teal)
                 }
-                .disabled(busy || !loaded)
-            }
 
-            Section("队列（\(tasks.count)）") {
-                if tasks.isEmpty {
-                    Text("队列是空的。")
-                        .foregroundStyle(TF.ink3)
+                Section("写进文件里") {
+                    Toggle("标签（歌名、歌手、专辑）", isOn: binding(\.embedTags))
+                        .tint(TF.teal)
+                    Toggle("封面", isOn: binding(\.embedCover))
+                        .tint(TF.teal)
+                    Toggle("歌词", isOn: binding(\.embedLyrics))
+                        .tint(TF.teal)
+                    Toggle("另存一份 .lrc", isOn: binding(\.lrc))
+                        .tint(TF.teal)
+                    Toggle("专辑封面单独存一张", isOn: binding(\.saveAlbumCover))
+                        .tint(TF.teal)
                 }
-                ForEach(tasks) { task in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(task.title)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                                .lineLimit(1)
-                            Text([task.artist, task.album].compactMap { $0 }.joined(separator: " · "))
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.ink3)
-                                .lineLimit(1)
-                            if let message = task.message, !message.isEmpty {
-                                Text(message)
+
+                Section {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        Text(busy ? "正在保存…" : "保存设置")
+                    }
+                    .disabled(busy || !loaded)
+                }
+
+                Section("队列（\(tasks.count)）") {
+                    if tasks.isEmpty {
+                        Text("队列是空的。")
+                            .foregroundStyle(TF.ink3)
+                    }
+                    ForEach(tasks) { task in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.title)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                    .lineLimit(1)
+                                Text([task.artist, task.album].compactMap { $0 }.joined(separator: " · "))
                                     .font(.system(size: 12))
-                                    .foregroundStyle(task.status == "failed" ? TF.bad : TF.ink3)
-                                    .lineLimit(2)
+                                    .foregroundStyle(TF.ink3)
+                                    .lineLimit(1)
+                                if let message = task.message, !message.isEmpty {
+                                    Text(message)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(task.status == "failed" ? TF.bad : TF.ink3)
+                                        .lineLimit(2)
+                                }
                             }
+                            Spacer(minLength: 8)
+                            Text(task.statusText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(task.status == "failed" ? TF.bad : (task.isActive ? TF.teal : TF.ink3))
                         }
-                        Spacer(minLength: 8)
-                        Text(task.statusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(task.status == "failed" ? TF.bad : (task.isActive ? TF.teal : TF.ink3))
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
-                }
 
-                Button {
-                    Task { await retryFailed() }
-                } label: {
-                    Text("重试失败的")
-                }
-                .disabled(busy || !tasks.contains { $0.status == "failed" })
+                    Button {
+                        Task { await retryFailed() }
+                    } label: {
+                        Text("重试失败的")
+                    }
+                    .disabled(busy || !tasks.contains { $0.status == "failed" })
 
-                Button {
-                    Task { await queueMissing() }
-                } label: {
-                    Text("把最近缺的歌转存过来（最多 50 首）")
-                }
-                .disabled(busy)
+                    Button {
+                        Task { await queueMissing() }
+                    } label: {
+                        Text("把最近缺的歌转存过来（最多 50 首）")
+                    }
+                    .disabled(busy)
 
-                Button {
-                    Task { await scanNow() }
-                } label: {
-                    Text("让曲库马上扫一遍")
-                }
-                .disabled(busy)
+                    Button {
+                        Task { await scanNow() }
+                    } label: {
+                        Text("让曲库马上扫一遍")
+                    }
+                    .disabled(busy)
 
-                Button(role: .destructive) {
-                    Task { await clearFinished() }
-                } label: {
-                    Text("清掉已完成的记录")
-                }
-                .disabled(busy)
-            }
-        }
-        .navigationTitle("下载转存")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task {
-            await load()
-            // 队列里有活儿就隔几秒看一眼。
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                if tasks.contains(where: \.isActive) {
-                    await load(quiet: true)
+                    Button(role: .destructive) {
+                        Task { await clearFinished() }
+                    } label: {
+                        Text("清掉已完成的记录")
+                    }
+                    .disabled(busy)
                 }
             }
-        }
-        .refreshable { await load() }
-        .overlay(alignment: .top) {
-            if let toast {
-                Text(toast)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.ink)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(TF.ink.opacity(0.12), in: Capsule())
-                    .padding(.top, 8)
+            .tfScheme()
+            .task {
+                await load()
+                // 队列里有活儿就隔几秒看一眼。
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if tasks.contains(where: \.isActive) {
+                        await load(quiet: true)
+                    }
+                }
+            }
+            .refreshable { await load() }
+            .overlay(alignment: .top) {
+                if let toast {
+                    Text(toast)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(TF.ink.opacity(0.12), in: Capsule())
+                        .padding(.top, 8)
+                }
             }
         }
     }

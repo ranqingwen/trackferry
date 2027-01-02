@@ -100,65 +100,64 @@ struct OnlineSourcesView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            ForEach(sources) { source in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(source.displayName)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(TF.ink)
-                        Spacer()
-                        if busy == source.source {
-                            ProgressView().tint(TF.ink).scaleEffect(0.7)
-                        } else {
-                            Toggle("", isOn: Binding(
-                                get: { source.enabled },
-                                set: { value in Task { await set(source.source, enabled: value) } }
-                            ))
-                            .labelsHidden()
-                            .tint(TF.teal)
+        TFSubPage(title: "在线音源") {
+            Button("刷新") { Task { await load() } }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(TF.ink)
+        } content: {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                ForEach(sources) { source in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(source.displayName)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(TF.ink)
+                            Spacer()
+                            if busy == source.source {
+                                ProgressView().tint(TF.ink).scaleEffect(0.7)
+                            } else {
+                                Toggle("", isOn: Binding(
+                                    get: { source.enabled },
+                                    set: { value in Task { await set(source.source, enabled: value) } }
+                                ))
+                                .labelsHidden()
+                                .tint(TF.teal)
+                            }
+                        }
+                        Text(statusLine(source))
+                            .font(.system(size: 12))
+                            .foregroundStyle(TF.ink3)
+                        if let error = source.lastError, !error.isEmpty {
+                            Text(error)
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.bad)
+                                .lineLimit(2)
                         }
                     }
-                    Text(statusLine(source))
-                        .font(.system(size: 12))
-                        .foregroundStyle(TF.ink3)
-                    if let error = source.lastError, !error.isEmpty {
-                        Text(error)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.bad)
-                            .lineLimit(2)
+                    .padding(.vertical, 4)
+                }
+
+                if let fill {
+                    Section {
+                        Toggle("补全封面和歌词", isOn: Binding(
+                            get: { fill.on },
+                            set: { value in Task { await setFill(value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy != nil)
+                    } footer: {
+                        Text(fillNote(fill))
                     }
                 }
-                .padding(.vertical, 4)
             }
-
-            if let fill {
-                Section {
-                    Toggle("补全封面和歌词", isOn: Binding(
-                        get: { fill.on },
-                        set: { value in Task { await setFill(value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy != nil)
-                } footer: {
-                    Text(fillNote(fill))
-                }
-            }
+            .task { await load() }
+            .tfScheme()
         }
-        .navigationTitle("在线音源")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("刷新") { Task { await load() } }
-            }
-        }
-        .task { await load() }
-        .tfScheme()
     }
 
     private func fillNote(_ fill: FillStatus) -> String {
@@ -229,98 +228,97 @@ struct LogsView: View {
     private static let levels = ["", "info", "warn", "error"]
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(Self.levels, id: \.self) { item in
-                        Button {
-                            level = item
-                            Task { await load() }
-                        } label: {
-                            Text(item.isEmpty ? "全部" : item)
-                                .font(.system(size: 13, weight: level == item ? .semibold : .regular))
-                                .foregroundStyle(level == item ? TF.ink : TF.ink2)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(Capsule().fill(level == item ? TF.ink.opacity(0.18) : TF.ink.opacity(0.08)))
+        TFSubPage(title: "运行日志") {
+            Button(loading ? "读取中…" : "刷新") { Task { await load() } }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(TF.ink)
+                .disabled(loading)
+        } content: {
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.levels, id: \.self) { item in
+                            Button {
+                                level = item
+                                Task { await load() }
+                            } label: {
+                                Text(item.isEmpty ? "全部" : item)
+                                    .font(.system(size: 13, weight: level == item ? .semibold : .regular))
+                                    .foregroundStyle(level == item ? TF.ink : TF.ink2)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 32)
+                                    .background(Capsule().fill(level == item ? TF.ink.opacity(0.18) : TF.ink.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                }
-                if !topics.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(topics, id: \.self) { item in
-                                Button {
-                                    topic = topic == item ? "" : item
-                                    Task { await load() }
-                                } label: {
-                                    Text(item)
-                                        .font(.system(size: 12, weight: topic == item ? .semibold : .regular))
-                                        .foregroundStyle(topic == item ? TF.ink : TF.ink2)
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 28)
-                                        .background(Capsule().fill(topic == item ? TF.ink.opacity(0.18) : TF.ink.opacity(0.08)))
+                    if !topics.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(topics, id: \.self) { item in
+                                    Button {
+                                        topic = topic == item ? "" : item
+                                        Task { await load() }
+                                    } label: {
+                                        Text(item)
+                                            .font(.system(size: 12, weight: topic == item ? .semibold : .regular))
+                                            .foregroundStyle(topic == item ? TF.ink : TF.ink2)
+                                            .padding(.horizontal, 10)
+                                            .frame(height: 28)
+                                            .background(Capsule().fill(topic == item ? TF.ink.opacity(0.18) : TF.ink.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
+                    TFSearchField(placeholder: "在日志里找关键词", text: $keyword) {
+                        Task { await load() }
+                    }
                 }
-                TFSearchField(placeholder: "在日志里找关键词", text: $keyword) {
-                    Task { await load() }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                        .padding(.horizontal, 16)
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
 
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-                    .padding(.horizontal, 16)
-            }
-
-            List(entries) { entry in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(entry.clock)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(TF.ink3)
-                        Text(entry.level)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(color(of: entry.level))
-                        if let topic = entry.topic, !topic.isEmpty {
-                            Text(topic)
-                                .font(.system(size: 11))
+                List(entries) { entry in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(entry.clock)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(TF.ink3)
+                            Text(entry.level)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(color(of: entry.level))
+                            if let topic = entry.topic, !topic.isEmpty {
+                                Text(topic)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TF.ink3)
+                            }
+                        }
+                        Text(entry.message)
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink)
+                        if let attrs = entry.attrs, !attrs.isEmpty {
+                            Text(attrs.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "  "))
+                                .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(TF.ink3)
                         }
                     }
-                    Text(entry.message)
-                        .font(.system(size: 13))
-                        .foregroundStyle(TF.ink)
-                    if let attrs = entry.attrs, !attrs.isEmpty {
-                        Text(attrs.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "  "))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(TF.ink3)
-                    }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .listStyle(.plain)
             }
-            .listStyle(.plain)
+            .task { await load() }
+            .tfScheme()
         }
-        .navigationTitle("运行日志")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button(loading ? "读取中…" : "刷新") { Task { await load() } }
-                    .disabled(loading)
-            }
-        }
-        .task { await load() }
-        .tfScheme()
     }
 
     private func color(of level: String) -> Color {
@@ -363,65 +361,64 @@ struct UpdateView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let status {
-                Section("版本") {
-                    LabeledContent("当前", value: status.current)
-                    LabeledContent("最新", value: status.latest ?? "还没查到")
-                    if let published = status.published, !published.isEmpty {
-                        LabeledContent("发布时间", value: published)
+        TFSubPage(title: "更新") {
+            Button("检查更新") { Task { await check() } }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(TF.ink)
+                .disabled(checking)
+        } content: {
+            List {
+                if let status {
+                    Section("版本") {
+                        LabeledContent("当前", value: status.current)
+                        LabeledContent("最新", value: status.latest ?? "还没查到")
+                        if let published = status.published, !published.isEmpty {
+                            LabeledContent("发布时间", value: published)
+                        }
+                        if let checked = status.checkedMs {
+                            LabeledContent("上次检查", value: Self.ago(checked))
+                        }
                     }
-                    if let checked = status.checkedMs {
-                        LabeledContent("上次检查", value: Self.ago(checked))
+                    if let error = status.error, !error.isEmpty {
+                        Section {
+                            Text(error)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
                     }
+                    if let failed = status.failed, !failed.isEmpty {
+                        Section {
+                            Text("上次装上的 \(failed) 没能启动。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
+                    }
+                    if status.newer, let notes = status.notes, !notes.isEmpty {
+                        Section("更新说明") {
+                            Text(notes)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink2)
+                        }
+                    }
+                    if status.packaged {
+                        Section {
+                            Text("这个版本由包管理器安装：这里只能检查，升级请在 NAS 上用包管理器。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
+                    }
+                } else if checking {
+                    ProgressView("正在检查…")
                 }
-                if let error = status.error, !error.isEmpty {
-                    Section {
-                        Text(error)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
-                    }
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-                if let failed = status.failed, !failed.isEmpty {
-                    Section {
-                        Text("上次装上的 \(failed) 没能启动。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
-                    }
-                }
-                if status.newer, let notes = status.notes, !notes.isEmpty {
-                    Section("更新说明") {
-                        Text(notes)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                    }
-                }
-                if status.packaged {
-                    Section {
-                        Text("这个版本由包管理器安装：这里只能检查，升级请在 NAS 上用包管理器。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
-                    }
-                }
-            } else if checking {
-                ProgressView("正在检查…")
             }
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
+            .task { await load() }
+            .tfScheme()
         }
-        .navigationTitle("更新")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("检查更新") { Task { await check() } }
-                    .disabled(checking)
-            }
-        }
-        .task { await load() }
-        .tfScheme()
     }
 
     /// 毫秒时间戳 → 「12 分钟前」。
@@ -472,34 +469,34 @@ struct PasswordView: View {
     @State private var done = false
 
     var body: some View {
-        List {
-            Section {
-                SecureField("当前密码", text: $current)
-                SecureField("新密码（至少 8 位）", text: $next)
-                SecureField("再输一遍新密码", text: $confirm)
-            }
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if done {
-                Text("密码已改好。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.ok)
-            }
-            Section {
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(busy ? "正在保存…" : "保存")
+        TFSubPage(title: "我的账号") {
+            List {
+                Section {
+                    SecureField("当前密码", text: $current)
+                    SecureField("新密码（至少 8 位）", text: $next)
+                    SecureField("再输一遍新密码", text: $confirm)
                 }
-                .disabled(busy || current.isEmpty || next.count < 8 || next != confirm)
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                if done {
+                    Text("密码已改好。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ok)
+                }
+                Section {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        Text(busy ? "正在保存…" : "保存")
+                    }
+                    .disabled(busy || current.isEmpty || next.count < 8 || next != confirm)
+                }
             }
+            .tfScheme()
         }
-        .navigationTitle("我的账号")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
     }
 
     private func save() async {

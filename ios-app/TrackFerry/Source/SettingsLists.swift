@@ -39,82 +39,82 @@ struct ListsSettingsView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let notice {
-                Text(notice)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.ink2)
-            }
-            if let state {
-                Section {
-                    ForEach(["local", "server"], id: \.self) { home in
-                        Button {
-                            next = state.home == home ? nil : home
-                        } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(tfListsHomeName(home))
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text(note(of: home, state: state))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(home == "server" && !state.feiniu ? TF.bad : TF.ink3)
-                                }
-                                Spacer(minLength: 8)
-                                Image(systemName: state.home == home ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(state.home == home ? TF.teal : TF.ink3)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(busy || (home == "server" && !state.feiniu))
-                    }
-                } header: {
-                    Text("新歌单默认放在哪")
-                } footer: {
-                    Text("收藏总是同时记在 TrackFerry 和有这首歌的曲库里；这里定的是语音点歌单找哪边的歌单，以及榜单存成歌单、导入歌单这些「建一张新的」落在哪。")
+        TFSubPage(title: "收藏和歌单") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                if let next {
-                    Section("确认") {
-                        Text("改成默认用\(tfListsHomeName(next))？两边已有的收藏和歌单都不动，曲库页里照样能按来源看到。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                        HStack {
-                            Button("确认切换") { Task { await save(next) } }
-                                .disabled(busy)
-                            Spacer()
-                            Button("取消") { self.next = nil }
-                                .disabled(busy)
-                        }
-                    }
+                if let notice {
+                    Text(notice)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.ink2)
                 }
-
-                if state.feiniu {
+                if let state {
                     Section {
-                        Button {
-                            Task { await copy() }
-                        } label: {
-                            Text(busy ? "正在复制…" : "把曲库服务器上的复制一份过来")
+                        ForEach(["local", "server"], id: \.self) { home in
+                            Button {
+                                next = state.home == home ? nil : home
+                            } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(tfListsHomeName(home))
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        Text(note(of: home, state: state))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(home == "server" && !state.feiniu ? TF.bad : TF.ink3)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Image(systemName: state.home == home ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(state.home == home ? TF.teal : TF.ink3)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy || (home == "server" && !state.feiniu))
                         }
-                        .disabled(busy)
+                    } header: {
+                        Text("新歌单默认放在哪")
                     } footer: {
-                        Text("只复制这边还没有的；已有的不动。")
+                        Text("收藏总是同时记在 TrackFerry 和有这首歌的曲库里；这里定的是语音点歌单找哪边的歌单，以及榜单存成歌单、导入歌单这些「建一张新的」落在哪。")
                     }
+
+                    if let next {
+                        Section("确认") {
+                            Text("改成默认用\(tfListsHomeName(next))？两边已有的收藏和歌单都不动，曲库页里照样能按来源看到。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink2)
+                            HStack {
+                                Button("确认切换") { Task { await save(next) } }
+                                    .disabled(busy)
+                                Spacer()
+                                Button("取消") { self.next = nil }
+                                    .disabled(busy)
+                            }
+                        }
+                    }
+
+                    if state.feiniu {
+                        Section {
+                            Button {
+                                Task { await copy() }
+                            } label: {
+                                Text(busy ? "正在复制…" : "把曲库服务器上的复制一份过来")
+                            }
+                            .disabled(busy)
+                        } footer: {
+                            Text("只复制这边还没有的；已有的不动。")
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("收藏和歌单")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func note(of home: String, state: ListsHomeState) -> String {

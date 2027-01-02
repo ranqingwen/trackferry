@@ -26,68 +26,68 @@ struct LibrarySourcesView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let use {
-                Section {
-                    ForEach(use.servers ?? [], id: \.kind) { server in
+        TFSubPage(title: "曲库来源") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                if let use {
+                    Section {
+                        ForEach(use.servers ?? [], id: \.kind) { server in
+                            Toggle(isOn: Binding(
+                                get: { server.on == true },
+                                set: { value in Task { await setServer(server.kind, value) } }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.name)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(TF.ink)
+                                    Text(server.linked == true ? (server.on == true ? "已开" : "已关") : "还没连上，去网页端配置")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(server.linked == true ? TF.ink3 : TF.bad)
+                                }
+                            }
+                            .tint(TF.teal)
+                            .disabled(busy || server.linked != true)
+                        }
+
                         Toggle(isOn: Binding(
-                            get: { server.on == true },
-                            set: { value in Task { await setServer(server.kind, value) } }
+                            get: { use.folder == true },
+                            set: { value in Task { await setFolder(value) } }
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(server.name)
+                                Text("音乐文件夹")
                                     .font(.system(size: 15, weight: .medium))
                                     .foregroundStyle(TF.ink)
-                                Text(server.linked == true ? (server.on == true ? "已开" : "已关") : "还没连上，去网页端配置")
+                                Text(use.folderAllowed == false ? tfFolderWhy(use.folderWhy) : (use.folder == true ? "已开" : "已关"))
                                     .font(.system(size: 12))
-                                    .foregroundStyle(server.linked == true ? TF.ink3 : TF.bad)
+                                    .foregroundStyle(use.folderAllowed == false ? TF.bad : TF.ink3)
                             }
                         }
                         .tint(TF.teal)
-                        .disabled(busy || server.linked != true)
+                        .disabled(busy || use.folderAllowed == false)
+                    } header: {
+                        Text("来源")
+                    } footer: {
+                        Text("可以同时开多个。开了不止一个，就在「来源顺序」里排先后。")
                     }
 
-                    Toggle(isOn: Binding(
-                        get: { use.folder == true },
-                        set: { value in Task { await setFolder(value) } }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("音乐文件夹")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            Text(use.folderAllowed == false ? tfFolderWhy(use.folderWhy) : (use.folder == true ? "已开" : "已关"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(use.folderAllowed == false ? TF.bad : TF.ink3)
+                    Section {
+                        NavigationLink {
+                            LibraryOrderView()
+                        } label: {
+                            Text("来源顺序")
                         }
                     }
-                    .tint(TF.teal)
-                    .disabled(busy || use.folderAllowed == false)
-                } header: {
-                    Text("来源")
-                } footer: {
-                    Text("可以同时开多个。开了不止一个，就在「来源顺序」里排先后。")
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-
-                Section {
-                    NavigationLink {
-                        LibraryOrderView()
-                    } label: {
-                        Text("来源顺序")
-                    }
-                }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("曲库来源")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {

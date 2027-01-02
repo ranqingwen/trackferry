@@ -83,83 +83,83 @@ struct ConnectionSettingsView: View {
     @State private var confirmDeleteAway = false
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-
-            if let state {
-                Section("现在") {
-                    LabeledContent("这次是从", value: state.usingAway ? "在外" : "在家")
-                    if state.hasBoth {
-                        Text("两个地址都设了：在家里用在家地址，出了门用在外地址。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink3)
-                    }
+        TFSubPage(title: "连接") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
 
-                homeSection(state)
-                awaySection(state)
-
-                if let hint = state.ipv6Hint, !hint.isEmpty {
-                    Section("在外地址连不上？") {
-                        Text(hint)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                    }
-                }
-
-                if let devices = state.devices, !devices.isEmpty {
-                    Section("手机和电脑") {
-                        ForEach(devices) { device in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(device.name)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text([device.platform, device.appVersion].compactMap { $0 }.joined(separator: " · "))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TF.ink3)
-                                }
-                                Spacer(minLength: 8)
-                                Text(device.statusText)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(device.status == "ready" ? TF.ok : TF.ink3)
-                            }
-                            .padding(.vertical, 2)
+                if let state {
+                    Section("现在") {
+                        LabeledContent("这次是从", value: state.usingAway ? "在外" : "在家")
+                        if state.hasBoth {
+                            Text("两个地址都设了：在家里用在家地址，出了门用在外地址。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink3)
                         }
                     }
-                }
-            } else if errorText == nil {
-                HStack {
-                    ProgressView().tint(TF.ink)
-                    Text("正在读取…").foregroundStyle(TF.ink3)
+
+                    homeSection(state)
+                    awaySection(state)
+
+                    if let hint = state.ipv6Hint, !hint.isEmpty {
+                        Section("在外地址连不上？") {
+                            Text(hint)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink2)
+                        }
+                    }
+
+                    if let devices = state.devices, !devices.isEmpty {
+                        Section("手机和电脑") {
+                            ForEach(devices) { device in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(device.name)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        Text([device.platform, device.appVersion].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(TF.ink3)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Text(device.statusText)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(device.status == "ready" ? TF.ok : TF.ink3)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                } else if errorText == nil {
+                    HStack {
+                        ProgressView().tint(TF.ink)
+                        Text("正在读取…").foregroundStyle(TF.ink3)
+                    }
                 }
             }
-        }
-        .navigationTitle("连接")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
-        .refreshable { await load() }
-        .sheet(isPresented: $showAwayEditor) {
-            AwayAddressEditor(prefill: state?.prefillAway ?? "") {
-                await load()
+            .tfScheme()
+            .task { await load() }
+            .refreshable { await load() }
+            .sheet(isPresented: $showAwayEditor) {
+                AwayAddressEditor(prefill: state?.prefillAway ?? "") {
+                    await load()
+                }
             }
-        }
-        .alert("清空在家地址？", isPresented: $confirmClearHome) {
-            Button("取消", role: .cancel) {}
-            Button("清空", role: .destructive) { Task { await clearHome() } }
-        } message: {
-            Text("清空后，在外面的设备就没有在家地址可用了。")
-        }
-        .alert("删除在外地址？", isPresented: $confirmDeleteAway) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { Task { await deleteAway() } }
-        } message: {
-            Text("删除后，出了门就听不到了，要重新填一个。")
+            .alert("清空在家地址？", isPresented: $confirmClearHome) {
+                Button("取消", role: .cancel) {}
+                Button("清空", role: .destructive) { Task { await clearHome() } }
+            } message: {
+                Text("清空后，在外面的设备就没有在家地址可用了。")
+            }
+            .alert("删除在外地址？", isPresented: $confirmDeleteAway) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { Task { await deleteAway() } }
+            } message: {
+                Text("删除后，出了门就听不到了，要重新填一个。")
+            }
         }
     }
 

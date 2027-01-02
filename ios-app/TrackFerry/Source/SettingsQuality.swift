@@ -78,82 +78,82 @@ struct QualitySettingsView: View {
     }
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let state {
-                Section {
-                    Picker("在线音源", selection: Binding(
-                        get: { state.quality ?? "high" },
-                        set: { value in Task { await pickQuality(value) } }
-                    )) {
-                        Text("无损").tag("lossless")
-                        Text("高品质").tag("high")
-                        Text("省流量").tag("standard")
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(busy)
-                } header: {
-                    Text("在线音源")
-                } footer: {
-                    Text("线上找来的歌按哪一档取。")
-                }
-
-                Section {
-                    Toggle("投屏先转 MP3", isOn: Binding(
-                        get: { state.castMp3 == true },
-                        set: { value in Task { await setCast(value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy || (!canCast && state.castMp3 != true))
-                } header: {
-                    Text("投屏")
-                } footer: {
-                    Text("电视或投放设备放不了 FLAC 时打开；无损歌会先转成 320k MP3。")
-                }
-
-                if !speakers.isEmpty {
-                    Section {
-                        ForEach(speakers) { device in
-                            Toggle(isOn: Binding(
-                                get: { device.mp3 },
-                                set: { value in Task { await setMP3(device, value) } }
-                            )) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(device.title)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text(device.mp3 ? "无损歌先转成 320k MP3" : (device.noFLAC ? "这个型号可能放不了无损" : "音箱放无损不出声时打开"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TF.ink3)
-                                }
-                            }
-                            .tint(TF.teal)
-                            .disabled(busy)
-                        }
-                    } header: {
-                        Text("音箱")
-                    } footer: {
-                        Text("每一台单独开关。")
-                    }
-                }
-
-                Section {
-                    Text("这台设备上放歌用原文件还是转码档，在「更多 → 音质与音效」里改。")
+        TFSubPage(title: "音质") {
+            List {
+                if let errorText {
+                    Text(errorText)
                         .font(.system(size: 13))
-                        .foregroundStyle(TF.ink3)
+                        .foregroundStyle(TF.bad)
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
+                if let state {
+                    Section {
+                        Picker("在线音源", selection: Binding(
+                            get: { state.quality ?? "high" },
+                            set: { value in Task { await pickQuality(value) } }
+                        )) {
+                            Text("无损").tag("lossless")
+                            Text("高品质").tag("high")
+                            Text("省流量").tag("standard")
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(busy)
+                    } header: {
+                        Text("在线音源")
+                    } footer: {
+                        Text("线上找来的歌按哪一档取。")
+                    }
+
+                    Section {
+                        Toggle("投屏先转 MP3", isOn: Binding(
+                            get: { state.castMp3 == true },
+                            set: { value in Task { await setCast(value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy || (!canCast && state.castMp3 != true))
+                    } header: {
+                        Text("投屏")
+                    } footer: {
+                        Text("电视或投放设备放不了 FLAC 时打开；无损歌会先转成 320k MP3。")
+                    }
+
+                    if !speakers.isEmpty {
+                        Section {
+                            ForEach(speakers) { device in
+                                Toggle(isOn: Binding(
+                                    get: { device.mp3 },
+                                    set: { value in Task { await setMP3(device, value) } }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(device.title)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        Text(device.mp3 ? "无损歌先转成 320k MP3" : (device.noFLAC ? "这个型号可能放不了无损" : "音箱放无损不出声时打开"))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(TF.ink3)
+                                    }
+                                }
+                                .tint(TF.teal)
+                                .disabled(busy)
+                            }
+                        } header: {
+                            Text("音箱")
+                        } footer: {
+                            Text("每一台单独开关。")
+                        }
+                    }
+
+                    Section {
+                        Text("这台设备上放歌用原文件还是转码档，在「更多 → 音质与音效」里改。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(TF.ink3)
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
+                }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("音质")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {

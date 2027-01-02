@@ -65,113 +65,113 @@ struct OtherAPIsView: View {
     @State private var dropping: OtherAPIItem?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let data {
-                Section {
-                    ForEach(data.items) { item in
-                        HStack(spacing: 12) {
-                            Button {
-                                editing = item
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name.isEmpty ? kindLabel(item.kind, data: data) : item.name)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(TF.ink)
-                                    Text("\(kindLabel(item.kind, data: data)) · \(tfHostOf(item.url))")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TF.ink3)
-                                        .lineLimit(1)
+        TFSubPage(title: "扩展与接口") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
+                }
+                if let data {
+                    Section {
+                        ForEach(data.items) { item in
+                            HStack(spacing: 12) {
+                                Button {
+                                    editing = item
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name.isEmpty ? kindLabel(item.kind, data: data) : item.name)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(TF.ink)
+                                        Text("\(kindLabel(item.kind, data: data)) · \(tfHostOf(item.url))")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(TF.ink3)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .buttonStyle(.plain)
+
+                                Toggle("", isOn: Binding(
+                                    get: { item.on },
+                                    set: { value in Task { await flip(item, value) } }
+                                ))
+                                .labelsHidden()
+                                .tint(TF.teal)
+                                .disabled(busy)
                             }
-                            .buttonStyle(.plain)
-
-                            Toggle("", isOn: Binding(
-                                get: { item.on },
-                                set: { value in Task { await flip(item, value) } }
-                            ))
-                            .labelsHidden()
-                            .tint(TF.teal)
-                            .disabled(busy)
                         }
-                    }
-                    .onDelete { offsets in
-                        if let index = offsets.first, data.items.indices.contains(index) {
-                            dropping = data.items[index]
+                        .onDelete { offsets in
+                            if let index = offsets.first, data.items.indices.contains(index) {
+                                dropping = data.items[index]
+                            }
                         }
+                        if data.items.isEmpty {
+                            Text("还没有加接口。")
+                                .font(.system(size: 14))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        if data.items.count < data.max {
+                            Button("添加接口") { adding = true }
+                                .disabled(busy)
+                        }
+                    } header: {
+                        Text("接口（\(data.items.count) / \(data.max)）")
+                    } footer: {
+                        Text("关掉的那条地址留着，随时能再打开。左滑可以删掉一条。")
                     }
-                    if data.items.isEmpty {
-                        Text("还没有加接口。")
-                            .font(.system(size: 14))
-                            .foregroundStyle(TF.ink3)
+
+                    Section {
+                        Toggle("用接口取歌手头像", isOn: Binding(
+                            get: { photos == true },
+                            set: { value in Task { await setFlag(.photos, value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy || photos == nil)
+
+                        Toggle("歌手页写介绍", isOn: Binding(
+                            get: { bio == true },
+                            set: { value in Task { await setFlag(.bio, value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy || bio == nil)
+
+                        Toggle("专辑页写介绍", isOn: Binding(
+                            get: { albumBio == true },
+                            set: { value in Task { await setFlag(.albumBio, value) } }
+                        ))
+                        .tint(TF.teal)
+                        .disabled(busy || albumBio == nil)
+                    } header: {
+                        Text("用不用")
+                    } footer: {
+                        Text("跟「在用」是两回事：这条接口不当搜索用时，也能只拿来取头像和介绍。")
                     }
-                    if data.items.count < data.max {
-                        Button("添加接口") { adding = true }
-                            .disabled(busy)
-                    }
-                } header: {
-                    Text("接口（\(data.items.count) / \(data.max)）")
-                } footer: {
-                    Text("关掉的那条地址留着，随时能再打开。左滑可以删掉一条。")
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-
-                Section {
-                    Toggle("用接口取歌手头像", isOn: Binding(
-                        get: { photos == true },
-                        set: { value in Task { await setFlag(.photos, value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy || photos == nil)
-
-                    Toggle("歌手页写介绍", isOn: Binding(
-                        get: { bio == true },
-                        set: { value in Task { await setFlag(.bio, value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy || bio == nil)
-
-                    Toggle("专辑页写介绍", isOn: Binding(
-                        get: { albumBio == true },
-                        set: { value in Task { await setFlag(.albumBio, value) } }
-                    ))
-                    .tint(TF.teal)
-                    .disabled(busy || albumBio == nil)
-                } header: {
-                    Text("用不用")
-                } footer: {
-                    Text("跟「在用」是两回事：这条接口不当搜索用时，也能只拿来取头像和介绍。")
+            }
+            .tfScheme()
+            .task { await load() }
+            .sheet(item: $editing) { item in
+                OtherAPIEditor(item: item) { name, url in
+                    await edit(item.id, name: name, url: url)
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
-        }
-        .navigationTitle("扩展与接口")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
-        .sheet(item: $editing) { item in
-            OtherAPIEditor(item: item) { name, url in
-                await edit(item.id, name: name, url: url)
+            .sheet(isPresented: $adding) {
+                OtherAPIEditor(item: nil) { name, url in
+                    await add(name: name, url: url)
+                }
             }
-        }
-        .sheet(isPresented: $adding) {
-            OtherAPIEditor(item: nil) { name, url in
-                await add(name: name, url: url)
+            .confirmationDialog("删掉这条接口？", isPresented: Binding(
+                get: { dropping != nil },
+                set: { if !$0 { dropping = nil } }
+            ), titleVisibility: .visible) {
+                Button("删掉", role: .destructive) {
+                    if let dropping { Task { await drop(dropping) } }
+                }
+                Button("取消", role: .cancel) {}
             }
-        }
-        .confirmationDialog("删掉这条接口？", isPresented: Binding(
-            get: { dropping != nil },
-            set: { if !$0 { dropping = nil } }
-        ), titleVisibility: .visible) {
-            Button("删掉", role: .destructive) {
-                if let dropping { Task { await drop(dropping) } }
-            }
-            Button("取消", role: .cancel) {}
         }
     }
 

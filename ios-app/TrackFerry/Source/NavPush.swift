@@ -87,7 +87,7 @@ struct TFPageHeader<Trailing: View>: View {
                 trailing()
             }
             Text(title)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(TF.ink)
                 .lineLimit(1)
         }
@@ -99,6 +99,41 @@ struct TFPageHeader<Trailing: View>: View {
 extension TFPageHeader where Trailing == EmptyView {
     init(title: String, backTitle: String = "返回", onBack: @escaping () -> Void) {
         self.init(title: title, backTitle: backTitle, onBack: onBack) { EmptyView() }
+    }
+}
+
+/// 批次 26：「更多 → 设置」里各个子页统一的外壳：隐藏系统导航栏，顶部画「‹ 设置」胶囊 + 大标题，
+/// 右边可放原导航栏上的操作按钮（刷新 / 加号等），并启用左缘右滑返回。
+struct TFSubPage<Content: View, Trailing: View>: View {
+    let title: String
+    var backTitle: String = "设置"
+    let trailing: () -> Trailing
+    let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, backTitle: String = "设置",
+         @ViewBuilder trailing: @escaping () -> Trailing,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.backTitle = backTitle
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TFPageHeader(title: title, backTitle: backTitle, onBack: { dismiss() }, trailing: trailing)
+            content()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tfNavHidden()
+        .tfSwipeBack()
+    }
+}
+
+extension TFSubPage where Trailing == EmptyView {
+    init(title: String, backTitle: String = "设置", @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, backTitle: backTitle, trailing: { EmptyView() }, content: content)
     }
 }
 

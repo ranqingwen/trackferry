@@ -77,50 +77,50 @@ struct MyDevicesView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            ForEach(devices, id: \.key) { device in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(device.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(TF.ink)
-                            if device.current == true {
-                                Text("这台")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(TF.ink3)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().strokeBorder(TF.ink.opacity(0.2), lineWidth: 0.5))
-                            }
-                        }
-                        Text("\(device.kindLabel) · \(device.seenText)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(TF.ink3)
-                    }
-                    Spacer(minLength: 8)
-                    if busy == device.key {
-                        ProgressView().tint(TF.ink).scaleEffect(0.7)
-                    } else if device.current != true {
-                        Button("踢下线", role: .destructive) {
-                            Task { await kick(device) }
-                        }
+        TFSubPage(title: "这台设备") {
+            List {
+                if let errorText {
+                    Text(errorText)
                         .font(.system(size: 13))
-                        .buttonStyle(.borderless)
-                    }
+                        .foregroundStyle(TF.bad)
                 }
-                .padding(.vertical, 2)
+                ForEach(devices, id: \.key) { device in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(device.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(TF.ink)
+                                if device.current == true {
+                                    Text("这台")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(TF.ink3)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().strokeBorder(TF.ink.opacity(0.2), lineWidth: 0.5))
+                                }
+                            }
+                            Text("\(device.kindLabel) · \(device.seenText)")
+                                .font(.system(size: 12))
+                                .foregroundStyle(TF.ink3)
+                        }
+                        Spacer(minLength: 8)
+                        if busy == device.key {
+                            ProgressView().tint(TF.ink).scaleEffect(0.7)
+                        } else if device.current != true {
+                            Button("踢下线", role: .destructive) {
+                                Task { await kick(device) }
+                            }
+                            .font(.system(size: 13))
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
             }
+            .tfScheme()
+            .task { await load() }
         }
-        .navigationTitle("这台设备")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
     }
 
     private func load() async {
@@ -157,95 +157,95 @@ struct XiaomiAccountView: View {
     @State private var confirmUnlink = false
 
     var body: some View {
-        List {
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(TF.bad)
-            }
-            if let status {
-                Section {
-                    LabeledContent("状态", value: status.account.linked ? "已关联" : "没关联")
-                    if let userId = status.account.userId, !userId.isEmpty {
-                        LabeledContent("账号", value: userId)
-                    }
-                    if let at = status.account.linkedAt, !at.isEmpty {
-                        LabeledContent("关联于", value: String(at.prefix(10)))
-                    }
-                    if status.account.relinkRequired {
-                        Text("登录已失效，要重新扫码。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.bad)
-                    }
-                    if let sync = status.account.lastSync {
-                        if let error = sync.error, !error.isEmpty {
-                            Text("上次同步失败：\(error)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(TF.bad)
-                        } else {
-                            LabeledContent("上次同步", value: "\(sync.count ?? 0) 台音箱")
-                        }
-                    }
+        TFSubPage(title: "小米账号") {
+            List {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TF.bad)
                 }
-
-                Section("扫码登录") {
-                    if let qrImage {
-                        Image(uiImage: qrImage)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 200, height: 200)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                        Text(qrHint)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TF.ink2)
-                        Button("取消扫码") {
-                            Task { await cancelQR() }
-                        }
-                        .disabled(busy)
-                    } else {
-                        Button {
-                            Task { await startQR() }
-                        } label: {
-                            Text(busy ? "正在取二维码…" : "开始扫码登录")
-                        }
-                        .disabled(busy)
-                    }
-                }
-
-                if status.account.linked {
+                if let status {
                     Section {
-                        Button(role: .destructive) {
-                            confirmUnlink = true
-                        } label: {
-                            Text("解除关联")
+                        LabeledContent("状态", value: status.account.linked ? "已关联" : "没关联")
+                        if let userId = status.account.userId, !userId.isEmpty {
+                            LabeledContent("账号", value: userId)
                         }
-                        .disabled(busy)
+                        if let at = status.account.linkedAt, !at.isEmpty {
+                            LabeledContent("关联于", value: String(at.prefix(10)))
+                        }
+                        if status.account.relinkRequired {
+                            Text("登录已失效，要重新扫码。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.bad)
+                        }
+                        if let sync = status.account.lastSync {
+                            if let error = sync.error, !error.isEmpty {
+                                Text("上次同步失败：\(error)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(TF.bad)
+                            } else {
+                                LabeledContent("上次同步", value: "\(sync.count ?? 0) 台音箱")
+                            }
+                        }
                     }
+
+                    Section("扫码登录") {
+                        if let qrImage {
+                            Image(uiImage: qrImage)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 200, height: 200)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                            Text(qrHint)
+                                .font(.system(size: 13))
+                                .foregroundStyle(TF.ink2)
+                            Button("取消扫码") {
+                                Task { await cancelQR() }
+                            }
+                            .disabled(busy)
+                        } else {
+                            Button {
+                                Task { await startQR() }
+                            } label: {
+                                Text(busy ? "正在取二维码…" : "开始扫码登录")
+                            }
+                            .disabled(busy)
+                        }
+                    }
+
+                    if status.account.linked {
+                        Section {
+                            Button(role: .destructive) {
+                                confirmUnlink = true
+                            } label: {
+                                Text("解除关联")
+                            }
+                            .disabled(busy)
+                        }
+                    }
+                } else {
+                    HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
                 }
-            } else {
-                HStack { ProgressView().tint(TF.ink); Text("正在读取…").foregroundStyle(TF.ink3) }
             }
-        }
-        .navigationTitle("小米账号")
-        .navigationBarTitleDisplayMode(.inline)
-        .tfScheme()
-        .task { await load() }
-        .task(id: qrState) {
-            // 二维码挂出来之后每两秒问一次进度；扫成功或过期就停。
-            guard qrImage != nil else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard !Task.isCancelled else { return }
-                await pollQR()
-                if qrImage == nil { return }
+            .tfScheme()
+            .task { await load() }
+            .task(id: qrState) {
+                // 二维码挂出来之后每两秒问一次进度；扫成功或过期就停。
+                guard qrImage != nil else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    await pollQR()
+                    if qrImage == nil { return }
+                }
             }
-        }
-        .confirmationDialog("解除后音箱要重新扫码才能同步。", isPresented: $confirmUnlink, titleVisibility: .visible) {
-            Button("解除关联", role: .destructive) {
-                Task { await unlink() }
+            .confirmationDialog("解除后音箱要重新扫码才能同步。", isPresented: $confirmUnlink, titleVisibility: .visible) {
+                Button("解除关联", role: .destructive) {
+                    Task { await unlink() }
+                }
+                Button("取消", role: .cancel) {}
             }
-            Button("取消", role: .cancel) {}
         }
     }
 
