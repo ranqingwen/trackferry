@@ -451,10 +451,12 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             } else {
+                let bilingual = rows.count >= 2
                 ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { i, line in
+                    // 批次 25：两排同字号；原文（第一排）灰色，译文（第二排）更显著（颜色对调）。
                     Text(line)
-                        .font(.system(size: i == 0 ? 17 : 14, weight: i == 0 ? .medium : .regular))
-                        .foregroundStyle(i == 0 ? TF.ink : TF.ink2)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(bilingual && i == 0 ? TF.ink3 : TF.ink)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                 }
@@ -462,23 +464,29 @@ struct HomeView: View {
         }
     }
 
-    /// 分页 1：歌词（没词给占位），右下角「调整歌词」。
+    /// 分页 1：纯歌词页——顶部恢复小封面/歌名歌手/来源音质胶囊/心与队列（批次 25），下面滚歌词。
     private func lyricPage(_ song: Song) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            if player.lyrics.isEmpty {
-                VStack(spacing: 8) {
-                    Text("这首歌还没有歌词")
-                        .font(.system(size: 15))
-                        .foregroundStyle(TF.ink3)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                LyricsStage(
-                    lyrics: player.lyrics,
-                    active: player.currentLineIndex,
-                    font: prefs.lyricFont
-                ) { line in
-                    player.seek(to: Double(line.at) / 1000)
+            VStack(spacing: 0) {
+                head(song)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+
+                if player.lyrics.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("这首歌还没有歌词")
+                            .font(.system(size: 15))
+                            .foregroundStyle(TF.ink3)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    LyricsStage(
+                        lyrics: player.lyrics,
+                        active: player.currentLineIndex,
+                        font: prefs.lyricFont
+                    ) { line in
+                        player.seek(to: Double(line.at) / 1000)
+                    }
                 }
             }
 
